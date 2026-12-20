@@ -1,0 +1,54 @@
+.canvas-context-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: min(212px, calc(100vw - 16px));
+  max-width: min(310px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--panel);
+  box-shadow: 0 10px 24px #0009;
+}
+
+.canvas-context-menu-group + .canvas-context-menu-group {
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+
+.canvas-context-menu-label {
+  padding: 5px 8px 3px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-context-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  text-decoration: none;
+}
+
+.canvas-context-menu-item svg { flex: 0 0 auto; color: var(--accent-text); }
+.canvas-context-menu-item:hover,
+.canvas-context-menu-item:focus-visible {
+  outline: none;
+  background: var(--accent-wash);
+  color: var(--accent-text);
+}

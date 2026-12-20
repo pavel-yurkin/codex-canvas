@@ -1,0 +1,81 @@
+.cm-editor .cm-live-heading {
+  color: var(--ink);
+  font-weight: 720;
+  line-height: 1.33;
+}
+.cm-editor .cm-live-h1 { font-size: 1.9em; }
+.cm-editor .cm-live-h2 { font-size: 1.55em; }
+.cm-editor .cm-live-h3 { font-size: 1.28em; }
+.cm-editor .cm-live-h4 { font-size: 1.14em; }
+.cm-editor .cm-live-h5 { font-size: 1.04em; }
+.cm-editor .cm-live-h6 { color: var(--muted); font-size: 1em; }
+.cm-editor .cm-live-syntax { color: var(--quiet); font-weight: 450; }
+.cm-editor .cm-live-bold { font-weight: 750; }
+.cm-editor .cm-live-emphasis { font-style: italic; }
+.cm-editor .cm-live-strike { color: var(--muted); text-decoration: line-through; }
+.cm-editor .cm-live-inline-code {
+  border-radius: 3px;
+  background: #192b20;
+  color: #b6e8c4;
+  font-family: var(--mono);
+  font-size: .92em;
+}
+.cm-editor .cm-live-code-line {
+  background: #101b14;
+  color: #c3dec9;
+  font-family: var(--mono);
+}
+.cm-editor .cm-live-quote {
+  border-inline-start: 2px solid var(--line-active);
+  color: var(--muted);
+}
+.cm-editor .cm-live-link {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-decoration-color: #85d9a176;
+  text-underline-offset: .17em;
+}
+.cm-editor .cm-live-note-link {
+  color: #97ddc2;
+  text-decoration-color: #97ddc278;
+}
+.cm-editor .cm-live-list-mark, .cm-editor .cm-live-bullet { color: var(--accent-text); }
+.cm-editor .cm-live-bullet {
+  display: inline-block;
+  min-width: .8em;
+  text-align: center;
+}
+.cm-editor .cm-live-task {
+  display: inline-grid;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
+  border: 1px solid var(--line-active);
+  border-radius: 3px;
+  place-items: center;
+  vertical-align: -.1em;
+  font-size: 11px;
+  line-height: 1;
+}
+.cm-editor .cm-live-task-checked {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent-text);
+}
+.cm-editor .cm-live-table-header { color: var(--ink); font-weight: 650; }
+.cm-editor .cm-live-rule {
+  background: linear-gradient(var(--line-strong), var(--line-strong)) center / calc(100% - 24px) 1px no-repeat;
+}
+.cm-editor .cm-live-image {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.cm-editor .cm-live-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 200px;
+  border-radius: 6px;
+  object-fit: contain;
+}
+.cm-editor .cm-live-image-error { color: var(--quiet); }

@@ -1,0 +1,155 @@
+.workspace-switcher {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(280px, 42vw);
+}
+.workspace-switcher-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: #142119;
+  color: var(--content);
+  font-size: 12px;
+  font-weight: 650;
+  text-align: start;
+}
+.workspace-switcher-trigger > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-switcher-trigger > svg { flex: 0 0 auto; color: var(--accent-text); }
+.workspace-switcher-trigger .workspace-switcher-chevron { color: var(--quiet); }
+.workspace-switcher-trigger:hover, .workspace-switcher-trigger[aria-expanded='true'] {
+  border-color: var(--line-active);
+  background: var(--hover);
+  color: var(--ink);
+}
+.workspace-switcher-trigger[aria-expanded='true'] .workspace-switcher-chevron {
+  transform: rotate(180deg);
+  color: var(--accent-text);
+}
+
+.workspace-switcher-panel {
+  position: fixed;
+  z-index: 75;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--content);
+  box-shadow: 0 12px 30px #040805ad;
+  font-size: 13px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-active) transparent;
+}
+.workspace-switcher-panel:focus { outline: none; }
+.workspace-switcher-list {
+  max-height: min(43dvh, 336px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-active) transparent;
+}
+.workspace-switcher-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--content);
+  font-size: 12px;
+  font-weight: 620;
+  text-align: start;
+}
+.workspace-switcher-item > svg { flex: 0 0 auto; color: var(--quiet); }
+.workspace-switcher-item > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-switcher-item:hover { background: var(--hover); }
+.workspace-switcher-item[aria-current='true'] {
+  background: var(--accent-wash);
+  color: var(--ink);
+}
+.workspace-switcher-item[aria-current='true'] > svg:last-child,
+.workspace-switcher-item.workspace-switcher-add > svg { color: var(--accent-text); }
+.workspace-switcher-item:focus-visible { outline-offset: -2px; }
+.workspace-switcher-list + .workspace-switcher-actions {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.workspace-switcher-add { color: var(--accent-text); }
+.workspace-switcher-status {
+  display: grid;
+  justify-items: start;
+  gap: 7px;
+  padding: 8px;
+  color: var(--quiet);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.workspace-switcher-status > button { min-height: 28px; }
+.workspace-switcher-form {
+  display: grid;
+  gap: 8px;
+  padding: 7px;
+}
+.workspace-switcher-form label {
+  color: var(--content);
+  font-size: 12px;
+  font-weight: 640;
+}
+.workspace-switcher-form input {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--base);
+  color: var(--ink);
+}
+.workspace-switcher-form input::placeholder { color: var(--quiet); }
+.workspace-switcher-form input:focus-visible { outline-offset: 0; }
+.workspace-switcher-form input[aria-invalid='true'] { border-color: var(--negative); }
+.workspace-switcher-error {
+  color: var(--negative);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.workspace-switcher-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.workspace-switcher-form-actions > .button { min-height: 31px; }
+
+@media (max-width: 480px) {
+  .workspace-switcher { max-width: min(170px, 40vw); }
+  .workspace-switcher-trigger { gap: 4px; padding-inline: 5px; font-size: 11px; }
+  .workspace-switcher-trigger > svg:first-child { display: none; }
+}

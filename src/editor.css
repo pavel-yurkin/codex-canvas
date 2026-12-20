@@ -1,0 +1,95 @@
+.message-editor {
+  min-width: 0;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  color: var(--content);
+  background: var(--base);
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  transition: border-color .15s, box-shadow .15s;
+}
+.message-editor:focus-within {
+  border-color: var(--line-active);
+  box-shadow: 0 0 0 1px var(--accent-wash);
+}
+.message-editor textarea, .editor-preview {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  max-height: 114px;
+  padding: 8px 9px 5px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--content);
+  background: transparent;
+  border: 0;
+  border-radius: 8px 8px 0 0;
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.message-editor textarea {
+  field-sizing: content;
+  resize: none;
+  outline: none;
+}
+.message-editor textarea:focus-visible { outline: none; }
+.message-editor textarea::placeholder, .editor-placeholder { color: var(--quiet); }
+.editor-preview { overflow-wrap: anywhere; }
+.editor-preview > :last-child { margin-bottom: 0; }
+.editor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 3px 5px 5px;
+}
+.editor-tools {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+.editor-tool, .editor-send {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  padding: 0;
+  width: 25px;
+  height: 25px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+.editor-tool:not(:disabled):hover, .editor-tool[aria-pressed='true'] {
+  color: var(--accent-text);
+  background: var(--accent-wash);
+}
+.editor-divider {
+  width: 1px;
+  height: 13px;
+  margin: 0 3px;
+  background: var(--line-strong);
+}
+.editor-send {
+  width: 28px;
+  height: 28px;
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.editor-send:not(:disabled):hover { background: var(--accent-hover); }
+.editor-stop { background: var(--accent-wash); color: var(--accent-text); }
+.editor-stop:not(:disabled):hover { background: var(--hover); }
+.editor-attachments {
+  display: flex; flex-wrap: wrap; gap: 4px; max-height: 76px; overflow: auto; padding: 6px 6px 0;
+}
+.editor-attachment {
+  max-width: 100%; display: flex; align-items: center; gap: 5px; background: var(--raised);
+  border: 1px solid var(--line); border-radius: 6px; padding: 2px 3px; font-size: 10px;
+}
+.editor-attachment img { width: 22px; height: 22px; object-fit: cover; border-radius: 4px; }
+.editor-attachment span { max-width: 155px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.editor-attachment .editor-tool { width: 22px; height: 22px; }
+.editor-attachment-error { color: var(--negative); padding: 5px 8px; font-size: 10.5px; }

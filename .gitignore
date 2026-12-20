@@ -1,0 +1,7 @@
+node_modules/
+dist/
+canvas-workspace/
+canvas-workspace-boards/
+.env
+.env.*
+.DS_Store
