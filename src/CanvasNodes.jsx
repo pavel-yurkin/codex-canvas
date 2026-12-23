@@ -1,9 +1,9 @@
 import { createContext, memo, useContext } from 'react';
-import { Handle, NodeResizer, Position } from '@xyflow/react';
-import { FileOutput, FileText, Folder, LoaderCircle, Maximize2, MessageSquare, Minimize2, MoreHorizontal } from 'lucide-react';
+import { Handle, NodeResizer, Position, useStore } from '@xyflow/react';
+import { File, FileOutput, FileText, Folder, Image, Link2, LoaderCircle, Maximize2, MessageSquare, Minimize2, MoreHorizontal, StickyNote } from 'lucide-react';
 import ArtifactPreview from './ArtifactPreview.jsx';
 import ChatTranscript from './ChatTranscript.jsx';
-import { ImageNode, MarkdownNode, StickyNode } from './MediaNodes.jsx';
+import { DirectoryEntryNode, ImageNode, MarkdownNode, StickyNode } from './MediaNodes.jsx';
 import MessageEditor from './MessageEditor.jsx';
 import RunApprovals from './RunApprovals.jsx';
 import RunOptions from './RunOptions.jsx';
@@ -12,9 +12,11 @@ import RunQuestions from './RunQuestions.jsx';
 export const ChatDraftsContext = createContext(null);
 
 export function FrameNode({ data, selected }) {
-  const { node, target, resize, resizeEnd } = data;
+  const { node, target, linkStart, resize, resizeEnd } = data;
   return (
-    <section className={`frame frame-tone-${node.depth % 3}${target ? ' frame-target' : ''}${selected ? ' frame-selected' : ''}`}>
+    <section className={`frame frame-tone-${node.depth % 3}${target ? ' frame-target' : ''}${selected || linkStart ? ' frame-selected' : ''}`}>
+      <Handle type="target" id="in" position={Position.Left} className="frame-link-handle" />
+      <Handle type="source" id="out" position={Position.Right} className="frame-link-handle" />
       <NodeResizer
         isVisible={selected && !data.placing}
         minWidth={270}
@@ -31,19 +33,41 @@ export function FrameNode({ data, selected }) {
   );
 }
 
+const contextIcons = { frame: Folder, folder: Folder, file: File, chat: MessageSquare, markdown: FileText, sticky: StickyNote, image: Image };
+
+function ChatContext({ sources }) {
+  if (!sources.length) return null;
+  return (
+    <details className="chat-context nodrag nopan">
+      <summary title="Содержимое входящих связей передаётся Codex с каждым новым сообщением">
+        <Link2 size={14} aria-hidden="true" /><strong>Контекст · {sources.length}</strong>
+        <span>{sources.map(source => source.title).join(', ')}</span>
+      </summary>
+      <ul className="nowheel">
+        {sources.map(source => {
+          const Icon = source.archived ? FileText : contextIcons[source.kind] ?? File;
+          return <li key={source.id} title={source.path}><Icon size={14} aria-hidden="true" />{source.title}</li>;
+        })}
+      </ul>
+    </details>
+  );
+}
+
 export function ChatNode({ data, selected }) {
-  const { node, run, expanded, narrow, large, resizeChat, linkStart, send, stop, decideApproval, answerQuestion, convert, close, showDetails } = data;
+  const { node, run, historyStatus, loadHistory, expanded, narrow, large, resizeChat, linkStart, send, stop, decideApproval, answerQuestion, convert, close, showDetails, contextSources = [] } = data;
   const { drafts, changeDraft, files, changeFiles, options, changeOptions } = useContext(ChatDraftsContext);
   const draft = drafts[node.id] || '';
   const attachments = files[node.id] || [];
   const settings = options[node.id] ?? node.runDefaults;
-  const latest = node.messages?.at(-1)?.text?.replace(/[#*_`]/g, '').replace(/\s+/g, ' ');
+  const distant = useStore(state => state.transform[2] < 0.55);
+  const lastMessage = node.messages?.at(-1);
+  const latest = (lastMessage?.text || node.preview)?.replace(/[#*_`]/g, '').replace(/\s+/g, ' ');
   const artifact = node.archived && node.artifactPath;
   const converting = run?.kind === 'convert';
   const openLabel = artifact ? 'Открыть Markdown' : node.archived ? 'Открыть архив' : 'Открыть чат';
   const Icon = node.archived ? FileText : MessageSquare;
   return (
-    <article className={`chat-card${selected || linkStart ? ' chat-selected' : ''}${node.archived ? ' chat-archived' : ''}${expanded ? ' chat-expanded' : artifact ? ' chat-archive-preview' : ''}`}
+    <article className={`chat-card${selected || linkStart ? ' chat-selected' : ''}${node.archived ? ' chat-archived' : ''}${expanded ? ' chat-expanded' : artifact ? ' chat-archive-preview' : distant && !selected ? ' chat-distant' : ''}`}
       aria-label={node.title}>
       <Handle type="target" id="in" position={Position.Left} />
       <Handle type="source" id="out" position={Position.Right} />
@@ -87,8 +111,16 @@ export function ChatNode({ data, selected }) {
           </button>
         )}
       </div>
-      {artifact ? <ArtifactPreview key={artifact + ':' + data.markdownRevision} id={node.id} openNote={data.openNote} /> : expanded ? (
+      {artifact ? <ArtifactPreview key={artifact + ':' + data.markdownRevision} id={node.id} openNote={data.openNote} /> : expanded && node.deferredHistory ? (
+        <div className="chat-history-placeholder nodrag nopan" role="status" onClick={event => event.stopPropagation()}>
+          {historyStatus?.status === 'error' ? (
+            <><p>{historyStatus.error || 'Не удалось прочитать историю чата.'}</p>
+              <button type="button" className="button outline" onClick={() => loadHistory(node.id)}>Повторить</button></>
+          ) : <><LoaderCircle size={18} className="conversion-spinner" aria-hidden="true" /><span>Загружаем историю чата…</span></>}
+        </div>
+      ) : expanded ? (
         <div className="chat-content" onClick={event => event.stopPropagation()}>
+          {!node.archived && <ChatContext sources={contextSources} />}
           <ChatTranscript node={node} run={run} activity={data.activity} />
           <RunApprovals requests={run?.approvals} decide={(id, decision) => decideApproval(node.id, id, decision)} />
           <RunQuestions requests={run?.questions} answer={(id, answers) => answerQuestion(node.id, id, answers)} />
@@ -109,10 +141,13 @@ export function ChatNode({ data, selected }) {
         </div>
       ) : (
         <>
-          <p>{run ? run.status : latest || (node.archived ? 'Архив Markdown' : 'Новый чат')}</p>
+          <p>{run ? run.status : latest || (node.deferredHistory ? 'Открой чат, чтобы продолжить переписку' : node.archived ? 'Архив Markdown' : 'Новый чат')}</p>
           <div className="card-meta">
             <span className={run ? 'card-dot running' : 'card-dot'} />
-            {converting ? 'Конвертация' : run ? 'Ответ в процессе' : node.archived ? 'В архиве' : draft ? 'Есть черновик' : 'Сохраняется в Markdown'}
+            <span className="card-status">{converting ? 'Конвертация' : run ? 'Ответ в процессе' : node.archived ? 'В архиве' : draft ? 'Есть черновик' : node.deferredHistory ? 'Чат Codex' : lastMessage?.role === 'assistant' ? 'Готово' : lastMessage ? 'Без ответа' : 'Новый чат'}</span>
+            {!node.archived && contextSources.length > 0 && <span className="card-context-count" title={contextSources.map(source => source.title).join(', ')}>
+              <Link2 size={12} aria-hidden="true" />Контекст · {contextSources.length}
+            </span>}
           </div>
         </>
       )}
@@ -131,4 +166,6 @@ export const nodeTypes = {
   sticky: memo(StickyNode, sameCardContent),
   image: memo(ImageNode, sameCardContent),
   markdown: memo(MarkdownNode, sameCardContent),
+  folder: memo(DirectoryEntryNode, sameCardContent),
+  file: memo(DirectoryEntryNode, sameCardContent),
 };

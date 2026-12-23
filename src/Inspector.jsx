@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArchiveRestore, ArrowUpRight, ChevronRight, FileText, Folder,
-  FolderOpen, Image, MessageSquare, Pencil, Plus, StickyNote, X } from 'lucide-react';
+import { ArchiveRestore, ArrowUpRight, ChevronRight, File, FileText, Folder,
+  FolderOpen, Image, MessageSquare, Pencil, Plus, RefreshCw, StickyNote, X } from 'lucide-react';
 import { isContextMenuKey } from './CanvasContextMenu.jsx';
 
 const nodeDetails = {
-  frame: { Icon: Folder, label: 'Рамка' },
+  frame: { Icon: Folder, label: 'Папка' },
+  folder: { Icon: Folder, label: 'Папка' },
+  file: { Icon: File, label: 'Файл' },
   chat: { Icon: MessageSquare, label: 'Чат Codex' },
   archive: { Icon: FileText, label: 'Архив' },
   artifact: { Icon: FileText, label: 'Markdown-артефакт' },
@@ -14,8 +16,10 @@ const nodeDetails = {
 };
 
 function detailsFor(node) {
-  return nodeDetails[node.archived ? node.artifactPath ? 'artifact' : 'archive' : node.kind];
+  return nodeDetails[node.archived ? node.artifactPath ? 'artifact' : 'archive' : node.kind] ?? nodeDetails.file;
 }
+
+const isFolder = node => node.kind === 'frame' || node.kind === 'folder';
 
 function folderTreeKey(root) {
   return 'codex-canvas-collapsed-folders:' + root;
@@ -32,18 +36,20 @@ function readCollapsedFolders(root) {
 }
 
 function Tree({ parentId, level = 0, ...tree }) {
-  const { childrenByParent, collapsed, setExpanded, selectedId, open, onOpenMarkdown, onContextMenu } = tree;
+  const { childrenByParent, isExpanded, setExpanded, selectedId, open, onOpenMarkdown, onContextMenu,
+    onOpenFolder, openThread, openingThread } = tree;
   return (childrenByParent.get(parentId) ?? []).map(node => {
     const { Icon } = detailsFor(node);
     const markdown = node.kind === 'markdown' || (node.archived && node.artifactPath);
-    const hasChildren = node.kind === 'frame' && childrenByParent.has(node.id);
-    const expanded = hasChildren && !collapsed.has(node.id);
+    const hasChildren = isFolder(node) && childrenByParent.has(node.id);
+    const expanded = hasChildren && isExpanded(node.id);
     const branchId = 'folder-children-' + node.id;
     const label = `${expanded ? 'Свернуть' : 'Развернуть'} папку «${node.title}»`;
+    const boardContext = !node.folderOnly && !node.historyOnly && !node.vaultNote ? onContextMenu : null;
     const rowEvents = {
-      onContextMenu: event => onContextMenu(event, node.id),
+      onContextMenu: boardContext && (event => boardContext(event, node.id)),
       onKeyDown(event) {
-        if (isContextMenuKey(event)) onContextMenu(event, node.id);
+        if (isContextMenuKey(event)) boardContext?.(event, node.id);
         else if (hasChildren && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
           event.preventDefault();
           setExpanded(node.id, event.key === 'ArrowRight');
@@ -60,11 +66,25 @@ function Tree({ parentId, level = 0, ...tree }) {
               <ChevronRight size={14} aria-hidden="true" />
             </button>
           ) : <span className="tree-indent" aria-hidden="true" />}
-          <button type="button" className="tree-entry"
-            onClick={() => markdown ? onOpenMarkdown(node.id) : open(node.id)} {...rowEvents}>
-            <Icon size={15} strokeWidth={1.8} aria-hidden="true" />
-            <span>{node.title}</span>
-          </button>
+          {node.folderOnly && !hasChildren
+            ? <span className="tree-entry" title={node.path}><Icon size={15} aria-hidden="true" /><span>{node.title}</span></span>
+            : <button type="button" className="tree-entry" title={node.path ?? node.title}
+              disabled={node.historyOnly && Boolean(openingThread)} onClick={() => {
+              if (markdown) onOpenMarkdown(node.id);
+              else if (node.historyOnly) openThread(node.threadId);
+              else if (node.folderOnly) setExpanded(node.id, !expanded);
+              else if (open) open(node.id);
+              else setExpanded(node.id, !expanded);
+            }} {...rowEvents}>
+              <Icon size={15} strokeWidth={1.8} aria-hidden="true" />
+              <span>{node.historyOnly && openingThread === node.threadId ? 'Открываем чат…' : node.title}</span>
+            </button>}
+          {isFolder(node) && node.path && onOpenFolder && (
+            <button type="button" className="tree-open-folder" title="Открыть папку в Codex Canvas"
+              aria-label={`Открыть папку «${node.title}»`} onClick={() => onOpenFolder(node.path)}>
+              <ArrowUpRight size={14} aria-hidden="true" />
+            </button>
+          )}
         </div>
         {hasChildren && (
           <div id={branchId} hidden={!expanded}>
@@ -76,8 +96,111 @@ function Tree({ parentId, level = 0, ...tree }) {
   });
 }
 
+function FolderNavigator({ board, notes, history, openChat, refresh, ...tree }) {
+  const [expanded, setExpandedFolders] = useState(new Set());
+  const [opening, setOpening] = useState(null);
+  const childrenByParent = useMemo(() => {
+    const relativePath = value => board.root.startsWith('/') ? value : value.replaceAll('\\', '/');
+    const normalize = value => relativePath(value).normalize('NFC');
+    const parentPath = path => path.split('/').slice(0, -1).join('/');
+    const canvasNodes = new Map(board.nodes.map(node => [node.id, node]));
+    const canvasFolders = new Map(board.nodes.filter(node => isFolder(node) && node.path)
+      .map(node => [normalize(node.path), node]));
+    const knownFolders = new Map();
+    const children = new Map();
+    function add(parentId, entry) {
+      if (!children.has(parentId)) children.set(parentId, []);
+      children.get(parentId).push(entry);
+    }
+    function ensureFolder(path) {
+      if (!path) return null;
+      const key = normalize(path);
+      if (knownFolders.has(key)) return knownFolders.get(key);
+      const actualPath = relativePath(path);
+      const node = canvasFolders.get(key) ?? {
+        id: 'folder:' + encodeURIComponent(key), kind: 'frame', path: actualPath,
+        title: actualPath.split('/').at(-1), folderOnly: true,
+      };
+      const parentId = ensureFolder(parentPath(actualPath));
+      knownFolders.set(key, node.id);
+      add(parentId, node);
+      return node.id;
+    }
+
+    for (const path of notes.folders ?? []) ensureFolder(path);
+    for (const node of canvasFolders.values()) ensureFolder(node.path);
+    for (const node of board.nodes) {
+      if (isFolder(node)) continue;
+      const folder = node.workingDirectory ?? canvasNodes.get(node.parentId)?.path
+        ?? parentPath(relativePath(node.artifactPath ?? node.path ?? ''));
+      add(ensureFolder(folder), node);
+    }
+    const canvasFilePaths = new Set(board.nodes.flatMap(node => [node.path, node.artifactPath].filter(Boolean).map(normalize)));
+    for (const document of notes.documents ?? []) {
+      if (!canvasNodes.has(document.id) && !canvasFilePaths.has(normalize(document.path))) {
+        add(ensureFolder(parentPath(relativePath(document.path))), { ...document, vaultNote: true });
+      }
+    }
+    const canvasThreadIds = new Set(board.nodes.filter(node => node.kind === 'chat').map(node => node.threadId));
+    for (const chat of history.chats) {
+      if (!canvasThreadIds.has(chat.id)) add(ensureFolder(chat.folder), {
+        id: 'thread:' + chat.id, kind: 'chat', title: chat.title, threadId: chat.id, historyOnly: true,
+      });
+    }
+    for (const items of children.values()) items.sort((a, b) =>
+      Number(isFolder(b)) - Number(isFolder(a)) || a.title.localeCompare(b.title, 'ru'));
+    return children;
+  }, [board.nodes, board.root, notes.folders, notes.documents, history.chats]);
+
+  function isExpanded(id) {
+    return id.startsWith('folder:') ? expanded.has(id) : tree.isExpanded(id);
+  }
+
+  function setExpanded(id, value) {
+    if (!id.startsWith('folder:')) {
+      tree.setExpanded(id, value);
+      return;
+    }
+    setExpandedFolders(current => {
+      const next = new Set(current);
+      if (value) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  async function openThread(id) {
+    setOpening(id);
+    try {
+      await openChat(id);
+    } finally {
+      setOpening(null);
+    }
+  }
+
+  return (
+    <>
+      <section className="project-section" aria-label="Содержимое папки">
+        <div className="project-section-heading">
+          <h3>Содержимое папки</h3>
+          <button type="button" className="icon-btn" title="Обновить содержимое папки" aria-label="Обновить содержимое папки"
+            disabled={notes.status === 'loading' || history.status === 'loading'} onClick={refresh}><RefreshCw size={14} /></button>
+        </div>
+        {childrenByParent.has(null)
+          ? <Tree {...tree} parentId={null} childrenByParent={childrenByParent}
+              isExpanded={isExpanded} setExpanded={setExpanded} openThread={openThread} openingThread={opening} />
+          : notes.status === 'ready' && history.status === 'ready' && <p className="side-note">Папок, заметок и чатов пока нет.</p>}
+        {notes.status === 'loading' && <p className="side-note" role="status">Читаем папку…</p>}
+        {notes.status === 'error' && <p className="side-note" role="status">Не удалось прочитать папку.</p>}
+        {history.status === 'loading' && <p className="side-note" role="status">Ищем чаты…</p>}
+        {history.status === 'error' && <p className="side-note" title={history.error} role="status">Не удалось загрузить чаты.</p>}
+      </section>
+    </>
+  );
+}
+
 export default function Inspector({ board, title, node, run, visible, close, closeNavigator, open,
-  onOpenMarkdown, onContextMenu, create, reveal, rename, reopen }) {
+  onOpenMarkdown, onContextMenu, onOpenFolder, create, reveal, rename, reopen, folder }) {
   const [collapsed, setCollapsed] = useState(() => readCollapsedFolders(board.root));
   const childrenByParent = useMemo(() => {
     const indexed = new Map();
@@ -106,7 +229,7 @@ export default function Inspector({ board, title, node, run, visible, close, clo
     });
   }
 
-  const tree = { childrenByParent, collapsed, setExpanded, open, onOpenMarkdown, onContextMenu };
+  const tree = { childrenByParent, isExpanded: id => !collapsed.has(id), setExpanded, open, onOpenMarkdown, onContextMenu, onOpenFolder };
   const { Icon, label } = node ? detailsFor(node) : {};
   const artifact = node?.archived && node.artifactPath;
   const filePath = artifact || node?.path;
@@ -115,9 +238,9 @@ export default function Inspector({ board, title, node, run, visible, close, clo
       aria-label={node ? node.title : 'Папки и карточки'}>
       <header className="navigator-head">
         <h2 className="navigator-breadcrumb">
-          <span>Канвас</span><ChevronRight size={13} aria-hidden="true" /><strong>{title}</strong>
+          <Folder size={15} aria-hidden="true" /><strong>{title}</strong>
         </h2>
-        <button type="button" className="icon-btn" title="Открыть папку доски" aria-label="Открыть папку доски" onClick={() => reveal()}>
+        <button type="button" className="icon-btn" title="Показать папку в Finder" aria-label="Показать папку в Finder" onClick={() => reveal()}>
           <FolderOpen size={17} />
         </button>
         {!node && (
@@ -136,23 +259,28 @@ export default function Inspector({ board, title, node, run, visible, close, clo
           </div>
           <div className="inspect-title">
             <h2>{node.title}</h2>
-            <button type="button" className="icon-btn" title="Переименовать" aria-label="Переименовать" onClick={() => rename(node)}><Pencil size={14} /></button>
+            {(!node.imported || node.kind === 'chat') && !['folder', 'file'].includes(node.kind) && (
+              <button type="button" className="icon-btn" title="Переименовать" aria-label="Переименовать" onClick={() => rename(node)}><Pencil size={14} /></button>
+            )}
           </div>
-          <button type="button" className="path-link" title={filePath} onClick={() => reveal(node.id)}>
-            {node.kind === 'frame' ? <FolderOpen size={15} /> : <Icon size={15} />}
+          {filePath && <button type="button" className="path-link" title={filePath} onClick={() => reveal(node.id)}>
+            {isFolder(node) ? <FolderOpen size={15} /> : <Icon size={15} />}
             <span>{filePath}</span><ArrowUpRight size={13} />
-          </button>
-          {node.kind === 'frame' ? (
+          </button>}
+          {isFolder(node) ? (
             <div className="frame-inspector">
               <div className="frame-actions">
-                <button className="button primary" type="button" onClick={() => create('chat', node)}><Plus size={16} /> Чат</button>
-                <button className="button outline" type="button" onClick={() => create('frame', node)}><Plus size={16} /> Рамка</button>
-                <button className="button outline" type="button" onClick={() => create('sticky', node)}><Plus size={16} /> Стикер</button>
+                <button type="button" className="button primary" onClick={() => onOpenFolder(node.path)}><FolderOpen size={16} /> Открыть папку</button>
+                {node.kind === 'frame' && <>
+                  <button className="button outline" type="button" onClick={() => create('chat', node)}><Plus size={16} /> Чат</button>
+                  <button className="button outline" type="button" onClick={() => create('frame', node)}><Plus size={16} /> Папка</button>
+                  <button className="button outline" type="button" onClick={() => create('sticky', node)}><Plus size={16} /> Стикер</button>
+                </>}
               </div>
-              <h3>Внутри рамки</h3>
+              {node.kind === 'frame' && <><h3>На канвасе в этой папке</h3>
               {childrenByParent.has(node.id)
                 ? <Tree {...tree} parentId={node.id} />
-                : <p className="side-note">Перетащи сюда карточку или файл.</p>}
+                : <p className="side-note">Перетащи сюда карточку или файл.</p>}</>}
             </div>
           ) : (
             <>
@@ -183,12 +311,10 @@ export default function Inspector({ board, title, node, run, visible, close, clo
         <div className="navigator-body">
           <button className="root-folder" title={board.root} onClick={() => reveal()} type="button">
             <span className="root-folder-icon"><FolderOpen size={19} strokeWidth={1.7} /></span>
-            <span><strong>{board.root?.split(/[\\/]/).filter(Boolean).at(-1) || 'Рабочая папка'}</strong><small>Папка этой доски</small></span>
+            <span><strong>{board.root?.split(/[\\/]/).filter(Boolean).at(-1) || 'Рабочая папка'}</strong><small>Показать в Finder</small></span>
             <ArrowUpRight size={15} />
           </button>
-          {childrenByParent.has(null)
-            ? <div className="tree"><Tree {...tree} parentId={null} /></div>
-            : <p className="side-note">Создай рамку на канвасе, чтобы добавить папку.</p>}
+          <FolderNavigator {...tree} {...folder} board={board} />
         </div>
       )}
     </aside>

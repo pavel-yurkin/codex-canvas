@@ -128,6 +128,8 @@
 .relationship-node[data-kind="sticky"] { --relationship-color: var(--sticker-tint, #edc17a); }
 .relationship-node[data-kind="image"] { --relationship-color: #80c5df; }
 .relationship-node[data-kind="markdown"] { --relationship-color: #91daca; }
+.relationship-node[data-kind="folder"] { --relationship-color: #e6ca82; }
+.relationship-node[data-kind="file"] { --relationship-color: #b7c8bb; }
 
 .relationship-node .relationship-handle {
   top: 14px;

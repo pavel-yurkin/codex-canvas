@@ -1,10 +1,10 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, PanelsTopLeft, Plus } from 'lucide-react';
+import { Check, ChevronDown, Folder, FolderOpen, Plus, Trash2 } from 'lucide-react';
 import './workspace-switcher.css';
 
 export default function WorkspaceSwitcher({
-  workspaces, activeId, onSwitch, onCreate, available, listError, onRetry,
+  workspaces, activeId, onSwitch, onCreate, onOpenFolder, onChooseFolder, onTrashFolder, available, listError, onRetry,
 }) {
   const [view, setView] = useState(null);
   const [name, setName] = useState('');
@@ -19,6 +19,7 @@ export default function WorkspaceSwitcher({
   const nameId = useId();
   const errorId = useId();
   const active = workspaces.find(workspace => workspace.id === activeId);
+  const folderForm = view === 'folder';
 
   const close = useCallback((restoreFocus = false) => {
     if (pending.current) return;
@@ -51,7 +52,7 @@ export default function WorkspaceSwitcher({
     }
 
     reposition();
-    if (view === 'create') {
+    if (view !== 'list') {
       nameInput.current?.focus({ preventScroll: true });
     } else {
       const focus = element.querySelector('[aria-current="true"]') ?? element.querySelector('button') ?? element;
@@ -72,7 +73,7 @@ export default function WorkspaceSwitcher({
       close(true);
       return;
     }
-    if (view === 'create' || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    if ((view && view !== 'list') || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
     if (!view && !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
     event.preventDefault();
     if (!view) {
@@ -92,24 +93,47 @@ export default function WorkspaceSwitcher({
     buttons[position]?.focus();
   }
 
-  async function create(event) {
-    event.preventDefault();
-    const title = name.trim();
-    if (!title || pending.current) return;
+  async function perform(action, message, closeOnSuccess = false, errorView = null) {
+    if (pending.current) return;
     pending.current = true;
     setCreating(true);
     setError('');
     try {
-      await onCreate(title);
-      pending.current = false;
-      close(true);
+      await action();
+      if (closeOnSuccess) {
+        pending.current = false;
+        close(true);
+      } else {
+        nameInput.current?.focus({ preventScroll: true });
+      }
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : 'Не удалось создать канвас.');
+      if (errorView) setView(errorView);
+      setError(problem instanceof Error ? problem.message : message);
       nameInput.current?.focus({ preventScroll: true });
     } finally {
       pending.current = false;
       setCreating(false);
     }
+  }
+
+  function chooseFolder() {
+    if (!onChooseFolder) {
+      setView('folder');
+      return;
+    }
+    perform(async () => {
+      const path = await onChooseFolder();
+      if (!path) return;
+      setName(path);
+      await onOpenFolder(path);
+    }, 'Не удалось выбрать папку.', true, 'folder');
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    if (!name.trim()) return;
+    if (folderForm) perform(() => onOpenFolder(name.trim()), 'Не удалось открыть папку.', true);
+    else perform(() => onCreate(name.trim()), 'Не удалось создать папку.', true);
   }
 
   function blur(event) {
@@ -120,55 +144,67 @@ export default function WorkspaceSwitcher({
   return (
     <div ref={root} className="workspace-switcher" onKeyDown={navigate} onBlur={blur}>
       <button ref={trigger} type="button" className="workspace-switcher-trigger"
-        aria-label={active ? 'Канвас «' + active.title + '»' : 'Выбрать канвас'}
+        aria-label={active ? 'Папка «' + active.title + '»' : 'Выбрать папку'}
         aria-expanded={Boolean(view)} aria-controls={view ? panelId : undefined}
-        title={active?.root ?? 'Выбрать канвас'} onClick={() => view ? close() : setView('list')}>
-        <PanelsTopLeft size={15} strokeWidth={1.8} aria-hidden="true" />
-        <span>{active?.title ?? 'Канвасы'}</span>
+        title={active?.root ?? 'Выбрать папку'} onClick={() => view ? close() : setView('list')}>
+        <FolderOpen size={15} strokeWidth={1.8} aria-hidden="true" />
+        <span>{active?.title ?? 'Папки'}</span>
         <ChevronDown className="workspace-switcher-chevron" size={14} aria-hidden="true" />
       </button>
       {view && createPortal(
         <div ref={popup} id={panelId} className="workspace-switcher-panel" role="region"
-          aria-label={view === 'create' ? 'Новый канвас' : 'Канвасы'} tabIndex={-1}>
+          aria-label={folderForm ? 'Открыть папку' : view === 'create' ? 'Новая папка' : 'Папки'} aria-busy={creating} tabIndex={-1}>
           {view === 'list' ? (
             <>
               {workspaces.length > 0 && (
-                <ul className="workspace-switcher-list" aria-label="Список канвасов">
+                <ul className="workspace-switcher-list" aria-label="Список папок">
                   {workspaces.map(({ id, title, root }) => (
                     <li key={id}>
                       <button type="button" className="workspace-switcher-item" title={root}
+                        disabled={creating}
                         aria-current={id === activeId ? 'true' : undefined}
                         onClick={() => { close(true); onSwitch(id); }}>
-                        <PanelsTopLeft size={15} strokeWidth={1.75} aria-hidden="true" />
+                        {id === activeId ? <FolderOpen size={15} aria-hidden="true" /> : <Folder size={15} aria-hidden="true" />}
                         <span>{title}</span>
                         {id === activeId && <Check size={15} strokeWidth={2} aria-hidden="true" />}
                       </button>
+                      {id !== 'default' && <button type="button" className="icon-btn workspace-trash" disabled={creating}
+                        title="Удалить папку" aria-label={`Удалить папку «${title}»`}
+                        onClick={() => { close(); onTrashFolder({ id, title, root }); }}>
+                        <Trash2 size={15} aria-hidden="true" />
+                      </button>}
                     </li>
                   ))}
                 </ul>
               )}
               {listError ? (
                 <div className="workspace-switcher-status">
-                  <p role="status">{typeof listError === 'string' ? listError : 'Не удалось загрузить список канвасов.'}</p>
+                  <p role="status">{typeof listError === 'string' ? listError : 'Не удалось загрузить список папок.'}</p>
                   {onRetry && <button type="button" className="button outline" onClick={onRetry}>Повторить</button>}
                 </div>
-              ) : !available && <p className="workspace-switcher-status" role="status">Загружаем канвасы…</p>}
+              ) : !available && <p className="workspace-switcher-status" role="status">Загружаем папки…</p>}
               {available && (
                 <div className="workspace-switcher-actions">
-                  <button type="button" className="workspace-switcher-item workspace-switcher-add" onClick={() => setView('create')}>
-                    <Plus size={16} aria-hidden="true" /><span>Новый канвас</span>
+                  <button type="button" className="workspace-switcher-item workspace-switcher-add" disabled={creating} onClick={chooseFolder}>
+                    <FolderOpen size={16} aria-hidden="true" /><span>{creating ? 'Выбор папки…' : onChooseFolder ? 'Выбрать папку…' : 'Открыть папку'}</span>
+                  </button>
+                  <button type="button" className="workspace-switcher-item workspace-switcher-add" disabled={creating} onClick={() => setView('create')}>
+                    <Plus size={16} aria-hidden="true" /><span>Новая папка</span>
                   </button>
                 </div>
               )}
             </>
           ) : (
-            <form className="workspace-switcher-form" onSubmit={create} aria-busy={creating}>
-              <label htmlFor={nameId}>Название канваса</label>
+            <form className="workspace-switcher-form" onSubmit={submit} aria-busy={creating}>
+              <label htmlFor={nameId}>{folderForm ? 'Путь к папке' : 'Название папки'}</label>
               <input ref={nameInput} id={nameId} value={name} onChange={event => {
                 setName(event.target.value);
                 setError('');
-              }} placeholder="Например, Работа" autoComplete="off" required readOnly={creating}
+              }} placeholder={folderForm ? '/Users/…/Проект' : 'Например, Работа'} autoComplete="off" required readOnly={creating}
                 aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} />
+              {folderForm && onChooseFolder && (
+                <button type="button" className="button outline" disabled={creating} onClick={chooseFolder}><FolderOpen size={15} aria-hidden="true" /> Выбрать папку…</button>
+              )}
               {error && <p className="workspace-switcher-error" role="alert" id={errorId}>{error}</p>}
               <div className="workspace-switcher-form-actions">
                 <button type="button" className="button outline" onClick={() => {
@@ -177,7 +213,7 @@ export default function WorkspaceSwitcher({
                   setView('list');
                 }} disabled={creating}>Отмена</button>
                 <button type="submit" className="button primary" disabled={!name.trim() || creating}>
-                  {creating ? 'Создаём…' : 'Создать'}
+                  {folderForm ? 'Открыть' : 'Создать'}
                 </button>
               </div>
             </form>

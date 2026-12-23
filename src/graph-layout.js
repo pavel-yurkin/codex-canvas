@@ -1,4 +1,4 @@
-const graphKinds = new Set(['chat', 'sticky', 'image', 'markdown']);
+const graphKinds = new Set(['chat', 'sticky', 'image', 'markdown', 'folder', 'file']);
 const ringSpacing = 160;
 const minimumSpacing = 132;
 const relaxationBudget = 360_000;

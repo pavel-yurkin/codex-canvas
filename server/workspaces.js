@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, sep } from 'node:path'
-import { createBoard } from './board.js'
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { createBoard, stateFileName } from './board.js'
 
 const markerName = '.codex-canvas-workspace.json'
+const projectMarker = 'project.json'
 const workspaceId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 
 function problem(status, message) {
@@ -17,23 +18,23 @@ function within(parent, child) {
 
 function titleOf(value) {
   if (typeof value !== 'string' || Array.from(value).length > 100 || !value.isWellFormed() || value.includes('\0')) {
-    throw problem(400, 'Название доски должно содержать от 1 до 100 символов.')
+    throw problem(400, 'Название папки должно содержать от 1 до 100 символов.')
   }
   const title = value.trim().replace(/\s+/gu, ' ').normalize('NFC')
-  if (!title) throw problem(400, 'Название доски должно содержать от 1 до 100 символов.')
+  if (!title) throw problem(400, 'Название папки должно содержать от 1 до 100 символов.')
   return title
 }
 
 function directoryName(title) {
   const cleaned = title.replace(/[<>:"/\\|?*\p{Cc}]/gu, '-').replace(/^[. ]+|[. ]+$/gu, '')
-  const name = Array.from(cleaned).slice(0, 60).join('') || 'Новая доска'
+  const name = Array.from(cleaned).slice(0, 60).join('') || 'Новая папка'
   return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(name) ? `_${name}` : name
 }
 
 function identity(path) {
   const info = lstatSync(path)
   if (!info.isDirectory() || realpathSync(path).normalize('NFC') !== path.normalize('NFC')) {
-    throw problem(409, 'Папка доски была перемещена или заменена.')
+    throw problem(409, 'Папка была перемещена или заменена.')
   }
   return info
 }
@@ -56,16 +57,62 @@ function readWorkspace(path) {
   const marker = join(path, markerName)
   const stored = lstatSync(marker)
   if (!stored.isFile() || stored.size > 4096) return null
-  const { id, title, version } = JSON.parse(readFileSync(marker, 'utf8')) ?? {}
+  const { id, version } = JSON.parse(readFileSync(marker, 'utf8')) ?? {}
   if (version !== 1 || typeof id !== 'string' || !workspaceId.test(id)) return null
-  return { id, title: titleOf(title), root: path, info, running: new Set() }
+  return { id, root: path, info, running: new Set() }
+}
+
+function readLayout(path) {
+  let stored
+  try { stored = lstatSync(path) } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw error
+  }
+  if (!stored.isFile()) throw problem(409, 'Файл состояния канваса должен быть обычным файлом.')
+  return readFileSync(path, 'utf8')
+}
+
+function registrationContents(workspace) {
+  const { root, info } = workspace
+  return JSON.stringify({ version: 2, title: basename(root), root, dev: info.dev, ino: info.ino })
+}
+
+function markMigrated(workspace) {
+  const directory = workspace.registration
+  const temporary = join(directory, `.project-${randomUUID()}.tmp`)
+  try {
+    writeFileSync(temporary, registrationContents(workspace), { flag: 'wx', mode: 0o600 })
+    renameSync(temporary, join(directory, projectMarker))
+  } finally {
+    try { unlinkSync(temporary) } catch (error) { if (error.code !== 'ENOENT') throw error }
+  }
+  workspace.registrationVersion = 2
+}
+
+function openFolderBoard(workspace) {
+  if (workspace.registrationVersion !== 1) return createBoard(workspace.root, { createDirectory: false })
+  const localFile = join(workspace.root, stateFileName)
+  const local = readLayout(localFile)
+  let previous = null
+  try {
+    previous = readLayout(join(workspace.registration, stateFileName))
+  } catch (error) {
+    if (local === null) throw error
+    console.warn('Прежнюю раскладку не удалось прочитать. Открываем локальный канвас:', error.message)
+  }
+  const board = createBoard(workspace.root, { initialState: previous ?? undefined, createDirectory: false })
+  if (previous !== null && (local ?? readLayout(localFile)) !== previous) {
+    console.warn('В папке уже есть локальный канвас. Сохраняем его; прежняя раскладка остаётся в:', workspace.registration)
+  }
+  markMigrated(workspace)
+  return board
 }
 
 export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
   const defaultBoard = createBoard(vaultDirectory)
   const root = defaultBoard.get().root
   const boards = new Map([['default', {
-    id: 'default', title: 'Рабочая доска', root, board: defaultBoard, info: identity(root), running: new Set(),
+    id: 'default', root, board: defaultBoard, info: identity(root), running: new Set(),
   }]])
   let storage
   let storageInfo
@@ -74,13 +121,13 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
     if (storage) {
       const current = identity(storage)
       if (storageInfo.dev !== current.dev || storageInfo.ino !== current.ino) {
-        throw problem(409, 'Папка дополнительных досок была перемещена или заменена.')
+        throw problem(409, 'Папка хранения была перемещена или заменена.')
       }
       return storage
     }
     const path = canonicalDestination(workspaceDirectory)
     if (within(root, path) || within(path, root)) {
-      throw problem(400, 'Дополнительные доски и рабочая доска должны храниться в отдельных папках.')
+      throw problem(400, 'Основная папка и папка хранения должны быть отдельными каталогами.')
     }
     if (create) mkdirSync(path, { recursive: true })
     try {
@@ -114,27 +161,110 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
     }
   }
 
-  function info({ id, title, root }) {
-    return { id, title, root }
+  function projectStorage(create) {
+    const storage = getStorage(create)
+    if (!storage) return null
+    const path = join(storage, '.projects')
+    if (create) mkdirSync(path, { recursive: true, mode: 0o700 })
+    try {
+      identity(path)
+      return path
+    } catch (error) {
+      if (!create && error.code === 'ENOENT') return null
+      throw error
+    }
+  }
+
+  const savedProjects = projectStorage(false)
+  if (savedProjects) {
+    for (const entry of readdirSync(savedProjects, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !workspaceId.test(entry.name) || boards.has(entry.name)) continue
+      const metadata = join(savedProjects, entry.name)
+      try {
+        const metadataInfo = identity(metadata)
+        const marker = join(metadata, projectMarker)
+        const file = lstatSync(marker)
+        if (!file.isFile() || file.size > 16384) continue
+        const saved = JSON.parse(readFileSync(marker, 'utf8'))
+        if (![1, 2].includes(saved.version) || typeof saved.root !== 'string' || !isAbsolute(saved.root)) continue
+        const current = identity(saved.root)
+        if (current.dev !== saved.dev || current.ino !== saved.ino) continue
+        if ([...boards.values()].some(folder => folder.root === saved.root)) continue
+        boards.set(entry.name, {
+          id: entry.name, root: saved.root, info: current,
+          registration: metadata, registrationInfo: metadataInfo, registrationVersion: saved.version, running: new Set(),
+        })
+      } catch (error) {
+        if (error.code !== 'ENOENT') console.warn('Не удалось открыть сохранённую папку:', error.message)
+      }
+    }
+  }
+
+  function info({ id, root }) {
+    return { id, title: basename(root), root, project: true }
+  }
+
+  function checkIdentity(path, expected) {
+    let current
+    try {
+      current = identity(path)
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+        throw problem(409, 'Папка была перемещена или заменена.')
+      }
+      throw error
+    }
+    if (expected.dev !== current.dev || expected.ino !== current.ino) {
+      throw problem(409, 'Папка была перемещена или заменена.')
+    }
   }
 
   function open(id) {
     const workspace = boards.get(id)
-    if (!workspace) throw problem(404, 'Доска не найдена.')
-    let current
+    if (!workspace) throw problem(404, 'Папка не найдена.')
+    checkIdentity(workspace.root, workspace.info)
+    if (workspace.registration) checkIdentity(workspace.registration, workspace.registrationInfo)
+    workspace.board ??= openFolderBoard(workspace)
+    return workspace
+  }
+
+  function attach(value) {
+    if (typeof value !== 'string' || value.includes('\0') || !isAbsolute(value)) {
+      throw problem(400, 'Укажи абсолютный путь к папке.')
+    }
+    let path
+    let directory
     try {
-      current = identity(workspace.root)
+      path = realpathSync(value)
+      directory = identity(path)
     } catch (error) {
-      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
-        throw problem(409, 'Папка доски была перемещена или заменена.')
+      if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(error.code) || error.status === 409) {
+        throw problem(400, 'Папка не найдена или недоступна.')
       }
       throw error
     }
-    if (workspace.info.dev !== current.dev || workspace.info.ino !== current.ino) {
-      throw problem(409, 'Папка доски была перемещена или заменена.')
+    const existing = [...boards.values()].find(board => board.root.normalize('NFC') === path.normalize('NFC'))
+    if (existing) return info(open(existing.id))
+    if (dirname(path) === path) throw problem(400, 'Выбери рабочую папку.')
+    const storage = getStorage(true)
+    if (path === storage || within(join(storage, '.projects'), path)) {
+      throw problem(400, 'Выбери рабочую папку.')
     }
-    workspace.board ??= createBoard(workspace.root)
-    return workspace
+    const id = randomUUID()
+    const registration = join(projectStorage(true), id)
+    mkdirSync(registration, { mode: 0o700 })
+    const workspace = { id, root: path, info: directory, registration,
+      registrationInfo: identity(registration), registrationVersion: 2, running: new Set() }
+    try {
+      writeFileSync(join(registration, projectMarker), registrationContents(workspace), { flag: 'wx', mode: 0o600 })
+      workspace.board = createBoard(path, { createDirectory: false })
+    } catch (error) {
+      try { unlinkSync(join(registration, projectMarker)) } catch {}
+      try { rmdirSync(registration) } catch {}
+      throw error
+    }
+    boards.set(id, workspace)
+    return info(workspace)
   }
 
   function create(value) {
@@ -154,7 +284,7 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
         const id = randomUUID()
         writeFileSync(marker, JSON.stringify({ version: 1, id, title }) + '\n', { flag: 'wx', mode: 0o600 })
         const root = realpathSync(path)
-        const workspace = { id, title, root, info: identity(root), running: new Set() }
+        const workspace = { id, root, info: identity(root), board: createBoard(root, { createDirectory: false }), running: new Set() }
         boards.set(id, workspace)
         return info(workspace)
       } catch (error) {
@@ -165,5 +295,44 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
     }
   }
 
-  return { list: () => Array.from(boards.values(), info), create, open }
+  function trash(id, moveToTrash, nodeId) {
+    const workspace = open(id)
+    const destination = nodeId ? workspace.board.getFolderPath(nodeId) : workspace.root
+    const container = storage ?? canonicalDestination(workspaceDirectory)
+    if (within(destination, root) || within(destination, container) || within(join(container, '.projects'), destination)) {
+      throw problem(403, 'Эту папку нельзя удалить из Codex Canvas.')
+    }
+    const ancestors = []
+    const removed = []
+    for (const folder of boards.values()) {
+      if (within(destination, folder.root)) removed.push(folder)
+      else if (within(folder.root, destination)) ancestors.push(folder)
+    }
+    if ([...ancestors, ...removed].some(folder => folder.running.size)) {
+      throw problem(409, 'Дождись завершения запросов Codex в затронутых папках.')
+    }
+    const parents = ancestors.map(folder => open(folder.id))
+    const restore = []
+    try {
+      for (const parent of parents) {
+        const undo = parent.board.forgetFolder(destination)
+        if (undo) restore.push(undo)
+      }
+      moveToTrash(destination)
+    } catch (error) {
+      for (const undo of restore.reverse()) {
+        try { undo() } catch (failure) { console.error('Не удалось восстановить раскладку папки:', failure.message) }
+      }
+      throw error
+    }
+    for (const folder of removed) boards.delete(folder.id)
+  }
+
+  return {
+    list: () => Array.from(boards.values(), info), create, open, attach, trash,
+    privateRoots(folder) {
+      const container = storage ?? canonicalDestination(workspaceDirectory)
+      return folder !== container && within(folder, container) ? [container] : []
+    },
+  }
 }

@@ -1,12 +1,15 @@
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { readFile, realpath } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { homedir } from 'node:os'
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { canvasImportAllowance, maxMarkdownBytes, parseCanvasImport, readCanvasMarkdown, vaultMarkdownPrefix } from './canvas-items.js'
+import {
+  canvasImportAllowance, isProjectSegment, maxMarkdownBytes, parseCanvasImport, readCanvasMarkdown, vaultMarkdownPrefix,
+} from './canvas-items.js'
 import { createCodexBridge, summaryFormatVersion } from './codex.js'
+import { collectLinkedContext } from './chat-context.js'
 import { collectMarkdownLinks } from './markdown-links.js'
 import { createWorkspaceRegistry } from './workspaces.js'
 import {
@@ -19,6 +22,7 @@ const vaultRoot = resolve(process.env.CANVAS_VAULT_DIR ?? fileURLToPath(new URL(
 const buildRoot = fileURLToPath(new URL('../dist', import.meta.url))
 const workspaces = createWorkspaceRegistry(vaultRoot, resolve(process.env.CANVAS_WORKSPACES_DIR ?? `${vaultRoot}-boards`))
 const codex = createCodexBridge()
+const hydratingChats = new WeakMap()
 const codexHome = resolve(process.env.CODEX_HOME ?? resolve(homedir(), '.codex'))
 const generatedCache = new Map()
 const generatedCacheTTL = 20_000
@@ -180,7 +184,15 @@ async function sendChat(req, res, id, { board, running, id: workspaceId }) {
   let threadId = chat.threadId
   running.add(id)
   try {
+    await hydrateProjectChat(board, id)
     const folder = board.getChatFolder(id)
+    const context = await collectLinkedContext(board, id, folder, uploads, async node => {
+      const thread = await codex.readThread(node.threadId)
+      const root = board.get().root
+      const chat = await projectChat(root, thread, workspaces.privateRoots(root))
+      if (!chat || chat.folder !== node.workingDirectory) throw new HttpError(404, 'Связанный чат недоступен.')
+      return codex.readThreadMessages(thread)
+    })
     if (uploads.length) {
       attachments = await saveImageUploads(uploads, board.getChatImageFolder(id), board.getChatTranscriptFolder(id))
     }
@@ -199,11 +211,12 @@ async function sendChat(req, res, id, { board, running, id: workspaceId }) {
       folder,
       title: chat.title,
       prompt: text,
+      context: context.text,
       model,
       effort,
       approvalPolicy,
       mode,
-      images: attachments.map(({ file }) => file),
+      images: [...attachments.map(({ file }) => file), ...context.images],
       onThread: value => {
         threadId = value
         publish({ type: 'node', node: board.update(id, { threadId }) })
@@ -312,14 +325,14 @@ function validateQuestionAnswers(answers) {
 
 async function convertChat(req, res, id, { board, running }) {
   await readJson(req)
-  const chat = getChat(board, id)
+  getChat(board, id)
   requireIdleChat(running, id)
-  if (chat.messages.length === 0) {
-    throw new HttpError(400, 'Отправь хотя бы одно сообщение, чтобы создать Markdown-заметку.')
-  }
-
   running.add(id)
   try {
+    const chat = await hydrateProjectChat(board, id)
+    if (chat.messages.length === 0) {
+      throw new HttpError(400, 'Отправь хотя бы одно сообщение, чтобы создать Markdown-заметку.')
+    }
     let node
     if (
       chat.artifactPath && chat.artifactMessageCount === chat.messages.length
@@ -367,6 +380,11 @@ async function reveal(req, res, { board, root: boardRoot }) {
     throw new HttpError(501, 'Открытие папки доступно только на macOS.')
   }
   const node = id ? getNode(board, id) : null
+  if (node?.kind === 'folder' || node?.kind === 'file') {
+    const { absolute } = board.getReferencePath(id)
+    await openFinder('/usr/bin/open', ['-R', absolute])
+    return sendJson(res, 200, { path: absolute })
+  }
   const nodePath = node?.archived && artifact !== false ? node.artifactPath ?? node.path : node?.path
   const candidate = nodePath ? resolve(boardRoot, nodePath) : node ? null : boardRoot
   const path = candidate && await finderPath(boardRoot, candidate)
@@ -388,18 +406,98 @@ async function reveal(req, res, { board, root: boardRoot }) {
   throw new HttpError(404, 'Папка элемента не найдена.')
 }
 
+function pathWithin(root, path) {
+  const inside = relative(root, path)
+  return !isAbsolute(inside) && inside !== '..' && !inside.startsWith(`..${sep}`)
+}
+
+async function projectChat(root, thread, excludedRoots) {
+  if (typeof thread.id !== 'string' || !/^[\w-]{1,128}$/u.test(thread.id)
+    || typeof thread.cwd !== 'string' || !isAbsolute(thread.cwd)) return null
+  const actual = await finderPath(root, thread.cwd).catch(error => {
+    if ([403, 404].includes(error.status) || ['EACCES', 'EPERM', 'ELOOP'].includes(error.code)) return null
+    throw error
+  })
+  if (!actual || excludedRoots.some(path => pathWithin(path, actual))) return null
+  const folder = relative(root, actual)
+  if (folder && !folder.split(sep).every(isProjectSegment)) return null
+  const preview = typeof thread.preview === 'string'
+    ? Array.from(thread.preview.replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim()).slice(0, 360).join('')
+    : ''
+  const label = (typeof thread.name === 'string' && thread.name.trim()) || preview || 'Чат Codex'
+  const title = Array.from(label.replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim()).slice(0, 100).join('')
+  return { id: thread.id, title: title || 'Чат Codex', folder, updatedAt: thread.updatedAt, preview }
+}
+
+// Folder cards require only thread metadata. Read and persist the full history
+// once a chat is opened, used or converted, sharing concurrent load requests.
+async function hydrateProjectChat(board, id) {
+  const node = getChat(board, id)
+  if (!node.deferredHistory) return node
+  let requests = hydratingChats.get(board)
+  if (!requests) {
+    requests = new Map()
+    hydratingChats.set(board, requests)
+  }
+  if (!requests.has(id)) {
+    const request = (async () => {
+      const thread = await codex.readThread(node.threadId)
+      const root = board.get().root
+      const chat = await projectChat(root, thread, workspaces.privateRoots(root))
+      if (!chat || chat.folder !== node.workingDirectory) {
+        throw new HttpError(404, 'Этот чат больше не относится к выбранной папке.')
+      }
+      return board.hydrateThread(id, await codex.readThreadMessages(thread))
+    })().finally(() => requests.delete(id))
+    requests.set(id, request)
+  }
+  return requests.get(id)
+}
+
+async function chooseProjectFolder(res) {
+  if (process.platform !== 'darwin') throw new HttpError(501, 'Введи путь к папке вручную.')
+  try {
+    const { stdout } = await openFinder('/usr/bin/osascript', [
+      '-e', 'POSIX path of (choose folder with prompt "Выбери папку для Codex Canvas")',
+    ])
+    sendJson(res, 200, { path: stdout.replace(/\r?\n$/u, '') })
+  } catch (error) {
+    if (error.stderr?.includes('(-128)')) return sendJson(res, 200, { path: null })
+    throw new HttpError(500, 'Не удалось открыть окно выбора папки. Введи путь вручную.')
+  }
+}
+
+function moveFolderToTrash(path) {
+  if (process.platform !== 'darwin') throw new HttpError(501, 'Перемещение в Корзину доступно на macOS.')
+  const script = `
+    ObjC.import('Foundation')
+    function run(args) {
+      const error = Ref()
+      const url = $.NSURL.fileURLWithPath(args[0])
+      if (!$.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError(url, Ref(), error)) {
+        throw Error(ObjC.unwrap(error[0].localizedDescription))
+      }
+    }
+  `
+  try {
+    execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script, path], { stdio: 'pipe' })
+  } catch {
+    throw new HttpError(409, 'macOS не удалось переместить папку в Корзину.')
+  }
+}
+
 async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
   const { method } = req
   const { board, root: boardRoot, running } = workspace
   const nodeMatch = path.match(/^\/api\/nodes\/([\w-]+)$/)
   const [, markdownId] = path.match(/^\/api\/markdown\/([\w-]+)$/) ?? []
   const [, itemId, itemAction] = path.match(/^\/api\/nodes\/([\w-]+)\/(markdown|image)$/) ?? []
-  const [, chatId, chatAction] = path.match(/^\/api\/chat\/([\w-]+)\/(send|stop|approval|questions|convert|artifact|activity|image|generated-images|generated-image)$/) ?? []
+  const [, chatId, chatAction] = path.match(/^\/api\/chat\/([\w-]+)\/(send|stop|approval|questions|convert|artifact|activity|history|image|generated-images|generated-image)$/) ?? []
 
   if (method === 'GET' && path === '/api/health') {
     sendJson(res, 200, { app: 'codex-canvas', root: boardRoot })
   } else if (method === 'GET' && path === '/api/board') {
-    sendJson(res, 200, board.get())
+    sendJson(res, 200, board.syncFolder({ excludedRoots: workspaces.privateRoots(boardRoot) }))
   } else if (method === 'GET' && path === '/api/models') {
     sendJson(res, 200, { models: await codex.listModels() })
   } else if (method === 'GET' && path === '/api/canvas') {
@@ -407,7 +505,35 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
       'Content-Disposition': 'attachment; filename="codex-canvas.canvas"',
     })
   } else if (method === 'GET' && path === '/api/markdown/links') {
-    sendJson(res, 200, await collectMarkdownLinks(board))
+    sendJson(res, 200, await collectMarkdownLinks(board, workspaces.privateRoots(boardRoot)))
+  } else if (path === '/api/project/chats' && method === 'GET') {
+    const excluded = workspaces.privateRoots(boardRoot)
+    const chats = new Map()
+    for await (const thread of codex.listThreads()) {
+      const chat = await projectChat(boardRoot, thread, excluded)
+      if (chat && !chats.has(chat.id)) chats.set(chat.id, chat)
+    }
+    const catalog = [...chats.values()]
+    const synced = workspaces.open(workspace.id).board.syncFolder({
+      threads: catalog, excludedRoots: excluded,
+    })
+    // Return the imported cards so initial load and refresh can append missing
+    // cards without overwriting user edits made while history was loading.
+    sendJson(res, 200, { chats: catalog, nodes: synced.nodes.filter(node => node.imported || node.kind === 'frame') })
+  } else if (path === '/api/project/chats' && method === 'POST') {
+    const { id } = await readJson(req)
+    if (typeof id !== 'string' || !/^[\w-]{1,128}$/u.test(id)) throw new HttpError(400, 'Неверный идентификатор чата.')
+    const existing = board.get().nodes.find(node => node.kind === 'chat' && node.threadId === id)
+    if (existing) return sendJson(res, 200, await hydrateProjectChat(board, existing.id))
+    const thread = await codex.readThread(id)
+    const excludedRoots = workspaces.privateRoots(boardRoot)
+    const chat = await projectChat(boardRoot, thread, excludedRoots)
+    if (!chat) throw new HttpError(404, 'Этот чат не относится к выбранной папке.')
+    const messages = await codex.readThreadMessages(thread)
+    const { nodes } = workspaces.open(workspace.id).board.syncFolder({ threads: [chat], excludedRoots })
+    const imported = nodes.find(node => node.kind === 'chat' && node.threadId === id)
+    if (!imported) throw new HttpError(404, 'Папка чата не найдена.')
+    sendJson(res, 200, board.hydrateThread(imported.id, messages))
   } else if (method === 'GET' && markdownId) {
     sendJson(res, 200, board.getMarkdown(markdownId))
   } else if (method === 'PUT' && markdownId) {
@@ -446,11 +572,18 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
   } else if (method === 'PATCH' && nodeMatch) {
     const patch = await readJson(req)
     sendJson(res, 200, updateNode(workspace, nodeMatch[1], patch))
+  } else if (method === 'DELETE' && nodeMatch) {
+    await readJson(req)
+    workspaces.trash(workspace.id, moveFolderToTrash, nodeMatch[1])
+    sendJson(res, 200, { board: board.get(), workspaces: workspaces.list() })
   } else if (method === 'PUT' && path === '/api/edges') {
     const { edges } = await readJson(req)
     sendJson(res, 200, board.setEdges(edges))
   } else if (method === 'POST' && chatAction === 'send') {
     await sendChat(req, res, chatId, workspace)
+  } else if (method === 'POST' && chatAction === 'history') {
+    await readJson(req)
+    sendJson(res, 200, await hydrateProjectChat(board, chatId))
   } else if (method === 'POST' && chatAction === 'stop') {
     await readJson(req)
     const { threadId } = getChat(board, chatId)
@@ -516,13 +649,23 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
 }
 
 async function routeApi(req, res, { pathname, searchParams }) {
+  if (req.method === 'POST' && pathname === '/api/workspaces/choose-folder') {
+    await readJson(req)
+    return chooseProjectFolder(res)
+  }
   if (pathname === '/api/workspaces') {
     if (req.method === 'GET') return sendJson(res, 200, { workspaces: workspaces.list() })
     if (req.method === 'POST') {
-      const { title } = await readJson(req)
-      return sendJson(res, 201, { workspace: workspaces.create(title) })
+      const { title, path } = await readJson(req)
+      return sendJson(res, 201, { workspace: path === undefined ? workspaces.create(title) : workspaces.attach(path) })
     }
     throw new HttpError(405, 'Метод не поддерживается.')
+  }
+  const workspaceDelete = pathname.match(/^\/api\/workspaces\/([\w-]+)$/)
+  if (req.method === 'DELETE' && workspaceDelete) {
+    await readJson(req)
+    workspaces.trash(workspaceDelete[1], moveFolderToTrash)
+    return sendJson(res, 200, { workspaces: workspaces.list() })
   }
   const scope = pathname.match(/^\/api\/workspaces\/([\w-]+)(\/.*)$/)
   if (!scope && pathname.startsWith('/api/workspaces/')) throw new HttpError(404, 'Запрос не найден.')

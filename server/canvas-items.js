@@ -16,6 +16,10 @@ export function isVisibleVaultSegment(segment) {
     && !/[\\\x00-\x1f\x7f]/u.test(segment))
 }
 
+export function isProjectSegment(segment) {
+  return isVisibleVaultSegment(segment) && segment !== 'node_modules' && !segment.startsWith('chat-images-')
+}
+
 export function isVaultMarkdownPath(path) {
   return typeof path === 'string' && /\.(md|markdown)$/iu.test(path) && path.split('/').every(isVisibleVaultSegment)
 }

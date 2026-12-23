@@ -1,0 +1,96 @@
+import { readdirSync, realpathSync } from 'node:fs'
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { isProjectSegment } from './canvas-items.js'
+
+const dimensions = {
+  frame: { width: 360, height: 210 },
+  file: { width: 260, height: 110 },
+  chat: { width: 260, height: 150 },
+  markdown: { width: 320, height: 248 },
+  image: { width: 320, height: 220 },
+}
+const order = ['frame', 'chat', 'markdown', 'image', 'file']
+const imageExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif'])
+const inaccessible = new Set(['EACCES', 'ENOENT', 'ENOTDIR', 'ELOOP', 'EPERM'])
+const gap = 28
+
+export function inside(parent, child) {
+  const relativePath = relative(parent, child)
+  return !isAbsolute(relativePath) && relativePath !== '..' && !relativePath.startsWith(`..${sep}`)
+}
+
+export function* folderEntries(root, excludedRoots = []) {
+  const pending = ['']
+  while (pending.length) {
+    const folder = pending.pop()
+    const absolute = join(root, folder)
+    try {
+      if (realpathSync(absolute).normalize('NFC') !== absolute.normalize('NFC')) continue
+      for (const entry of readdirSync(absolute, { withFileTypes: true })) {
+        if (!isProjectSegment(entry.name) || excludedRoots.some(path => inside(path, join(absolute, entry.name)))) continue
+        if (!entry.isDirectory() && !entry.isFile()) continue
+        const extension = extname(entry.name).toLowerCase()
+        const kind = entry.isDirectory() ? 'frame' : /\.(md|markdown)$/iu.test(extension) ? 'markdown'
+          : imageExtensions.has(extension) ? 'image' : 'file'
+        const path = join(folder, entry.name)
+        const name = kind === 'markdown' || kind === 'image' ? entry.name.slice(0, -extension.length) : entry.name
+        const title = Array.from(name.trim() || entry.name.trim() || (entry.isDirectory() ? 'Папка' : 'Файл'))
+          .slice(0, 100).join('').normalize('NFC')
+        yield { kind, title, path, imported: true }
+        if (kind === 'frame') pending.push(path)
+      }
+    } catch (error) {
+      if (!folder || !inaccessible.has(error.code)) throw error
+    }
+  }
+}
+
+export function pathKey(root, file) {
+  return typeof file === 'string' ? resolve(root, file).normalize('NFC') : null
+}
+
+export function containingFolder(node) {
+  if (node.workingDirectory !== undefined) return node.workingDirectory
+  const path = node.artifactPath ?? node.path
+  if (path === undefined) return ''
+  const folder = dirname(path)
+  return folder === '.' ? '' : folder
+}
+
+export function overlaps(a, b) {
+  return a.x < b.x + b.width + gap && a.x + a.width + gap > b.x
+    && a.y < b.y + b.height + gap && a.y + a.height + gap > b.y
+}
+
+export function fitFolderFrame(frame, children) {
+  const width = children.reduce((size, node) => Math.max(size, node.x + node.width + gap), frame.width ?? dimensions.frame.width)
+  const height = children.reduce((size, node) => Math.max(size, node.y + node.height + gap), frame.height ?? dimensions.frame.height)
+  return width === frame.width && height === frame.height ? frame : { ...frame, width, height }
+}
+
+// Lay out new siblings below existing cards, using their actual sizes rather
+// than treating every frame as a fixed-size tile.
+export function placeFolderEntries(nodes, entries, nested) {
+  if (!entries.length) return []
+  const originX = nested ? 28 : 40
+  const originY = nested ? 62 : 40
+  const sized = entries.map(entry => ({ ...dimensions[entry.kind], ...entry }))
+  const area = sized.reduce((sum, { width, height }) => sum + (width + gap) * (height + gap), 0)
+  const rowWidth = sized.reduce((size, node) => Math.max(size, node.width), Math.max(nested ? 720 : 1200, Math.sqrt(area) * 1.4))
+  let x = originX
+  let y = nodes.reduce((bottom, node) => Math.max(bottom, node.y + node.height + gap), originY)
+  let rowHeight = 0
+  return sized.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)
+    || a.title.localeCompare(b.title, undefined, { numeric: true }) || a.id.localeCompare(b.id))
+    .map(node => {
+      if (x + node.width > originX + rowWidth) {
+        x = originX
+        y += rowHeight + gap
+        rowHeight = 0
+      }
+      const placed = { ...node, x, y }
+      x += node.width + gap
+      rowHeight = Math.max(rowHeight, node.height)
+      return placed
+    })
+}

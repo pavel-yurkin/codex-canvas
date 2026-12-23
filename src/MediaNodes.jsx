@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { Handle, Position } from '@xyflow/react';
-import { Check, FileText, Image, Palette, Pencil, StickyNote } from 'lucide-react';
-import ArtifactPreview from './ArtifactPreview.jsx';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Handle, NodeResizeControl, Position, useStore } from '@xyflow/react';
+import { ArrowUpRight, Check, File, FileText, Folder, Image, Palette, Pencil, StickyNote } from 'lucide-react';
+import { NoteOverview, useArtifact } from './ArtifactPreview.jsx';
 import ChatImage, { canvasImagePath } from './ChatImage.jsx';
+import { notePreview } from './note-preview.js';
 import './media-nodes.css';
 
 const stickerColors = [
@@ -15,11 +16,11 @@ const stickerColors = [
   { value: '6', label: 'Фиолетовый' },
 ];
 
-function MediaCard({ node, selected, Icon, linkStart, headingTitle, headingAction, children }) {
+function MediaCard({ node, selected, Icon, linkStart, headingTitle, headingAction, className = '', label = node.title, children }) {
   return (
-    <article className={`media-node media-node-${node.kind}${selected || linkStart ? ' media-node-selected' : ''}`}
+    <article className={`media-node media-node-${node.kind}${selected || linkStart ? ' media-node-selected' : ''}${className ? ' ' + className : ''}`}
       data-sticker-color={node.kind === 'sticky' ? node.color ?? 'default' : undefined}
-      aria-label={node.title}>
+      aria-label={label}>
       <Handle type="target" id="in" position={Position.Left} />
       <Handle type="source" id="out" position={Position.Right} />
       <div className="media-node-heading">
@@ -344,18 +345,58 @@ export function ImageNode({ data, selected }) {
   );
 }
 
+export function DirectoryEntryNode({ data, selected }) {
+  const { node, linkStart, placing, openFolder, reveal } = data;
+  const folder = node.kind === 'folder';
+  const name = node.path?.split('/').at(-1) || node.title;
+  const extension = name.match(/\.([^./]+)$/u)?.[1];
+  const type = folder ? 'Папка' : extension && extension.length <= 12 ? `${extension.toUpperCase()} · файл` : 'Файл';
+  const action = folder ? 'Открыть папку' : 'Показать файл в Finder';
+  return (
+    <MediaCard node={node} selected={selected} linkStart={linkStart} Icon={folder ? Folder : File}
+      className="media-node-entry" headingTitle={<strong title={node.path}>{node.title}</strong>}
+      headingAction={!placing && (
+        <button type="button" className="icon-btn entry-open-button nodrag nopan" aria-label={`${action}: ${node.title}`} title={action}
+          onClick={event => {
+            event.stopPropagation();
+            if (folder) openFolder(node.path);
+            else reveal(node.id);
+          }} onDoubleClick={event => event.stopPropagation()}>
+          <ArrowUpRight size={15} aria-hidden="true" />
+        </button>
+      )}>
+      <div className="entry-node-kind" title={node.path}>{type}</div>
+    </MediaCard>
+  );
+}
+
 export function MarkdownNode({ data, selected }) {
-  const { node, linkStart, placing, openMarkdown, openNote, markdownRevision } = data;
+  const { node, linkStart, placing, openMarkdown, openNote, markdownRevision, resize, resizeEnd } = data;
+  const zoomedOut = useStore(state => state.transform[2] < 0.55);
+  const titleOnly = zoomedOut && !selected;
+  const { artifact, error } = useArtifact(node.id, true, node.path + ':' + markdownRevision);
+  const { heading, markdown } = useMemo(() => notePreview(artifact?.markdown ?? null), [artifact?.markdown]);
+  const title = heading || node.title;
+  const label = title === node.title ? title : `${title} — файл ${node.title}`;
   const edit = !placing && (
     <button className="icon-btn markdown-edit-button nodrag nopan" type="button"
-      title="Редактировать Markdown" aria-label="Редактировать Markdown"
+      title="Открыть заметку" aria-label="Открыть заметку"
       onClick={event => { event.stopPropagation(); openMarkdown(node.id); }}>
       <Pencil size={14} aria-hidden="true" />
     </button>
   );
   return (
-    <MediaCard node={node} selected={selected} linkStart={linkStart} Icon={FileText} headingAction={edit}>
-      <ArtifactPreview key={node.path + ':' + markdownRevision} id={node.id} markdownFile openNote={openNote} />
+    <MediaCard node={node} selected={selected} linkStart={linkStart} Icon={FileText} headingAction={edit}
+      className={titleOnly ? 'note-title-only' : undefined}
+      label={label}
+      headingTitle={<strong title={heading && heading !== node.title ? heading + '\n' + node.title : node.title}>{title}</strong>}>
+      <NoteOverview id={node.id} markdown={markdown} error={error} heading={heading} openNote={openNote} />
+      {selected && !placing && ['top-left', 'top-right', 'bottom-left', 'bottom-right'].map(position => (
+        <NodeResizeControl key={position} position={position} minWidth={180} minHeight={140}
+          className="note-resize-handle"
+          onResize={(_, rect) => resize(node.id, rect)}
+          onResizeEnd={(_, rect) => resizeEnd(node.id, rect)} />
+      ))}
     </MediaCard>
   );
 }

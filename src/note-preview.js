@@ -1,0 +1,31 @@
+import { parser, GFM } from '@lezer/markdown';
+
+const markdownParser = parser.configure(GFM);
+const ignored = new Set(['HeaderMark', 'EmphasisMark', 'StrikethroughMark', 'CodeMark',
+  'LinkMark', 'URL', 'LinkLabel', 'HTMLTag', 'Comment']);
+
+function inlineText(markdown, node) {
+  if (ignored.has(node.name)) return '';
+  if (node.name === 'Escape') return markdown.slice(node.from + 1, node.to);
+
+  let result = '';
+  let cursor = node.from;
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    result += markdown.slice(cursor, child.from) + inlineText(markdown, child);
+    cursor = child.to;
+  }
+  return result + markdown.slice(cursor, node.to);
+}
+
+export function notePreview(markdown) {
+  if (markdown === null) return { heading: '', markdown };
+
+  const document = markdownParser.parse(markdown).topNode;
+  for (let block = document.firstChild; block; block = block.nextSibling) {
+    if (block.name !== 'ATXHeading1' && block.name !== 'SetextHeading1') continue;
+    const heading = inlineText(markdown, block).replace(/\s+/gu, ' ').trim();
+    if (!heading) continue;
+    return { heading, markdown: markdown.slice(0, block.from) + markdown.slice(block.to) };
+  }
+  return { heading: '', markdown };
+}

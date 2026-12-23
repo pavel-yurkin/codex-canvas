@@ -6,19 +6,22 @@ Codex Canvas is a local visual workspace for chatting with Codex directly in can
 
 | Area | Entry points |
 | --- | --- |
-| Canvas, cards, and folder tree | `src/App.jsx`, `src/CanvasNodes.jsx`, `src/MediaNodes.jsx`, `src/Inspector.jsx` |
+| Canvas, cards, and folder tree | `src/App.jsx`, `src/CanvasNodes.jsx`, `src/MediaNodes.jsx`, `src/Inspector.jsx`, `server/folder-layout.js` |
 | Workspace switching and tabs | `src/WorkspaceSwitcher.jsx`, `src/WorkspaceView.jsx`, `src/workspace-tabs.js`, `src/workspace-session.js` |
-| Markdown and graph | `src/MarkdownEditor.jsx` and `src/MarkdownInput.jsx` use CodeMirror. Check `src/note-links.js`, `server/markdown-links.js`, and `src/GraphView.jsx` for links, backlinks, and graph changes. |
+| Markdown and note links | `src/MarkdownEditor.jsx` and `src/MarkdownInput.jsx` use CodeMirror. `src/note-links.js` and `server/markdown-links.js` index links and backlinks. |
+| Relationship graph | `src/GraphView.jsx` renders the graph. `src/graph-layout.js` positions nodes and folder groups. `src/graph-routing.js` routes edges from the displayed positions. |
 | HTTP and storage | `server/index.js` serves the build and the API. `server/board.js` owns board mutations and file operations. `server/workspaces.js` owns workspace discovery and creation. |
-| Codex integration | `server/codex.js` starts the signed-in Codex CLI app server over stdio. The Node API streams chat events as NDJSON to `src/board.js`. |
+| Codex integration | `server/codex.js` starts the signed-in Codex CLI app server over stdio. `server/chat-context.js` assembles sources connected to a chat. The Node API streams chat events as NDJSON to `src/board.js`. |
 | macOS launcher | `macos/launcher.swift` embeds the web UI in WKWebView and manages the user LaunchAgent. `macos/install-launcher.sh` installs the app under `~/Applications`. |
 
 The frontend uses React, React Flow, and Vite. The server uses Node.js ES modules.
 
 ## Storage and behavior
 
-- The default board is in `canvas-workspace/`. Additional boards are in `canvas-workspace-boards/` by default. Override these roots with `CANVAS_VAULT_DIR` and `CANVAS_WORKSPACES_DIR`. Use separate, non-nested roots.
-- Each board saves layout and cards in `.codex-canvas.json`. Additional boards have a `.codex-canvas-workspace.json` marker. Frames map to folders, and a chat uses its frame's folder as the working directory.
+- The default folder is `canvas-workspace/`. Newly created folders and registrations for existing folders are stored under `canvas-workspace-boards/` by default. Override these roots with `CANVAS_VAULT_DIR` and `CANVAS_WORKSPACES_DIR`. Use separate, non-nested roots.
+- Each opened folder saves layout and cards in its own `.codex-canvas.json`. Newly created folders have a `.codex-canvas-workspace.json` marker. Existing folders are registered under `.projects/` in the workspace storage root.
+- Folder synchronization places visible subfolders in nested frames and files inside their parent folder. Codex thread cards follow their working directories and load their transcripts when needed.
+- The relationship graph combines canvas edges and Markdown links. Graph positions are stored in browser local storage, with separate positions for grouped and ungrouped views.
 - Route board-specific requests through `src/workspace-api.js`. Requests for additional boards use `/api/workspaces/:id/…`. The unscoped board routes serve the default board.
 - Markdown saves include a file version to detect concurrent edits. Archiving writes a summary in the chat's folder and moves the transcript and attachments into `chat_archive/`.
 - Use temporary workspace folders for tests that change files and for demo screenshots. Keep local board and Codex session data out of commits.
@@ -30,6 +33,7 @@ Use Node.js 24+ and pnpm.
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
+pnpm test
 pnpm start
 ```
 

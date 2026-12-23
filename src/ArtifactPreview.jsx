@@ -1,43 +1,83 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from './board.js';
 import BoardMarkdown from './BoardMarkdown.jsx';
 
-export default function ArtifactPreview({ id, markdownFile = false, openNote }) {
-  const [artifact, setArtifact] = useState(null);
-  const [error, setError] = useState(null);
+export function useArtifact(id, markdownFile, revision) {
+  const [result, setResult] = useState(null);
+  const key = JSON.stringify([id, markdownFile, revision]);
 
   useEffect(() => {
-    let revision = 0;
+    let requestVersion = 0;
     const encodedId = encodeURIComponent(id);
     const endpoint = markdownFile ? '/nodes/' + encodedId + '/markdown' : '/chat/' + encodedId + '/artifact';
 
     function load() {
-      const request = ++revision;
+      const request = ++requestVersion;
       api(endpoint).then(
-        result => {
-          if (request === revision) {
-            setArtifact(result);
-            setError(null);
+        artifact => {
+          if (request === requestVersion) {
+            setResult({ key, artifact, error: null });
           }
         },
-        problem => { if (request === revision) setError(problem.message); },
+        problem => {
+          if (request === requestVersion) setResult({ key, artifact: null, error: problem.message });
+        },
       );
     }
 
     load();
     window.addEventListener('focus', load);
     return () => {
-      revision++;
+      requestVersion++;
       window.removeEventListener('focus', load);
     };
-  }, [id, markdownFile]);
+  }, [id, markdownFile, key]);
+
+  return result?.key === key ? result : { artifact: null, error: null };
+}
+
+export function NoteOverview({ id, markdown, error, heading, openNote }) {
+  const [overflowing, setOverflowing] = useState(false);
+  const preview = useRef(null);
+  const content = useRef(null);
+
+  useEffect(() => {
+    const viewport = preview.current;
+    const observer = new ResizeObserver(() => {
+      setOverflowing(viewport.scrollHeight > viewport.clientHeight + 1);
+    });
+    observer.observe(viewport);
+    observer.observe(content.current);
+    return () => observer.disconnect();
+  }, []);
+
+  function keepInteractiveClicks(event) {
+    if (event.target.closest('a, button, input')) event.stopPropagation();
+  }
+
+  return (
+    <div className={`artifact-preview canvas-markdown-preview message-body note-overview nodrag${overflowing ? ' note-overview-overflow' : ''}`}
+      ref={preview} tabIndex={0} role="region" aria-label="Предпросмотр Markdown"
+      onClick={keepInteractiveClicks} onDoubleClick={keepInteractiveClicks}>
+      <div className="note-overview-content" ref={content}>
+        {error ? <p role="alert">{error}</p> : markdown === null
+          ? <p role="status">Открываем Markdown…</p>
+          : markdown.trim() || heading
+            ? <BoardMarkdown markdownId={id} onOpenNote={openNote ? reference => openNote(id, reference) : undefined}>{markdown}</BoardMarkdown>
+            : <p className="artifact-preview-empty">Пустая заметка</p>}
+      </div>
+    </div>
+  );
+}
+
+export default function ArtifactPreview({ id, openNote }) {
+  const { artifact, error } = useArtifact(id, false);
 
   return (
     <div className="artifact-preview canvas-markdown-preview message-body nodrag nopan nowheel"
       tabIndex={0} role="region" aria-label="Предпросмотр Markdown" onClick={event => event.stopPropagation()}>
       {error ? <p role="alert">{error}</p> : artifact
-        ? <BoardMarkdown chatId={markdownFile ? undefined : id} markdownId={markdownFile ? id : undefined}
-          onOpenNote={openNote ? reference => openNote(id, reference) : undefined}>{artifact.markdown}</BoardMarkdown>
+        ? <BoardMarkdown chatId={id} onOpenNote={openNote ? reference => openNote(id, reference) : undefined}>{artifact.markdown}</BoardMarkdown>
         : <p role="status">Открываем Markdown…</p>}
     </div>
   );

@@ -64,6 +64,10 @@
   scrollbar-width: thin;
   scrollbar-color: var(--line-active) transparent;
 }
+.workspace-switcher-list li { display: flex; align-items: center; gap: 2px; }
+.workspace-switcher-list li .workspace-switcher-item { min-width: 0; flex: 1; }
+.workspace-trash { flex: 0 0 30px; }
+.workspace-trash:hover, .workspace-trash:focus-visible { color: var(--negative); }
 .workspace-switcher-item {
   display: flex;
   align-items: center;

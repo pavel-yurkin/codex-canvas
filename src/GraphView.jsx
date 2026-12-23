@@ -1,10 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Background, Handle, Position, ReactFlow, useReactFlow, useStoreApi } from '@xyflow/react';
+import { Background, BaseEdge, Handle, Position, ReactFlow, useReactFlow, useStoreApi } from '@xyflow/react';
 import { Folder, FolderTree, RotateCcw } from 'lucide-react';
 import { folderGraphLayout, graphPositions } from './graph-layout.js';
+import { roundedGraphPath, routeGraphEdges } from './graph-routing.js';
 import './graph-view.css';
 
 const labelByKind = {
+  folder: 'Папка',
+  file: 'Файл',
   chat: 'Чат',
   archive: 'Итог чата',
   sticky: 'Стикер',
@@ -14,6 +17,8 @@ const labelByKind = {
 const nodeWidth = 120;
 const nodeHeight = 48;
 const dotTrackHeight = 28;
+const folderInset = 8;
+const folderHeader = 52;
 const folderNodeId = id => 'relationship-folder:' + id;
 
 export const GRAPH_FIT_OPTIONS = {
@@ -58,6 +63,17 @@ function FolderGroup({ data }) {
 
 const nodeTypes = { relationship: RelationshipNode, folderGroup: FolderGroup };
 
+function RelationshipEdge({ id, sourceX, sourceY, targetX, targetY, data }) {
+  const route = data?.route;
+  const matches = route && Math.hypot(sourceX - route.first.x, sourceY - route.first.y) <= 2
+    && Math.hypot(targetX - route.last.x, targetY - route.last.y) <= 2;
+  // React Flow moves the endpoints during a drag. Use the saved detour once the
+  // positions match again, so the path never trails behind its endpoints.
+  return <BaseEdge id={id} path={matches ? route.path : `M ${sourceX},${sourceY} L ${targetX},${targetY}`} />;
+}
+
+const edgeTypes = { relationship: RelationshipEdge };
+
 function readArrangement(key) {
   try {
     const saved = JSON.parse(localStorage.getItem(key));
@@ -99,6 +115,39 @@ export default function GraphView({ boardKey, nodes, edges, onOpen }) {
     return { positions, groups, folderByCard, links, neighbors };
   }, [nodes, edges, grouped]);
 
+  const { folderPositions, cardPositions, detours } = useMemo(() => {
+    const folderPositions = new Map(groups.map(group => [
+      folderNodeId(group.id), customPosition(customLayout, folderNodeId(group.id), null, { x: group.x, y: group.y }),
+    ]));
+    const cardPositions = new Map();
+    const cards = [];
+    for (const [id, point] of positions) {
+      const group = folderByCard.get(id);
+      const parentId = group ? folderNodeId(group.id) : null;
+      const position = customPosition(customLayout, id, parentId, {
+        x: point.x - nodeWidth / 2 - (group?.x ?? 0),
+        y: point.y - dotTrackHeight / 2 - (group?.y ?? 0),
+      });
+      if (group) {
+        position.x = Math.min(group.width - folderInset - nodeWidth, Math.max(folderInset, position.x));
+        position.y = Math.min(group.height - folderInset - nodeHeight, Math.max(folderHeader, position.y));
+      }
+      cardPositions.set(id, position);
+      const folder = folderPositions.get(parentId);
+      cards.push({ id, parentId, x: position.x + (folder?.x ?? 0), y: position.y + (folder?.y ?? 0),
+        width: nodeWidth, height: nodeHeight });
+    }
+    const frames = groups.map(group => {
+      const id = folderNodeId(group.id);
+      return { id, ...folderPositions.get(id), width: group.width, height: group.height };
+    });
+    const detours = new Map();
+    for (const [id, points] of routeGraphEdges(cards, frames, links, dotTrackHeight / 2)) {
+      if (points.length > 2) detours.set(id, { first: points[0], last: points.at(-1), path: roundedGraphPath(points) });
+    }
+    return { folderPositions, cardPositions, detours };
+  }, [positions, groups, folderByCard, links, customLayout]);
+
   useEffect(() => {
     if (!refit.current) return;
     const frame = requestAnimationFrame(() => {
@@ -123,7 +172,7 @@ export default function GraphView({ boardKey, nodes, edges, onOpen }) {
   const folderNodes = groups.map(group => ({
     id: folderNodeId(group.id),
     type: 'folderGroup',
-    position: customPosition(customLayout, folderNodeId(group.id), null, { x: group.x, y: group.y }),
+    position: folderPositions.get(folderNodeId(group.id)),
     width: group.width,
     height: group.height,
     zIndex: -1,
@@ -138,19 +187,8 @@ export default function GraphView({ boardKey, nodes, edges, onOpen }) {
     },
   }));
   const cardNodes = nodes.filter(node => positions.has(node.id)).map(node => {
-    const { x, y } = positions.get(node.id);
     const folder = folderByCard.get(node.id);
     const parentId = folder ? folderNodeId(folder.id) : null;
-    const position = customPosition(customLayout, node.id, parentId, {
-      x: x - nodeWidth / 2 - (folder?.x ?? 0),
-      y: y - dotTrackHeight / 2 - (folder?.y ?? 0),
-    });
-    const inset = 8;
-    const header = 52;
-    if (folder) {
-      position.x = Math.min(folder.width - inset - nodeWidth, Math.max(inset, position.x));
-      position.y = Math.min(folder.height - inset - nodeHeight, Math.max(header, position.y));
-    }
     const kind = node.archived && node.artifactPath ? 'archive' : node.kind;
     const active = node.id === activeId;
     const adjacent = neighbors.get(activeId)?.has(node.id);
@@ -159,9 +197,11 @@ export default function GraphView({ boardKey, nodes, edges, onOpen }) {
     return {
       id: node.id,
       type: 'relationship',
-      position,
+      position: cardPositions.get(node.id),
       parentId: parentId ?? undefined,
-      extent: folder ? [[inset, header], [folder.width - inset, folder.height - inset]] : undefined,
+      extent: folder
+        ? [[folderInset, folderHeader], [folder.width - folderInset, folder.height - folderInset]]
+        : undefined,
       width: nodeWidth,
       height: nodeHeight,
       zIndex: active || member ? 4 : adjacent ? 3 : 2,
@@ -188,7 +228,8 @@ export default function GraphView({ boardKey, nodes, edges, onOpen }) {
       target: edge.target,
       sourceHandle: 'out',
       targetHandle: 'in',
-      type: 'straight',
+      type: 'relationship',
+      data: { route: detours.get(edge.id) },
       className: highlighted ? 'relationship-edge-active' : subdued ? 'relationship-edge-dim' : 'relationship-edge',
       zIndex: highlighted ? 1 : 0,
     };
@@ -248,7 +289,7 @@ export default function GraphView({ boardKey, nodes, edges, onOpen }) {
 
   return (
     <section className="relationship-graph" aria-label="Граф связей" onKeyDownCapture={activate}>
-      <ReactFlow id="relationship-flow" defaultNodes={graphNodes} edges={relationshipEdges} nodeTypes={nodeTypes}
+      <ReactFlow id="relationship-flow" defaultNodes={graphNodes} edges={relationshipEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
         fitView fitViewOptions={GRAPH_FIT_OPTIONS} colorMode="dark" minZoom={0.05} maxZoom={2.25}
         nodesConnectable={false} elementsSelectable={false} edgesFocusable={false}
         nodeDragThreshold={3} nodeClickDistance={3} panOnDrag={[0, 1, 2]} panOnScroll

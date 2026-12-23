@@ -20,8 +20,9 @@ import { chatPresets } from '../src/chat-presets.js';
 import {
   decodeMarkdown, maxMarkdownBytes, readMarkdownFile, vaultMarkdownPath, vaultMarkdownPrefix, vaultPathKey,
 } from './canvas-items.js';
+import { containingFolder, fitFolderFrame, folderEntries, inside, overlaps, pathKey, placeFolderEntries } from './folder-layout.js';
 
-const stateFileName = '.codex-canvas.json';
+export const stateFileName = '.codex-canvas.json';
 const geometryKeys = ['x', 'y', 'width', 'height'];
 const archiveDirectory = 'chat_archive';
 const oldArtifactSuffix = ' — итог';
@@ -121,27 +122,55 @@ function markdownImage({ name, path: relativePath }) {
   return `![${alt}](${link})`;
 }
 
-export function createBoard(directory) {
-  mkdirSync(directory, { recursive: true });
-  const root = realpathSync(directory);
-  const statePath = path.join(root, stateFileName);
-  const storedState = statIfExists(statePath);
-  if (storedState && !storedState.isFile()) {
-    throw new Error('Файл состояния канваса должен быть обычным файлом.');
-  }
-  let state = storedState
-    ? JSON.parse(readFileSync(statePath, 'utf8'))
-    : { nodes: [], edges: [] };
-  if (!Array.isArray(state.nodes) || !Array.isArray(state.edges)) {
+function threadTranscript(messages) {
+  return '# Переписка\n' + messages.map(({ role, text }) => `\n## ${role === 'user' ? 'Вы' : 'Codex'}\n\n${text}\n`).join('');
+}
+
+function parseCanvasState(content) {
+  let state;
+  try { state = JSON.parse(content); } catch {
     throw new Error('Файл состояния канваса повреждён.');
   }
+  if (!state || !Array.isArray(state.nodes) || !Array.isArray(state.edges)) {
+    throw new Error('Файл состояния канваса повреждён.');
+  }
+  return state;
+}
+
+function initializeCanvasState(file, content) {
+  // Publish a complete file exclusively, so opening a folder never overwrites
+  // a layout another process has just initialized.
+  const temporaryFile = path.join(path.dirname(file), `.canvas-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temporaryFile, content, { flag: 'wx', mode: 0o600 });
+    try { linkSync(temporaryFile, file); } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+  } finally {
+    if (statIfExists(temporaryFile)) unlinkSync(temporaryFile);
+  }
+}
+
+export function createBoard(directory, { initialState, createDirectory = true } = {}) {
+  if (createDirectory) mkdirSync(directory, { recursive: true });
+  const root = realpathSync(directory);
+  const statePath = path.join(root, stateFileName);
+  if (!statIfExists(statePath)) {
+    const content = initialState ?? JSON.stringify({ nodes: [], edges: [] }, null, 2);
+    parseCanvasState(content);
+    initializeCanvasState(statePath, content);
+  }
+  if (!lstatSync(statePath).isFile()) {
+    throw new Error('Файл состояния канваса должен быть обычным файлом.');
+  }
+  let state = parseCanvasState(readFileSync(statePath, 'utf8'));
 
   function get() {
     return { root, ...structuredClone(state) };
   }
 
   function commit(next) {
-    replaceFile(statePath, JSON.stringify(next, null, 2));
+    replaceFile(statePath, JSON.stringify(next, null, 2), { mode: 0o600 });
     state = next;
   }
 
@@ -184,6 +213,12 @@ export function createBoard(directory) {
     const node = requireNode(id);
     if (!canvasFileKinds.has(node.kind)) throw problem(400, 'Эта карточка не является файлом.');
     return { path: node.path, absolute: expectPath(node.path, false) };
+  }
+
+  function getReferencePath(id) {
+    const node = requireNode(id);
+    if (!['folder', 'file'].includes(node.kind)) throw problem(400, 'Эта карточка не является папкой или файлом.');
+    return { path: node.path, absolute: expectPath(node.path, node.kind === 'folder') };
   }
 
   function getEditableMarkdownFile(id) {
@@ -241,6 +276,7 @@ export function createBoard(directory) {
 
   function getChatImageFolder(id) {
     const node = requireChat(id);
+    if (node.deferredHistory) throw problem(409, 'Сначала открой историю чата.');
     expectPath(path.dirname(node.path), true);
     const folder = imageFolder(node);
     const destination = absolute(folder);
@@ -286,7 +322,7 @@ export function createBoard(directory) {
     return parent.path;
   }
 
-  function availablePath(folder, title, kind, currentPath, titleSuffix = '', imageExtension) {
+  function availablePath(folder, title, kind, currentPath, titleSuffix = '', imageExtension, reservedPaths) {
     const baseName = fileName(title, itemDefaults.get(kind).title);
     const name = titleSuffix ? Array.from(baseName).slice(0, 54).join('') + titleSuffix : baseName;
     const extension = kind === 'frame' ? '' : kind === 'image' ? imageExtension : '.md';
@@ -295,6 +331,7 @@ export function createBoard(directory) {
       const candidateName = suffix === 1 ? name : `${name} ${suffix}`;
       const candidate = path.join(folder, candidateName + extension);
       if (candidate === currentPath) return candidate;
+      if (reservedPaths?.has(pathKey(root, candidate))) continue;
       const existing = statIfExists(absolute(candidate));
       if (!existing) return candidate;
       if (
@@ -323,9 +360,10 @@ export function createBoard(directory) {
     } else if (kind === 'sticky' || kind === 'markdown') {
       content = readNoteText(kind === 'sticky' ? input.text ?? '' : input.text);
     } else if (kind === 'chat') {
-      content = '# Переписка\n';
+      content = threadTranscript([]);
     }
     const folder = parentFolder(parentId);
+    expectPath(folder, true);
     const relativePath = availablePath(folder, title, kind, undefined, '', input.extension);
     const node = { id: randomUUID(), kind, title, parentId, ...geometry, path: relativePath };
     if (kind === 'sticky') node.text = content;
@@ -345,6 +383,132 @@ export function createBoard(directory) {
       throw error;
     }
     return structuredClone(node);
+  }
+
+  function syncFolder({ threads = [], excludedRoots = [] } = {}) {
+    const original = new Map(state.nodes.map(node => [node.id, node]));
+    const nodes = new Map(original);
+    const usedPaths = new Map();
+    for (const node of state.nodes) {
+      if (node.path) usedPaths.set(pathKey(root, node.path), node);
+      if (node.artifactPath) usedPaths.set(pathKey(root, node.artifactPath), node);
+    }
+    const usedThreads = new Set(state.nodes.filter(node => node.kind === 'chat').map(node => node.threadId));
+    const folders = new Map([[pathKey(root, ''), null]]);
+    for (const entry of folderEntries(root, excludedRoots)) {
+      const key = pathKey(root, entry.path);
+      let node = usedPaths.get(key);
+      if (!node) {
+        node = { id: randomUUID(), ...entry };
+        nodes.set(node.id, node);
+        usedPaths.set(key, node);
+      } else if (node.kind === 'folder' && entry.kind === 'frame') {
+        node = { ...node, kind: 'frame', width: Math.max(node.width, 360), height: Math.max(node.height, 210) };
+        nodes.set(node.id, node);
+      }
+      if (entry.kind === 'frame' && node.kind === 'frame') folders.set(key, node.id);
+    }
+    for (const thread of threads) {
+      if (!folders.has(pathKey(root, thread.folder)) || typeof thread.id !== 'string' || !thread.id || usedThreads.has(thread.id)) continue;
+      const title = Array.from((typeof thread.title === 'string' ? thread.title : '').replace(/[\p{Cc}]/gu, ' ').trim())
+        .slice(0, 100).join('') || 'Чат Codex';
+      const preview = typeof thread.preview === 'string' ? Array.from(thread.preview.replace(/[\p{Cc}]/gu, ' ').trim())
+        .slice(0, 280).join('') : '';
+      usedThreads.add(thread.id);
+      const id = randomUUID();
+      nodes.set(id, { id, kind: 'chat', title, threadId: thread.id, imported: true, deferredHistory: true,
+        workingDirectory: thread.folder, archived: false, messages: [], ...(preview ? { preview } : {}) });
+    }
+
+    const children = new Map();
+    const needsPlacement = new Set();
+    for (const node of nodes.values()) {
+      const folder = folders.get(pathKey(root, containingFolder(node)));
+      const parentId = folder === undefined ? node.parentId ?? null : folder;
+      if (node.parentId !== parentId) {
+        nodes.set(node.id, { ...node, parentId });
+        needsPlacement.add(node.id);
+      }
+      if (!children.has(parentId)) children.set(parentId, []);
+      children.get(parentId).push(node.id);
+    }
+    // A folder's children determine its size before it is placed among its siblings.
+    for (const parentId of [...folders.values()].reverse()) {
+      const fixed = [];
+      const added = [];
+      const grown = [];
+      for (const id of children.get(parentId) ?? []) {
+        const node = nodes.get(id);
+        const before = original.get(id);
+        if (needsPlacement.has(id)) added.push(node);
+        else if (node.imported && node.kind === 'frame' && (node.width > before?.width || node.height > before?.height)) grown.push(node);
+        else fixed.push(node);
+      }
+      for (const node of grown) {
+        if (fixed.some(other => overlaps(node, other))) added.push(node);
+        else fixed.push(node);
+      }
+      const placed = placeFolderEntries(fixed, added, parentId !== null);
+      for (const node of placed) nodes.set(node.id, node);
+      if (parentId !== null) nodes.set(parentId, fitFolderFrame(nodes.get(parentId), [...fixed, ...placed]));
+    }
+    const next = [...nodes.values()];
+    if (next.length !== original.size || next.some(node => node !== original.get(node.id))) {
+      commit({ ...state, nodes: next });
+    }
+    return get();
+  }
+
+  function getFolderPath(id) {
+    const node = requireNode(id);
+    if (!['frame', 'folder'].includes(node.kind)) throw problem(400, 'Выбери папку.');
+    const folder = expectPath(node.path, true);
+    if (folder === root) throw problem(400, 'Выбери вложенную папку.');
+    return folder;
+  }
+
+  function forgetFolder(folder) {
+    const belongsToFolder = file => typeof file === 'string' && inside(folder, path.resolve(root, file));
+    const removed = new Set(state.nodes.filter(node => [node.path, node.workingDirectory, node.artifactPath]
+      .some(belongsToFolder)).map(node => node.id));
+    let size;
+    do {
+      size = removed.size;
+      for (const node of state.nodes) if (removed.has(node.parentId)) removed.add(node.id);
+    } while (removed.size !== size);
+    if (!removed.size) return null;
+    const previous = state;
+    commit({ ...previous, nodes: previous.nodes.filter(node => !removed.has(node.id)),
+      edges: state.edges.filter(edge => !removed.has(edge.source) && !removed.has(edge.target)) });
+    return () => commit(previous);
+  }
+
+  function hydrateThread(id, messages) {
+    const node = requireChat(id);
+    if (!node.deferredHistory) return structuredClone(node);
+    if (!Array.isArray(messages)) throw problem(400, 'Не удалось прочитать историю чата.');
+    const history = messages.filter(message => ['user', 'assistant'].includes(message?.role) && typeof message.text === 'string')
+      .map(({ role, text }) => ({ role, text }));
+    const folder = chatFolder(node);
+    expectPath(folder, true);
+    const reservedPaths = new Set(state.nodes.flatMap(item => [pathKey(root, item.path), pathKey(root, item.artifactPath)]));
+    const relativePath = availablePath(folder, node.title, 'chat', undefined, '', undefined, reservedPaths);
+    const destination = absolute(relativePath);
+    const updated = { ...node, path: relativePath, messages: history };
+    delete updated.deferredHistory;
+    delete updated.preview;
+    writeFileSync(destination, threadTranscript(history), { flag: 'wx', mode: 0o600 });
+    try {
+      commit({ ...state, nodes: state.nodes.map(item => item.id === id ? updated : item) });
+    } catch (error) {
+      unlinkSync(destination);
+      throw error;
+    }
+    return structuredClone(updated);
+  }
+
+  function chatFolder(node) {
+    return node.workingDirectory ?? parentFolder(node.parentId);
   }
 
   function findArtifact(node) {
@@ -414,7 +578,7 @@ export function createBoard(directory) {
   }
 
   function arrangeArchive(node, { markdown, formatVersion, reuse }) {
-    const folder = parentFolder(node.parentId);
+    const folder = chatFolder(node);
     expectPath(folder, true);
     const priorArtifact = findArtifact(node);
     const storedInArchive = path.dirname(node.path) === path.join(folder, archiveDirectory);
@@ -471,6 +635,7 @@ export function createBoard(directory) {
 
   function archiveChat(id, { markdown, formatVersion } = {}) {
     const node = requireChat(id);
+    if (node.deferredHistory) throw problem(409, 'Сначала открой историю чата.');
     if (formatVersion !== undefined && (!Number.isSafeInteger(formatVersion) || formatVersion < 0)) {
       throw problem(400, 'Неверная версия формата итоговой заметки.');
     }
@@ -525,15 +690,26 @@ export function createBoard(directory) {
       updated.text = readNoteText(patch.text);
       previousText = readFileSync(expectPath(node.path, false));
     }
+    // Discovered items are references to existing folder contents. Moving the
+    // card, resizing it or changing a chat's label must not rename or move the
+    // corresponding files on disk.
+    if (node.imported) {
+      if (parentId !== node.parentId) throw problem(400, 'Эту карточку нельзя переместить в рамку.');
+      if (title !== node.title && node.kind !== 'chat') throw problem(400, 'Переименуй исходный файл или папку в Finder.');
+      commit({ ...state, nodes: state.nodes.map(item => item.id === id ? updated : item) });
+      return structuredClone(updated);
+    }
     const created = [];
     const completed = [];
     let textFile;
     try {
       const moves = [];
       if (title !== node.title || parentId !== node.parentId) {
-        const folder = parentFolder(parentId, id);
+        const moved = parentId !== node.parentId;
+        if (moved) delete updated.workingDirectory;
+        const folder = !moved && node.kind === 'chat' ? chatFolder(node) : parentFolder(parentId, id);
         const storedInArchive = node.kind === 'chat'
-          && path.dirname(node.path) === path.join(parentFolder(node.parentId), archiveDirectory);
+          && path.dirname(node.path) === path.join(chatFolder(node), archiveDirectory);
         const noteFolder = storedInArchive ? getArchiveFolder(folder, created) : folder;
         const extension = node.kind === 'image' ? path.extname(node.path) : undefined;
         updated.path = availablePath(noteFolder, title, node.kind, node.path, '', extension);
@@ -560,8 +736,13 @@ export function createBoard(directory) {
       const directoryPrefix = `${node.path}${path.sep}`;
       const nodes = state.nodes.map((item) => {
         if (item.id === id) return updated;
-        if (node.kind === 'frame' && moves.length && item.path?.startsWith(directoryPrefix)) {
-          const descendant = { ...item, path: path.join(updated.path, item.path.slice(directoryPrefix.length)) };
+        if (node.kind === 'frame' && moves.length && (item.path?.startsWith(directoryPrefix)
+          || item.workingDirectory === node.path || item.workingDirectory?.startsWith(directoryPrefix))) {
+          const descendant = { ...item };
+          if (item.path?.startsWith(directoryPrefix)) descendant.path = path.join(updated.path, item.path.slice(directoryPrefix.length));
+          if (item.workingDirectory === node.path || item.workingDirectory?.startsWith(directoryPrefix)) {
+            descendant.workingDirectory = path.join(updated.path, path.relative(node.path, item.workingDirectory));
+          }
           if (item.artifactPath?.startsWith(directoryPrefix)) {
             if (statIfExists(absolute(item.artifactPath))) {
               descendant.artifactPath = path.join(updated.path, item.artifactPath.slice(directoryPrefix.length));
@@ -591,6 +772,7 @@ export function createBoard(directory) {
 
   function appendMessage(id, message) {
     const node = requireChat(id);
+    if (node.deferredHistory) throw problem(409, 'Сначала открой историю чата.');
     const { role, text = '', images = [] } = message;
     if (!['user', 'assistant'].includes(role) || typeof text !== 'string') {
       throw problem(400, 'Неверный формат сообщения.');
@@ -660,8 +842,9 @@ export function createBoard(directory) {
       if (item.kind === 'sticky') {
         return { ...shape, type: 'text', text: item.text, ...(item.color ? { color: item.color } : {}) };
       }
+      if (item.deferredHistory) return { ...shape, type: 'text', text: `Чат Codex: ${item.title}` };
       const file = item.archived && item.artifactPath ? item.artifactPath : item.path;
-      return item.kind === 'frame'
+      return item.kind === 'frame' || item.kind === 'folder'
         ? { ...shape, type: 'group', label: item.title }
         : { ...shape, type: 'file', file: file.split(path.sep).join('/') };
     });
@@ -678,7 +861,7 @@ export function createBoard(directory) {
 
   for (const node of state.nodes.filter(item => item.kind === 'chat' && item.archived && item.artifactPath)) {
     try {
-      const folder = parentFolder(node.parentId);
+      const folder = chatFolder(node);
       if (path.dirname(node.path) !== path.join(folder, archiveDirectory) && findArtifact(node)) {
         arrangeArchive(node, { reuse: true });
       }
@@ -689,10 +872,15 @@ export function createBoard(directory) {
   }
 
   return {
-    get, create, update, setEdges, appendMessage, archiveChat, getArtifact, exportCanvas, getChatImageFolder, getCanvasFile,
+    get, create, syncFolder, hydrateThread, update, setEdges, appendMessage, archiveChat, getArtifact,
+    exportCanvas, getChatImageFolder, getCanvasFile, getReferencePath, getFolderPath, forgetFolder,
     getMarkdown, saveMarkdown, getMarkdownFile: getEditableMarkdownFile,
     getNode: (id) => structuredClone(requireNode(id)),
-    getChatFolder: (id) => expectPath(parentFolder(requireChat(id).parentId), true),
-    getChatTranscriptFolder: (id) => expectPath(path.dirname(requireChat(id).path), true),
+    getChatFolder: (id) => expectPath(chatFolder(requireChat(id)), true),
+    getChatTranscriptFolder: (id) => {
+      const node = requireChat(id);
+      if (node.deferredHistory) return expectPath(chatFolder(node), true);
+      return expectPath(path.dirname(node.path), true);
+    },
   };
 }

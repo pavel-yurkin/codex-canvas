@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, FolderOpen } from 'lucide-react';
+import { ArrowUpRight, FolderOpen, Trash2 } from 'lucide-react';
 import './canvas-menu.css';
 
 const margin = 8;
@@ -13,7 +13,7 @@ export function isContextMenuKey(event) {
   return event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
 }
 
-export default function CanvasContextMenu({ menu, nodes, reveal, close }) {
+export default function CanvasContextMenu({ menu, nodes, reveal, openFolder, trashFolder, close }) {
   const menuRef = useRef(null);
   const grouped = nodes.length > 1;
 
@@ -71,11 +71,18 @@ export default function CanvasContextMenu({ menu, nodes, reveal, close }) {
       {nodes.map(node => (
         <div key={node.id} className="canvas-context-menu-group" role="group" aria-label={grouped ? node.title : undefined}>
           {grouped && <div className="canvas-context-menu-label" title={node.title}>{node.title}</div>}
+          {(node.kind === 'frame' || node.kind === 'folder') && node.path && (
+            <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
+              onClick={() => { close(); openFolder(node.path); }}>
+              <FolderOpen size={16} aria-hidden="true" />
+              Открыть папку
+            </button>
+          )}
           {(node.path || (node.archived && node.artifactPath)) && (
             <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
               onClick={() => { close(); reveal(node.id); }}>
               <FolderOpen size={16} aria-hidden="true" />
-              {node.kind === 'frame' ? 'Открыть папку' : 'Показать в Finder'}
+              Показать в Finder
             </button>
           )}
           {node.kind === 'chat' && node.threadId && (
@@ -85,6 +92,13 @@ export default function CanvasContextMenu({ menu, nodes, reveal, close }) {
               <ArrowUpRight size={16} aria-hidden="true" />
               Открыть в Codex
             </a>
+          )}
+          {(node.kind === 'frame' || node.kind === 'folder') && node.path && (
+            <button type="button" className="canvas-context-menu-item folder-trash-item" role="menuitem" tabIndex={-1}
+              onClick={() => { close(); trashFolder(node); }}>
+              <Trash2 size={16} aria-hidden="true" />
+              Удалить папку…
+            </button>
           )}
         </div>
       ))}

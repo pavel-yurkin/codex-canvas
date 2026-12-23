@@ -4,10 +4,10 @@ import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 
-const maxImageBytes = 8 * 1024 * 1024
-const maxTotalBytes = 15 * 1024 * 1024
+export const maxImageBytes = 8 * 1024 * 1024
+export const maxTotalBytes = 15 * 1024 * 1024
 const maxPreviewBytes = 25 * 1024 * 1024
-const maxImageCount = 5
+export const maxImageCount = 5
 const extensions = {
   'image/png': '.png',
   'image/jpeg': '.jpg',

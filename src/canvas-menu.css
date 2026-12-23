@@ -52,3 +52,5 @@
   background: var(--accent-wash);
   color: var(--accent-text);
 }
+.canvas-context-menu-item.folder-trash-item,
+.canvas-context-menu-item.folder-trash-item svg { color: var(--negative); }
