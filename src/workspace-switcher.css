@@ -4,12 +4,17 @@
   min-width: 0;
   max-width: min(280px, 42vw);
 }
-.workspace-switcher-trigger {
+.workspace-switcher-nested {
+  max-width: min(460px, 44vw);
+  gap: 5px;
+}
+.workspace-switcher-trigger,
+.workspace-switcher-parent {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
-  max-width: 100%;
+  max-width: 280px;
   min-height: 34px;
   padding: 5px 8px;
   border: 1px solid var(--line-strong);
@@ -20,14 +25,23 @@
   font-weight: 650;
   text-align: start;
 }
+.workspace-switcher-parent {
+  max-width: 175px;
+  min-width: 34px;
+  background: transparent;
+  color: var(--muted);
+}
+.workspace-switcher-parent > span,
 .workspace-switcher-trigger > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.workspace-switcher-parent > svg,
 .workspace-switcher-trigger > svg { flex: 0 0 auto; color: var(--accent-text); }
 .workspace-switcher-trigger .workspace-switcher-chevron { color: var(--quiet); }
+.workspace-switcher-parent:hover,
 .workspace-switcher-trigger:hover, .workspace-switcher-trigger[aria-expanded='true'] {
   border-color: var(--line-active);
   background: var(--hover);
@@ -65,7 +79,18 @@
   scrollbar-color: var(--line-active) transparent;
 }
 .workspace-switcher-list li { display: flex; align-items: center; gap: 2px; }
-.workspace-switcher-list li .workspace-switcher-item { min-width: 0; flex: 1; }
+.workspace-switcher-list li .workspace-switcher-item { position: relative; min-width: 0; flex: 1; }
+.workspace-switcher-list li:not([aria-level='1']) .workspace-switcher-item::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 0;
+  width: 7px;
+  height: 16px;
+  border-left: 1px solid var(--line-active);
+  border-bottom: 1px solid var(--line-active);
+  border-bottom-left-radius: 4px;
+}
 .workspace-trash { flex: 0 0 30px; }
 .workspace-trash:hover, .workspace-trash:focus-visible { color: var(--negative); }
 .workspace-switcher-item {
@@ -121,6 +146,12 @@
   gap: 8px;
   padding: 7px;
 }
+.workspace-switcher-form p:not(.workspace-switcher-error) {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
 .workspace-switcher-form label {
   color: var(--content);
   font-size: 12px;
@@ -152,6 +183,10 @@
 }
 .workspace-switcher-form-actions > .button { min-height: 31px; }
 
+@media (max-width: 860px) {
+  .workspace-switcher-parent { flex: 0 0 34px; justify-content: center; }
+  .workspace-switcher-parent > span { display: none; }
+}
 @media (max-width: 480px) {
   .workspace-switcher { max-width: min(170px, 40vw); }
   .workspace-switcher-trigger { gap: 4px; padding-inline: 5px; font-size: 11px; }

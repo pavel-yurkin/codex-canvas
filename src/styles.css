@@ -114,7 +114,7 @@ h1, h2, h3, p { margin: 0; }
 .board-flow .react-flow__nodesselection-rect { border-color: var(--accent); background: #77f4930c; }
 .mode-chat .react-flow__pane, .mode-frame .react-flow__pane, .mode-sticky .react-flow__pane,
 .mode-chat .react-flow__node, .mode-frame .react-flow__node, .mode-sticky .react-flow__node,
-.mode-link .react-flow__node { cursor: crosshair; }
+.mode-link .react-flow__node, .mode-workspace .react-flow__pane, .mode-workspace .react-flow__node { cursor: crosshair; }
 .react-flow__node { outline: none; }
 .react-flow__node:focus-visible .chat-card, .react-flow__node:focus-visible .frame { outline: 2px solid var(--accent); }
 .board-flow .react-flow__node-frame { cursor: default; pointer-events: none !important; }
@@ -125,15 +125,15 @@ h1, h2, h3, p { margin: 0; }
 .react-flow__edge.selected .react-flow__edge-path { stroke: var(--accent) !important; stroke-width: 2.5 !important; }
 
 .tool-dock {
-  grid-area: tools; justify-self: center; display: grid; width: 676px; max-width: 100%;
-  grid-template-columns: repeat(11, minmax(0, 1fr));
-  gap: 4px; background: var(--panel); border: 1px solid var(--line-strong); box-shadow: 0 8px 22px #0008;
+  grid-area: tools; justify-self: center; display: grid; width: 708px; max-width: 100%;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 2px; background: var(--panel); border: 1px solid var(--line-strong); box-shadow: 0 8px 22px #0008;
   border-radius: 14px; padding: 5px;
 }
 .tool-dock button {
   position: relative;
   display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 4px;
-  min-width: 0; min-height: 48px; padding: 3px 2px;
+  min-width: 0; min-height: 48px; padding: 3px 1px;
   border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-size: 10px; font-weight: 650;
 }
 .tool-dock button > svg { flex: 0 0 auto; }
@@ -173,10 +173,10 @@ h1, h2, h3, p { margin: 0; }
   border-radius: 5px; background: var(--frame-chip, #243e30); color: var(--frame-ink, #b9d8c2);
   font-family: var(--mono); font-size: 10px; font-weight: 680;
 }
-.frame > .react-flow__resize-control.handle {
-  z-index: 1; width: 8px; height: 8px; border-radius: 3px; background: var(--panel); border: 1.5px solid var(--accent);
+.board-flow .canvas-resize-handle {
+  z-index: 2; width: 10px; height: 10px; border-radius: 3px; background: var(--panel); border: 1.5px solid var(--accent);
 }
-.react-flow__resize-control.line { border-color: var(--accent); }
+.board-flow .canvas-resize-line { border-color: var(--accent); }
 .frame > .frame-link-handle { top: 21px; }
 
 .chat-card {
@@ -294,7 +294,7 @@ kbd { padding: 2px 4px; color: var(--muted); background: var(--raised); border-r
   position: absolute; z-index: 30; bottom: 16px; inset-inline: 16px;
   display: grid; align-items: end; gap: 8px 10px; pointer-events: none;
   grid-template-areas: var(--canvas-foot-areas, "status tools controls");
-  grid-template-columns: var(--canvas-foot-columns, minmax(0, 1fr) auto minmax(0, 1fr));
+  grid-template-columns: var(--canvas-foot-columns, minmax(0, 1fr) auto minmax(max-content, 1fr));
 }
 .canvas-foot > * { pointer-events: auto; }
 .canvas-controls { grid-area: controls; justify-self: end; display: flex; align-items: center; gap: 9px; }
@@ -442,26 +442,33 @@ kbd { padding: 2px 4px; color: var(--muted); background: var(--raised); border-r
 .name-dialog p { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11.5px; margin: 7px 0 15px; overflow-wrap: anywhere; }
 .name-dialog p svg { flex: 0 0 auto; }
 .name-dialog label { display: block; font-size: 12px; font-weight: 630; color: var(--muted); margin: 0 0 5px; }
-.name-dialog input { display: block; width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; padding: 9px; color: var(--content); font-size: 13px; }
+.name-dialog input, .name-dialog select { display: block; width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; padding: 9px; color: var(--content); font-size: 13px; }
+.name-dialog select { background: var(--canvas); }
+.workspace-link-choice { display: flex; padding: 3px; margin: 14px 0; border-radius: 10px; background: var(--canvas); }
+.workspace-link-choice button { display: flex; align-items: center; justify-content: center; gap: 6px; flex: 1; background: none; border: 0; border-radius: 8px; min-height: 34px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.workspace-link-choice button[aria-pressed=true] { background: var(--accent-wash); color: var(--accent-text); }
 .dialog-error { margin-top: 8px; color: var(--negative); font-size: 12px; }
 .dialog-actions { display: flex; gap: 7px; justify-content: flex-end; margin-top: 16px; }
 .button.danger { background: #803e3b; border-color: #b46861; color: #fff1ef; }
 .button.danger:hover:not(:disabled) { background: #98504a; }
 
-@container canvas (max-width: 1170px) {
+@container canvas (max-width: 1240px) {
   .canvas-foot-edge {
     --canvas-foot-areas: "tools tools" "status controls";
     --canvas-foot-columns: minmax(0, 1fr) max-content;
   }
 }
-@container canvas (max-width: 1100px) {
+@container canvas (max-width: 1120px) {
   .canvas-foot {
     --canvas-foot-areas: "tools tools" "status controls";
     --canvas-foot-columns: minmax(0, 1fr) max-content;
   }
   .canvas-writing .canvas-foot { --canvas-foot-areas: "status controls"; }
 }
-@container canvas (max-width: 590px) {
+@container canvas (max-width: 735px) {
+  .tool-dock button { font-size: 9.5px; }
+}
+@container canvas (max-width: 680px) {
   .tool-dock { width: 405px; grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
 @container canvas (max-width: 420px) {

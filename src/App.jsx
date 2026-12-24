@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { Background, MarkerType, MiniMap, ReactFlow, ReactFlowProvider, SelectionMode, useNodesInitialized, useReactFlow, useStoreApi, useViewport } from '@xyflow/react';
+import { Background, MarkerType, MiniMap, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStoreApi, useViewport } from '@xyflow/react';
 import { ArrowDownToLine, ArrowUpRight, Check, File as FileIcon, FileText, Folder, FolderOpen,
-  Hand, Image, Link2, Map as MapIcon, Maximize, MessageSquare, Minus, Mouse, MousePointer2, Network, PanelLeft, Plus, StickyNote, Touchpad, X } from 'lucide-react';
+  Hand, Image, LayoutDashboard, Link2, Map as MapIcon, Maximize, MessageSquare, Minus, Mouse, MousePointer2, Network, PanelLeft, Plus, StickyNote, Touchpad, X } from 'lucide-react';
 import { api, absolutePosition, byDepth, canvasFileKind, dimensions, frameAt, frameTargets,
   importCanvasFile, placeInFrame, streamChat } from './board.js';
 import { ChatDraftsContext, nodeTypes } from './CanvasNodes.jsx';
@@ -10,6 +10,7 @@ import Inspector from './Inspector.jsx';
 import GraphView, { GRAPH_FIT_OPTIONS } from './GraphView.jsx';
 import MarkdownEditor from './MarkdownEditor.jsx';
 import WorkspaceSwitcher from './WorkspaceSwitcher.jsx';
+import WorkspaceLinkDialog from './WorkspaceLinkDialog.jsx';
 import WorkspaceView from './WorkspaceView.jsx';
 import { createNoteLinkIndex } from './note-links.js';
 import { chatPresets } from './chat-presets.js';
@@ -23,6 +24,7 @@ const tools = [
   ...chatPresets.map(({ id, label, key }) => ({ id, label, key, chatPreset: id, Icon: MessageSquare })),
   { id: 'sticky', label: 'Стикер', key: '5', Icon: StickyNote },
   { id: 'frame', label: 'Папка', Icon: Folder },
+  { id: 'workspace', label: 'Доска', Icon: LayoutDashboard },
   { id: 'chat', label: 'Чат', Icon: MessageSquare },
   { id: 'markdown', label: 'Markdown', Icon: FileText },
   { id: 'link', label: 'Связь', key: 'L', Icon: Link2 },
@@ -33,11 +35,12 @@ const toolHints = {
   frame: 'Нажми на канвас или внутри нужной папки',
   chat: 'Нажми на канвас или внутри нужной папки',
   sticky: 'Нажми, чтобы поставить стикер',
+  workspace: 'Нажми, где оставить ссылку на новую или существующую доску',
   link: 'Выбери карточку, из которой идёт связь',
 };
 
-const placementModes = new Set(['frame', 'chat', 'sticky']);
-const mediaKinds = new Set(['sticky', 'markdown', 'image', 'folder', 'file']);
+const placementModes = new Set(['frame', 'chat', 'sticky', 'workspace']);
+const mediaKinds = new Set(['sticky', 'markdown', 'image', 'folder', 'file', 'workspace']);
 const icons = { frame: Folder, folder: Folder, file: FileIcon, chat: MessageSquare, sticky: StickyNote, markdown: FileText, image: Image };
 const workspaceSuffix = workspaceId === 'default' ? '' : ':' + workspaceId;
 const draftStorageKey = 'codex-canvas-chat-drafts' + workspaceSuffix;
@@ -153,7 +156,12 @@ function Brand() {
   );
 }
 
-function ZoomControls({ graph, navigation, changeNavigation, minimap, toggleMinimap }) {
+function boardFitOptions(footer) {
+  // The tool dock wraps onto two rows on a laptop or in a split pane.
+  return { maxZoom: 1, padding: { x: 0.08, top: '36px', bottom: (footer?.offsetHeight ?? 60) + 40 + 'px' } };
+}
+
+function ZoomControls({ graph, canvasFoot, navigation, changeNavigation, minimap, toggleMinimap }) {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
   const { zoom } = useViewport();
   const fitLabel = graph ? 'Показать весь граф' : 'Показать всю доску';
@@ -172,7 +180,7 @@ function ZoomControls({ graph, navigation, changeNavigation, minimap, toggleMini
         <button type="button" className="icon-btn" title="Мини-карта (M)" aria-label="Мини-карта" aria-pressed={minimap} onClick={toggleMinimap}><MapIcon size={16} /></button>
       </>}
       <button type="button" className="icon-btn" title={fitLabel} aria-label={fitLabel}
-        onClick={() => fitView(graph ? { ...GRAPH_FIT_OPTIONS, duration: 260 } : { duration: 260, padding: 0.18, maxZoom: 1 })}><Maximize size={15} /></button>
+        onClick={() => fitView({ ...(graph ? GRAPH_FIT_OPTIONS : boardFitOptions(canvasFoot.current)), duration: 260 })}><Maximize size={15} /></button>
     </div>
   );
 }
@@ -224,7 +232,6 @@ function NameDialog({ dialog, pending, submit, close }) {
 export default function App({ savedWorkspace }) {
   const flow = useReactFlow();
   const flowStore = useStoreApi();
-  const nodesMeasured = useNodesInitialized();
   const [board, setBoard] = useState({ nodes: [], edges: [], root: '' });
   const [ready, setReady] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
@@ -312,7 +319,7 @@ export default function App({ savedWorkspace }) {
     for (const edge of board.edges) {
       const source = nodes.get(edge.source);
       const target = nodes.get(edge.target);
-      if (!source || target?.kind !== 'chat' || target.archived) continue;
+      if (!source || source.kind === 'workspace' || target?.kind !== 'chat' || target.archived) continue;
       if (!incoming.has(target.id)) incoming.set(target.id, []);
       const sources = incoming.get(target.id);
       if (!sources.some(item => item.id === source.id)) sources.push(source);
@@ -366,7 +373,8 @@ export default function App({ savedWorkspace }) {
   const compactCanvas = canvasSize.width < 450;
   const largeEditor = Boolean(inlineId && largeChatId === inlineId);
   const editorWidth = Math.min(largeEditor ? 720 : 430, Math.max(285, canvasSize.width - 36));
-  const editorHeight = Math.min(largeEditor ? 660 : 418, Math.max(295, canvasSize.height - 100));
+  const imageContext = contextByChat.get(inlineId)?.some(source => source.kind === 'image');
+  const editorHeight = Math.min(largeEditor ? 660 : imageContext ? 528 : 418, Math.max(295, canvasSize.height - 100));
   const toastTimer = useRef(null);
   const initialFit = useRef(false);
   const initialChatsLoaded = useRef(false);
@@ -450,9 +458,9 @@ export default function App({ savedWorkspace }) {
     }
   }
 
-  function createFolder(title) {
+  function createFolder(title, template) {
     return switchFolder(async () => {
-      const { workspace } = await workspaceCatalog({ title });
+      const { workspace } = await workspaceCatalog({ title, template });
       setWorkspaces(current => [...current, workspace]);
       return workspace.id;
     });
@@ -460,6 +468,79 @@ export default function App({ savedWorkspace }) {
 
   function openFolder(path) {
     return switchFolder(async () => (await workspaceCatalog({ path })).workspace.id);
+  }
+
+  function openWorkspaceLink(node) {
+    switchFolder(async () => {
+      const { workspaces } = await workspaceCatalog();
+      setWorkspaces(workspaces);
+      if (!workspaces.some(item => item.id === node.targetWorkspaceId)) throw new Error('Доска недоступна.');
+      return node.targetWorkspaceId;
+    }).catch(error => notify(error.message, true));
+  }
+
+  function addWorkspaceLink(point, targetWorkspaceId) {
+    if (!ready) return;
+    const rootNodes = boardRef.current.nodes.filter(item => !item.parentId);
+    const pos = point ? insertionPosition('workspace', null, point) : {
+      x: rootNodes.length ? Math.min(...rootNodes.map(item => item.x)) : 120,
+      y: rootNodes.length ? Math.max(...rootNodes.map(item => item.y + item.height)) + 22 : 120,
+    };
+    if (!canvasFocused) dispatchWorkspace({ type: 'select', tabId: CANVAS_TAB_ID });
+    changeMode('select');
+    setDialog({ kind: 'workspace', pos, targetWorkspaceId });
+    loadWorkspaces();
+  }
+
+  function removeWorkspaceLink(node) {
+    setDialog({ kind: 'workspace', node });
+  }
+
+  async function copyWorkspaceLink(node) {
+    try {
+      await navigator.clipboard.writeText(new URL(workspacePageURL(node.targetWorkspaceId), location.origin).href);
+      notify('Ссылка скопирована. Вставь её на другую доску.');
+    } catch {
+      notify('Не удалось скопировать ссылку. На другой доске выбери «Доска» → «Существующая».', true);
+    }
+  }
+
+  async function submitWorkspaceLink(input) {
+    if (savingDialog) return;
+    setSavingDialog(true);
+    const { node, pos } = dialog;
+    async function addLink() {
+      const result = await api('/workspace-links', 'POST', { ...pos, ...dimensions('workspace'), ...input });
+      setWorkspaces(result.workspaces);
+      mergeNode(result.node);
+      setDialog(null);
+      open(result.node.id);
+      return result.node.targetWorkspaceId;
+    }
+    try {
+      if (node) {
+        await Promise.all([nodeWrites.current.get(node.id), edgeWrite.current]);
+        await api('/workspace-links/' + node.id, 'DELETE', {});
+        setBoard(current => ({
+          ...current, nodes: current.nodes.filter(item => item.id !== node.id),
+          edges: current.edges.filter(edge => edge.source !== node.id && edge.target !== node.id),
+        }));
+        setDialog(null);
+        closeChat();
+        notify('Ссылка убрана. Доска сохранена.');
+      } else if (input.targetWorkspaceId) {
+        initialFit.current = true;
+        await addLink();
+        notify('Ссылка добавлена');
+      } else {
+        await switchFolder(addLink);
+      }
+    } catch (error) {
+      setDialog(current => current && { ...current, error: error.message });
+      if (!dialog.node && !input.targetWorkspaceId) notify(error.message, true);
+    } finally {
+      setSavingDialog(false);
+    }
   }
 
   function openNestedFolder(path) {
@@ -564,10 +645,11 @@ export default function App({ savedWorkspace }) {
   }, []);
 
   useEffect(() => {
-    if (!ready || !nodesMeasured || !flow.viewportInitialized || !initialFit.current) return;
+    if (!ready || !board.nodes.length || !flow.viewportInitialized || !initialFit.current) return;
     initialFit.current = false;
-    flow.fitView({ padding: 0.19, maxZoom: 1 });
-  }, [ready, nodesMeasured, board.nodes.length, flow.viewportInitialized, flow.fitView]);
+    // Queue the fit now so React Flow can apply it during the first node measurement.
+    flow.fitView(boardFitOptions(canvasFoot.current));
+  }, [ready, board.nodes.length, flow.viewportInitialized, flow.fitView]);
 
   useEffect(() => {
     if (inlineId && selected?.deferredHistory) loadChatHistory(inlineId);
@@ -641,7 +723,15 @@ export default function App({ savedWorkspace }) {
         }
       }
       const supported = files.filter(canvasFileKind);
-      if (!supported.length) return;
+      if (!supported.length) {
+        const text = clipboard?.getData('text/plain')?.trim();
+        if (!text?.startsWith(location.origin + '/?workspace=')) return;
+        const target = new URL(text).searchParams.get('workspace');
+        if (!target || target === workspaceId || !workspaces.some(item => item.id === target)) return;
+        event.preventDefault();
+        addWorkspaceLink(canvasInsertionPoint(), target);
+        return;
+      }
       event.preventDefault();
       addFiles(supported, canvasInsertionPoint());
     }
@@ -659,7 +749,7 @@ export default function App({ savedWorkspace }) {
       window.removeEventListener('paste', pasteToCanvas);
       window.removeEventListener('canvas-image-paste', pasteNativeImage);
     };
-  }, [ready, dialog, canvasFocused, flow.screenToFlowPosition]);
+  }, [ready, dialog, canvasFocused, workspaces, flow.screenToFlowPosition]);
 
   useEffect(() => {
     function shortcuts(event) {
@@ -793,6 +883,7 @@ export default function App({ savedWorkspace }) {
 
   function openFromGraph(id) {
     const node = nodesById.get(id);
+    if (node?.kind === 'workspace') return openWorkspaceLink(node);
     if (canEditMarkdown(node)) {
       openMarkdown(id);
       return;
@@ -940,16 +1031,19 @@ export default function App({ savedWorkspace }) {
   }
 
   async function fitInside(parentId, bounds) {
-    let parent = boardRef.current.nodes.find(node => node.id === parentId);
     let child = bounds;
-    while (parent) {
-      const width = Math.max(parent.width, child.x + child.width + 14);
-      const height = Math.max(parent.height, child.y + child.height + 14);
-      if (width === parent.width && height === parent.height) break;
-      const updated = await api('/nodes/' + parent.id, 'PATCH', { width, height });
-      mergeNode(updated);
-      child = updated;
-      parent = boardRef.current.nodes.find(node => node.id === child.parentId);
+    while (parentId) {
+      child = await queueNodeWrite(parentId, async lastSaved => {
+        const parent = lastSaved ?? boardRef.current.nodes.find(node => node.id === parentId);
+        if (!parent) return;
+        const width = Math.max(parent.width, child.x + child.width + 14);
+        const height = Math.max(parent.height, child.y + child.height + 14);
+        if (width === parent.width && height === parent.height) return parent;
+        const updated = await api('/nodes/' + parent.id, 'PATCH', { width, height });
+        mergeNode(updated);
+        return updated;
+      });
+      parentId = child?.parentId;
     }
   }
 
@@ -1045,6 +1139,7 @@ export default function App({ savedWorkspace }) {
 
   function placeAt(event, kind, chatPreset) {
     const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    if (kind === 'workspace') return addWorkspaceLink(point);
     const parent = frameAt(point, targets);
     if (kind === 'sticky') addSticker(parent, point);
     else makeDialog(kind, parent, point, chatPreset);
@@ -1097,6 +1192,7 @@ export default function App({ savedWorkspace }) {
     if (!node) return;
     if (placementModes.has(mode)) placeAt(event, mode, activeTool.chatPreset);
     else if (mode === 'link') {
+      if (node.kind === 'workspace') return notify('Ссылки на доски служат для перехода между досками.');
       if (!linkStart) setLinkStart(node.id);
       else if (linkStart !== node.id) {
         connect({ source: linkStart, target: node.id });
@@ -1189,7 +1285,9 @@ export default function App({ savedWorkspace }) {
         const updated = await api('/nodes/' + id, 'PATCH', changes);
         savedNode = updated;
         mergeNode(updated);
-        if (updated.parentId && 'parentId' in changes) await fitInside(updated.parentId, updated);
+        if (updated.parentId && ('parentId' in changes || 'width' in changes || 'height' in changes)) {
+          await fitInside(updated.parentId, updated);
+        }
         if ('parentId' in changes && updated.kind === 'frame') {
           const saved = await api('/board');
           setBoard(saved);
@@ -1212,7 +1310,7 @@ export default function App({ savedWorkspace }) {
     const parent = item.parentId && flow.getInternalNode(item.parentId)?.internals.positionAbsolute;
     const origin = { x: (parent?.x ?? 0) + item.position.x, y: (parent?.y ?? 0) + item.position.y };
     const point = { x: origin.x + node.width / 2, y: origin.y + Math.min(node.height / 2, 45) };
-    return { origin, frame: node.imported ? null : frameAt(point, targetsRef.current, item.id) };
+    return { origin, frame: node.imported || node.kind === 'workspace' ? null : frameAt(point, targetsRef.current, item.id) };
   }
 
   function moveSelection(items) {
@@ -1431,6 +1529,9 @@ export default function App({ savedWorkspace }) {
         openMarkdown,
         openNote,
         openFolder: openNestedFolder,
+        workspaces: catalogReady ? workspaces : null,
+        openWorkspaceLink,
+        removeWorkspaceLink,
         reveal,
         historyStatus: chatHistoryStatus[node.id],
         loadHistory: loadChatHistory,
@@ -1507,7 +1608,7 @@ export default function App({ savedWorkspace }) {
           saveEdges(board.edges.filter(edge => edge.id !== edgeId));
           setEdgeId(null);
         }}>Удалить связь</button>}
-        <ZoomControls graph={showGraph} navigation={navigation} changeNavigation={setNavigation}
+        <ZoomControls graph={showGraph} canvasFoot={canvasFoot} navigation={navigation} changeNavigation={setNavigation}
           minimap={minimap} toggleMinimap={() => setMinimap(value => !value)} />
       </div>
     </div>
@@ -1517,7 +1618,12 @@ export default function App({ savedWorkspace }) {
     <main className="work-area">
       <Inspector key={board.root} board={board} title={boardTitle} node={inspectorNode} run={running[selectedId]}
         visible={inspectorVisible} closeNavigator={() => setNavigatorOpen(false)}
-        close={detailsOpen ? () => setDetailsOpen(false) : closeChat} open={showGraph ? openFromGraph : id => open(id, true)}
+        close={detailsOpen ? () => setDetailsOpen(false) : closeChat} open={id => {
+          const item = nodesById.get(id);
+          if (item?.kind === 'workspace') openWorkspaceLink(item);
+          else if (showGraph) openFromGraph(id);
+          else open(id, true);
+        }}
         onOpenMarkdown={openMarkdown}
         onOpenFolder={openNestedFolder}
         onContextMenu={(event, id) => openContextMenu(event, [id])}
@@ -1598,6 +1704,7 @@ export default function App({ savedWorkspace }) {
               if (mode !== 'select' || panning) return;
               if (canEditMarkdown(item.data.node)) openMarkdown(item.id);
               else if (item.type === 'chat') open(item.id);
+              else if (item.type === 'workspace') openWorkspaceLink(item.data.node);
               else if (item.type === 'folder') openNestedFolder(item.data.node.path);
               else if (item.type === 'file') reveal(item.id);
               else if (item.type === 'frame') {
@@ -1664,6 +1771,7 @@ export default function App({ savedWorkspace }) {
           <Brand />
           <WorkspaceSwitcher workspaces={workspaces} activeId={workspaceId}
             onSwitch={selectFolder} onCreate={createFolder} available={catalogReady}
+            onAddWorkspaceLink={() => addWorkspaceLink()}
             onOpenFolder={openFolder}
             onTrashFolder={folder => setDialog({ kind: 'trash', folder, title: folder.title, path: folder.root })}
             onChooseFolder={/Mac/u.test(navigator.platform) ? async () => (await workspaceCatalog({}, '/choose-folder')).path : undefined}
@@ -1699,6 +1807,7 @@ export default function App({ savedWorkspace }) {
 
       {contextNodes?.length > 0 && (
         <CanvasContextMenu menu={contextMenu} nodes={contextNodes} reveal={reveal} openFolder={openNestedFolder}
+          openWorkspaceLink={openWorkspaceLink} copyWorkspaceLink={copyWorkspaceLink} removeWorkspaceLink={removeWorkspaceLink}
           trashFolder={node => setDialog({ kind: 'trash', node, title: node.title, path: board.root + '/' + node.path })}
           close={closeContextMenu} />
       )}
@@ -1708,7 +1817,10 @@ export default function App({ savedWorkspace }) {
           <button className="icon-btn" type="button" aria-label="Закрыть уведомление" onClick={() => setToast(null)}><X size={15} /></button>
         </div>
       )}
-      {dialog && <NameDialog dialog={dialog} pending={savingDialog} submit={submitTitle} close={() => setDialog(null)} />}
+      {dialog?.kind === 'workspace'
+        ? <WorkspaceLinkDialog dialog={dialog} workspaces={workspaces} pending={savingDialog}
+          submit={submitWorkspaceLink} close={() => setDialog(null)} />
+        : dialog && <NameDialog dialog={dialog} pending={savingDialog} submit={submitTitle} close={() => setDialog(null)} />}
     </div>
   );
 }

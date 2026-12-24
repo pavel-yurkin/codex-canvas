@@ -1,9 +1,49 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Image, MessageSquare, Sparkles } from 'lucide-react';
+import { BookOpen, Image, MessageSquare, Sparkles } from 'lucide-react';
 import { api } from './board.js';
 import BoardMarkdown from './BoardMarkdown.jsx';
-import ChatImage, { chatImageUrl } from './ChatImage.jsx';
+import ChatImage, { canvasImagePath, chatImageUrl } from './ChatImage.jsx';
 import RunActivity from './RunActivity.jsx';
+
+function Exchange({ question, answer, example }) {
+  return (
+    <>
+      {question && <p className="example-question">{question}</p>}
+      <div className="exchange-author"><Sparkles size={15} aria-hidden="true" />Codex
+        {example && <span>Пример диалога</span>}
+      </div>
+      {answer && <div className="example-answer"><p>{answer}</p></div>}
+    </>
+  );
+}
+
+// Show just the most recent exchange without requesting history for every card.
+export function ChatPreview({ node, run, example }) {
+  const last = node.messages?.at(-1);
+  const user = node.messages?.findLast(message => message.role === 'user');
+  const question = example?.question || user?.text || (user?.images?.length ? 'Изображение' : '');
+  const answer = run?.questions?.length || run?.approvals?.length ? 'Открой чат, чтобы продолжить.'
+    : run?.text || run?.status || example?.answer || (last?.role === 'assistant' ? last.text : '');
+  return <div className="chat-preview">
+    <Exchange question={question} answer={answer} example={Boolean(example)} />
+  </div>;
+}
+
+// Keep the worked example outside the live log, which follows new messages to the bottom.
+export function ExampleDialogue({ example, sources = [], compact = false }) {
+  const exchange = <Exchange question={example.question} answer={example.answer} example />;
+  if (compact) return <div className="example-preview">{exchange}</div>;
+  return (
+    <section className="chat-log example-dialogue nodrag nopan nowheel" aria-label="Учебный пример диалога">
+      <header><BookOpen size={14} aria-hidden="true" />Учебный пример до первого сообщения</header>
+      {exchange}
+      {sources.filter(source => source.kind === 'image').map(source => (
+        <ChatImage key={source.id} src={canvasImagePath('nodes', source.id)} alt={source.title} />
+      ))}
+      <p className="example-detail">{example.detail}</p>
+    </section>
+  );
+}
 
 function Message({ role, text, images, chatId }) {
   const assistant = role === 'assistant';

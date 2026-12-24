@@ -13,7 +13,33 @@ A local visual workspace for Codex chats and Markdown notes.
 
 On the canvas, `V` (or `1`) selects the cursor. Drag on an empty area to select cards, Shift-click to add or remove a card, and drag the selection to move it. `H` activates the hand tool, and holding Space temporarily pans the board. The zoom controls offer mouse and trackpad navigation, a minimap (`M`), and fit-to-board. Double-click a chat to open it in place. Press `2` for Astra Ultra, `3` for Sol Ultra, `4` for Sol High, or `5` for a sticky note, then click to place the card.
 
+Select a canvas card or frame and drag a corner or edge to resize it. The canvas saves the new size. Chat cards at least 320 × 240 show the latest exchange and a composer once their history is loaded. Click the composer to open the full chat. Images keep their proportions and can also be opened from the button in the card header.
+
 Drag a connection handle to a chat or press `L` and click the source card followed by the chat. Each new chat message includes the current saved content of cards connected by incoming arrows. Markdown, sticky notes, recent chat messages, archived summaries, images, and the canvas cards inside linked frames are supported. The chat shows its incoming context sources. Removing a connection stops sending fresh content from that source, while context from earlier turns remains in the Codex thread. Automatic context includes up to 12 sources and 24,000 text characters, subject to the attachment limits for images.
+
+## Analytics example
+
+![Two independent analyses feed a release decision alongside the source data and worked report](docs/images/analytics.png)
+
+Choose **Пример аналитики** in the folder switcher to create a separate workspace with fictional checkout data, a change log, three chats, and a worked report. Each chat shows a sample exchange and its [linked image](docs/analytics-assets.md). The sample disappears when you send a message and stays out of the transcript and downstream analysis.
+
+1. Select **Вставить запрос** on **01 · Расчёт метрик** to open the chat with an editable draft. Review the prompt and send it. Repeat for **02 · Проверка гипотез**. These two chats can run in parallel.
+2. Wait for both answers before sending the prompt in **03 · Решение по релизу**. Compare its conclusion with **Образец отчёта**. The worked report stays outside the linked chat context.
+3. To reuse the example, follow the links in **Для своих данных**, replace the two source notes, and save them. The charts, checkout mockup, and worked report are static. Replace or disconnect the example images before analyzing new data. Adjust the prompts and rerun the affected chats, then the final chat. Each step runs when you send a message.
+
+## Nested boards
+
+Select **Доска** in the toolbar and click where you want the link card. You can also choose **Вложенная доска** in the folder switcher for automatic placement.
+
+- **Новая доска** creates a child workspace and opens it. Use the parent button in the header to go up one level. The folder switcher lists children under their parents.
+- **Существующая** adds a shortcut without changing the target's parent. To reuse a link, right-click its card, choose **Скопировать ссылку**, and paste it on another local canvas.
+- **Убрать ссылку** removes the card. The workspace remains available in the switcher.
+
+Each child has its own folder, layout, and chats. Its files stay out of the parent's folder sync and chat context. The hierarchy is stored in the workspace marker, so moving a parent folder to the Trash leaves these child workspaces intact. Exported link cards use local URLs.
+
+Open **Разбор Android** in the analytics example to compare the two app versions within each acquisition channel. This child board contains additional fictional data, its own chat, and a checklist.
+
+![Android checkout analysis with its own data, mockup, and chat](docs/images/analytics-android.png)
 
 ## Markdown and links
 

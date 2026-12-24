@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArchiveRestore, ArrowUpRight, ChevronRight, File, FileText, Folder,
-  FolderOpen, Image, MessageSquare, Pencil, Plus, RefreshCw, StickyNote, X } from 'lucide-react';
+  FolderOpen, Image, LayoutDashboard, MessageSquare, Pencil, Plus, RefreshCw, StickyNote, X } from 'lucide-react';
 import { isContextMenuKey } from './CanvasContextMenu.jsx';
 
 const nodeDetails = {
+  workspace: { Icon: LayoutDashboard, label: 'Доска' },
   frame: { Icon: Folder, label: 'Папка' },
   folder: { Icon: Folder, label: 'Папка' },
   file: { Icon: File, label: 'Файл' },

@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { createBoard, stateFileName } from './board.js'
+import { workspaceIdPattern as workspaceId } from './canvas-items.js'
+import { analyticsDetail, populateAnalyticsExample } from './analytics-example.js'
 
 const markerName = '.codex-canvas-workspace.json'
 const projectMarker = 'project.json'
-const workspaceId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 
 function problem(status, message) {
   return Object.assign(new Error(message), { status })
@@ -57,9 +58,9 @@ function readWorkspace(path) {
   const marker = join(path, markerName)
   const stored = lstatSync(marker)
   if (!stored.isFile() || stored.size > 4096) return null
-  const { id, version } = JSON.parse(readFileSync(marker, 'utf8')) ?? {}
+  const { id, version, parentWorkspaceId } = JSON.parse(readFileSync(marker, 'utf8')) ?? {}
   if (version !== 1 || typeof id !== 'string' || !workspaceId.test(id)) return null
-  return { id, root: path, info, running: new Set() }
+  return { id, root: path, info, running: new Set(), parentWorkspaceId }
 }
 
 function readLayout(path) {
@@ -200,8 +201,10 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
     }
   }
 
-  function info({ id, root }) {
-    return { id, title: basename(root), root, project: true }
+  function info({ id, root, parentWorkspaceId }) {
+    const result = { id, title: basename(root), root, project: true }
+    if (parentWorkspaceId !== id && boards.has(parentWorkspaceId)) result.parentWorkspaceId = parentWorkspaceId
+    return result
   }
 
   function checkIdentity(path, expected) {
@@ -267,7 +270,35 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
     return info(workspace)
   }
 
-  function create(value) {
+  function create(value, template) {
+    if (template !== undefined && template !== 'analytics') throw problem(400, 'Неизвестный шаблон папки.')
+    return createFolder(value, { populate: template === 'analytics' ? (board, id) => {
+      populateAnalyticsExample(board)
+      addWorkspaceLink(id, analyticsDetail, analyticsDetail.populate)
+    } : undefined })
+  }
+
+  // Keep the hierarchy in the marker. Physical folders stay independent so
+  // syncing the parent never imports a child's notes, threads or images.
+  function addWorkspaceLink(parentId, { title, targetWorkspaceId, x, y, width, height }, populate) {
+    const parent = open(parentId)
+    let node
+    function link(target) {
+      node = parent.board.create({
+        kind: 'workspace', title: Array.from(target.title).slice(0, 100).join(''),
+        targetWorkspaceId: target.id, x, y, width, height,
+      })
+    }
+    if (targetWorkspaceId === undefined) {
+      createFolder(title, { parentWorkspaceId: parent.id, populate, link })
+    } else {
+      if (targetWorkspaceId === parent.id) throw problem(400, 'Выбери другую доску.')
+      link(info(open(targetWorkspaceId)))
+    }
+    return node
+  }
+
+  function createFolder(value, { parentWorkspaceId, populate, link }) {
     const title = titleOf(value)
     const storage = getStorage(true)
     const name = directoryName(title)
@@ -280,15 +311,34 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
         throw error
       }
       const marker = join(path, markerName)
+      let newBoard
+      let registered = false
+      const id = randomUUID()
       try {
-        const id = randomUUID()
-        writeFileSync(marker, JSON.stringify({ version: 1, id, title }) + '\n', { flag: 'wx', mode: 0o600 })
         const root = realpathSync(path)
-        const workspace = { id, root, info: identity(root), board: createBoard(root, { createDirectory: false }), running: new Set() }
+        const board = createBoard(root, { createDirectory: false })
+        if (board.get().nodes.length) throw problem(409, 'Папка уже содержит карточки.')
+        newBoard = board
+        const workspace = { id, root, info: identity(root), board, running: new Set(), parentWorkspaceId }
+        writeFileSync(marker, JSON.stringify({ version: 1, id, title, parentWorkspaceId }) + '\n', { flag: 'wx', mode: 0o600 })
+        registered = true
         boards.set(id, workspace)
-        return info(workspace)
+        const result = info(workspace)
+        populate?.(board, id)
+        link?.(result)
+        return result
       } catch (error) {
-        try { unlinkSync(marker) } catch {}
+        if (registered) {
+          boards.delete(id)
+          try { unlinkSync(marker) } catch {}
+        }
+        // Only roll back cards added to the empty workspace by the template.
+        if (newBoard) {
+          for (const node of newBoard.get().nodes) {
+            if (node.path) try { unlinkSync(join(path, node.path)) } catch {}
+          }
+          try { unlinkSync(join(path, stateFileName)) } catch {}
+        }
         try { rmdirSync(path) } catch {}
         throw error
       }
@@ -329,7 +379,7 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
   }
 
   return {
-    list: () => Array.from(boards.values(), info), create, open, attach, trash,
+    list: () => Array.from(boards.values(), info), create, open, attach, trash, addWorkspaceLink,
     privateRoots(folder) {
       const container = storage ?? canonicalDestination(workspaceDirectory)
       return folder !== container && within(folder, container) ? [container] : []

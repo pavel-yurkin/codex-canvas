@@ -6,6 +6,7 @@ export const maxMarkdownBytes = 2 * 1024 * 1024
 const maxMarkdownBase64 = Math.ceil(maxMarkdownBytes / 3) * 4
 export const canvasImportAllowance = Math.ceil(8 * 1024 * 1024 / 3) * 4
 export const vaultMarkdownPrefix = 'file-'
+export const workspaceIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 
 function problem(status, message) {
   return Object.assign(new Error(message), { status })

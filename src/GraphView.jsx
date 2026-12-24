@@ -6,6 +6,7 @@ import { roundedGraphPath, routeGraphEdges } from './graph-routing.js';
 import './graph-view.css';
 
 const labelByKind = {
+  workspace: 'Доска',
   folder: 'Папка',
   file: 'Файл',
   chat: 'Чат',

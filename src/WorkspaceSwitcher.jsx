@@ -1,10 +1,40 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Folder, FolderOpen, Plus, Trash2 } from 'lucide-react';
+import { ChartNoAxesCombined, Check, ChevronDown, CornerLeftUp, Folder, FolderOpen, FolderTree, Plus, Trash2 } from 'lucide-react';
 import './workspace-switcher.css';
 
+function workspaceRows(workspaces) {
+  const remaining = new Map(workspaces.map(item => [item.id, item]));
+  const children = new Map();
+  for (const item of remaining.values()) {
+    const parentId = item.id !== 'default' && remaining.has(item.parentWorkspaceId) ? item.parentWorkspaceId : null;
+    if (!children.has(parentId)) children.set(parentId, []);
+    children.get(parentId).push(item);
+  }
+
+  const rows = [];
+  function visit(root) {
+    const pending = [{ workspace: root, depth: 0 }];
+    while (pending.length) {
+      const row = pending.pop();
+      if (!remaining.delete(row.workspace.id)) continue;
+      rows.push(row);
+      const items = children.get(row.workspace.id) ?? [];
+      for (let i = items.length - 1; i >= 0; i--) {
+        pending.push({ workspace: items[i], parent: row.workspace, depth: row.depth + 1 });
+      }
+    }
+  }
+
+  for (const root of children.get(null) ?? []) visit(root);
+  // A cycle has no root. Break one link so the boards remain reachable without a loop in Up.
+  for (const item of remaining.values()) visit(item);
+  return rows;
+}
+
 export default function WorkspaceSwitcher({
-  workspaces, activeId, onSwitch, onCreate, onOpenFolder, onChooseFolder, onTrashFolder, available, listError, onRetry,
+  workspaces, activeId, onSwitch, onCreate, onOpenFolder, onChooseFolder, onTrashFolder, onAddWorkspaceLink,
+  available, listError, onRetry,
 }) {
   const [view, setView] = useState(null);
   const [name, setName] = useState('');
@@ -18,8 +48,10 @@ export default function WorkspaceSwitcher({
   const panelId = useId();
   const nameId = useId();
   const errorId = useId();
-  const active = workspaces.find(workspace => workspace.id === activeId);
+  const rows = useMemo(() => workspaceRows(workspaces), [workspaces]);
+  const { workspace: active, parent } = rows.find(row => row.workspace.id === activeId) ?? {};
   const folderForm = view === 'folder';
+  const analytics = view === 'analytics';
 
   const close = useCallback((restoreFocus = false) => {
     if (pending.current) return;
@@ -133,7 +165,7 @@ export default function WorkspaceSwitcher({
     event.preventDefault();
     if (!name.trim()) return;
     if (folderForm) perform(() => onOpenFolder(name.trim()), 'Не удалось открыть папку.', true);
-    else perform(() => onCreate(name.trim()), 'Не удалось создать папку.', true);
+    else perform(() => onCreate(name.trim(), analytics ? 'analytics' : undefined), 'Не удалось создать папку.', true);
   }
 
   function blur(event) {
@@ -142,7 +174,15 @@ export default function WorkspaceSwitcher({
   }
 
   return (
-    <div ref={root} className="workspace-switcher" onKeyDown={navigate} onBlur={blur}>
+    <div ref={root} className={`workspace-switcher${parent ? ' workspace-switcher-nested' : ''}`} onKeyDown={navigate} onBlur={blur}>
+      {parent && (
+        <button type="button" className="workspace-switcher-parent" disabled={creating}
+          aria-label={`К родительской доске «${parent.title}»`} title={`К родительской доске «${parent.title}»`}
+          onClick={() => { close(); onSwitch(parent.id); }}>
+          <CornerLeftUp size={15} aria-hidden="true" />
+          <span>{parent.title}</span>
+        </button>
+      )}
       <button ref={trigger} type="button" className="workspace-switcher-trigger"
         aria-label={active ? 'Папка «' + active.title + '»' : 'Выбрать папку'}
         aria-expanded={Boolean(view)} aria-controls={view ? panelId : undefined}
@@ -153,13 +193,13 @@ export default function WorkspaceSwitcher({
       </button>
       {view && createPortal(
         <div ref={popup} id={panelId} className="workspace-switcher-panel" role="region"
-          aria-label={folderForm ? 'Открыть папку' : view === 'create' ? 'Новая папка' : 'Папки'} aria-busy={creating} tabIndex={-1}>
+          aria-label={folderForm ? 'Открыть папку' : analytics ? 'Пример аналитики' : view === 'create' ? 'Новая папка' : 'Папки'} aria-busy={creating} tabIndex={-1}>
           {view === 'list' ? (
             <>
               {workspaces.length > 0 && (
                 <ul className="workspace-switcher-list" aria-label="Список папок">
-                  {workspaces.map(({ id, title, root }) => (
-                    <li key={id}>
+                  {rows.map(({ workspace: { id, title, root }, depth }) => (
+                    <li key={id} aria-level={depth + 1} style={{ paddingInlineStart: Math.min(depth, 7) * 16 }}>
                       <button type="button" className="workspace-switcher-item" title={root}
                         disabled={creating}
                         aria-current={id === activeId ? 'true' : undefined}
@@ -191,11 +231,22 @@ export default function WorkspaceSwitcher({
                   <button type="button" className="workspace-switcher-item workspace-switcher-add" disabled={creating} onClick={() => setView('create')}>
                     <Plus size={16} aria-hidden="true" /><span>Новая папка</span>
                   </button>
+                  {onAddWorkspaceLink && (
+                    <button type="button" className="workspace-switcher-item workspace-switcher-add" disabled={creating}
+                      onClick={() => { close(true); onAddWorkspaceLink(); }}>
+                      <FolderTree size={16} aria-hidden="true" /><span>Вложенная доска</span>
+                    </button>
+                  )}
+                  <button type="button" className="workspace-switcher-item workspace-switcher-add" disabled={creating}
+                    onClick={() => { setName('Аналитика оплат'); setView('analytics'); }}>
+                    <ChartNoAxesCombined size={16} aria-hidden="true" /><span>Пример аналитики</span>
+                  </button>
                 </div>
               )}
             </>
           ) : (
             <form className="workspace-switcher-form" onSubmit={submit} aria-busy={creating}>
+              {analytics && <p>На доске появятся три чата с графиками и макетом, образец отчёта и вложенная доска с разбором Android. Запросы ты отправляешь сам.</p>}
               <label htmlFor={nameId}>{folderForm ? 'Путь к папке' : 'Название папки'}</label>
               <input ref={nameInput} id={nameId} value={name} onChange={event => {
                 setName(event.target.value);

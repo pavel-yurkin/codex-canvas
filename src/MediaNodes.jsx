@@ -1,10 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Handle, NodeResizeControl, Position, useStore } from '@xyflow/react';
-import { ArrowUpRight, Check, File, FileText, Folder, Image, Palette, Pencil, StickyNote } from 'lucide-react';
+import { Handle, Position, useStore } from '@xyflow/react';
+import { ArrowUpRight, Check, File, FileText, Folder, Image, LayoutDashboard, Palette, Pencil, StickyNote, Unlink2 } from 'lucide-react';
 import { NoteOverview, useArtifact } from './ArtifactPreview.jsx';
 import ChatImage, { canvasImagePath } from './ChatImage.jsx';
 import { notePreview } from './note-preview.js';
+import { workspaceId } from './workspace-api.js';
 import './media-nodes.css';
+import './workspace-node.css';
 
 const stickerColors = [
   { value: null, label: 'По умолчанию' },
@@ -335,13 +337,55 @@ export function StickyNode({ data, selected }) {
 }
 
 export function ImageNode({ data, selected }) {
-  const { node, linkStart } = data;
+  const { node, linkStart, placing } = data;
+  const src = canvasImagePath('nodes', node.id);
   return (
-    <MediaCard node={node} selected={selected} linkStart={linkStart} Icon={Image}>
-      <div className="media-node-picture nodrag nopan" onClick={event => event.stopPropagation()}>
-        <ChatImage src={canvasImagePath('nodes', node.id)} alt={node.title} />
+    <MediaCard node={node} selected={selected} linkStart={linkStart} Icon={Image}
+      headingAction={!placing && (
+        <a className="icon-btn image-open-button nodrag nopan" href={src} target="_blank" rel="noreferrer"
+          aria-label={`Открыть изображение: ${node.title}`} title="Открыть изображение"
+          onClick={event => event.stopPropagation()}>
+          <ArrowUpRight size={15} aria-hidden="true" />
+        </a>
+      )}>
+      <div className="media-node-picture" onDragStart={event => event.preventDefault()}>
+        <ChatImage src={src} alt={node.title} linked={false} />
       </div>
     </MediaCard>
+  );
+}
+
+export function WorkspaceNode({ data, selected }) {
+  const { node, workspaces, placing, openWorkspaceLink, removeWorkspaceLink } = data;
+  const target = workspaces?.find(workspace => workspace.id === node.targetWorkspaceId);
+  const unavailable = Boolean(workspaces && !target);
+  const title = target?.title || node.title;
+  const kind = target?.parentWorkspaceId === workspaceId ? 'Вложенная доска' : 'Доска';
+  return (
+    <article className={`media-node media-node-workspace${selected ? ' media-node-selected' : ''}`}
+      aria-label={title} data-unavailable={unavailable}>
+      <div className="media-node-heading">
+        <span className="workspace-node-icon"><LayoutDashboard size={20} aria-hidden="true" /></span>
+        <div className="workspace-node-label">
+          <span>{unavailable ? 'Доска недоступна' : kind}</span>
+          <strong title={title}>{title}</strong>
+        </div>
+        {!placing && (
+          <div className="workspace-node-actions nodrag nopan" onDoubleClick={event => event.stopPropagation()}>
+            <button type="button" className="button workspace-node-open" disabled={unavailable}
+              aria-label={`Открыть доску «${title}»`} title="Открыть доску"
+              onClick={event => { event.stopPropagation(); openWorkspaceLink(node); }}>
+              <span>Открыть</span><ArrowUpRight size={16} aria-hidden="true" />
+            </button>
+            <button type="button" className="icon-btn workspace-node-remove"
+              aria-label={`Убрать ссылку на доску «${title}»`} title="Убрать только ссылку с канваса"
+              onClick={event => { event.stopPropagation(); removeWorkspaceLink(node); }}>
+              <Unlink2 size={15} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      </div>
+    </article>
   );
 }
 
@@ -371,7 +415,7 @@ export function DirectoryEntryNode({ data, selected }) {
 }
 
 export function MarkdownNode({ data, selected }) {
-  const { node, linkStart, placing, openMarkdown, openNote, markdownRevision, resize, resizeEnd } = data;
+  const { node, linkStart, placing, openMarkdown, openNote, markdownRevision } = data;
   const zoomedOut = useStore(state => state.transform[2] < 0.55);
   const titleOnly = zoomedOut && !selected;
   const { artifact, error } = useArtifact(node.id, true, node.path + ':' + markdownRevision);
@@ -391,12 +435,6 @@ export function MarkdownNode({ data, selected }) {
       label={label}
       headingTitle={<strong title={heading && heading !== node.title ? heading + '\n' + node.title : node.title}>{title}</strong>}>
       <NoteOverview id={node.id} markdown={markdown} error={error} heading={heading} openNote={openNote} />
-      {selected && !placing && ['top-left', 'top-right', 'bottom-left', 'bottom-right'].map(position => (
-        <NodeResizeControl key={position} position={position} minWidth={180} minHeight={140}
-          className="note-resize-handle"
-          onResize={(_, rect) => resize(node.id, rect)}
-          onResizeEnd={(_, rect) => resizeEnd(node.id, rect)} />
-      ))}
     </MediaCard>
   );
 }

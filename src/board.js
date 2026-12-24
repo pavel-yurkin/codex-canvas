@@ -114,7 +114,12 @@ export function frameAt(point, targets, movingId) {
   )?.node;
 }
 
+export function showsChatComposer(node) {
+  return node.kind === 'chat' && !node.archived && !node.deferredHistory && node.width >= 320 && node.height >= 240;
+}
+
 export function dimensions(kind, parent) {
+  if (kind === 'workspace') return { width: 300, height: 110 };
   if (kind === 'chat') return { width: 254, height: 110 };
   if (kind === 'sticky') return { width: 224, height: 174 };
   if (kind === 'markdown') return { width: 320, height: 248 };

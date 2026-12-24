@@ -490,6 +490,7 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
   const { method } = req
   const { board, root: boardRoot, running } = workspace
   const nodeMatch = path.match(/^\/api\/nodes\/([\w-]+)$/)
+  const linkMatch = path.match(/^\/api\/workspace-links\/([\w-]+)$/)
   const [, markdownId] = path.match(/^\/api\/markdown\/([\w-]+)$/) ?? []
   const [, itemId, itemAction] = path.match(/^\/api\/nodes\/([\w-]+)\/(markdown|image)$/) ?? []
   const [, chatId, chatAction] = path.match(/^\/api\/chat\/([\w-]+)\/(send|stop|approval|questions|convert|artifact|activity|history|image|generated-images|generated-image)$/) ?? []
@@ -501,7 +502,7 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
   } else if (method === 'GET' && path === '/api/models') {
     sendJson(res, 200, { models: await codex.listModels() })
   } else if (method === 'GET' && path === '/api/canvas') {
-    sendJson(res, 200, board.exportCanvas(), {
+    sendJson(res, 200, board.exportCanvas(`http://127.0.0.1:${req.socket.localPort}`), {
       'Content-Disposition': 'attachment; filename="codex-canvas.canvas"',
     })
   } else if (method === 'GET' && path === '/api/markdown/links') {
@@ -539,6 +540,12 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
   } else if (method === 'PUT' && markdownId) {
     const { markdown, version } = await readJson(req, maxMarkdownBodySize)
     sendJson(res, 200, board.saveMarkdown(markdownId, { markdown, version }))
+  } else if (method === 'POST' && path === '/api/workspace-links') {
+    const node = workspaces.addWorkspaceLink(workspace.id, await readJson(req))
+    sendJson(res, 201, { node, workspaces: workspaces.list() })
+  } else if (method === 'DELETE' && linkMatch) {
+    await readJson(req)
+    sendJson(res, 200, board.removeWorkspaceLink(linkMatch[1]))
   } else if (method === 'POST' && path === '/api/nodes/import') {
     const input = await readJson(req, maxBodySize + canvasImportAllowance)
     sendJson(res, 201, board.create(parseCanvasImport(input)))
@@ -547,6 +554,7 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
     if (input.kind === 'image' || input.kind === 'markdown') {
       throw new HttpError(400, 'Добавь файл через импорт.')
     }
+    if (input.kind === 'workspace') throw new HttpError(400, 'Используй создание ссылки на доску.')
     sendJson(res, 201, board.create(input))
   } else if (method === 'GET' && itemAction === 'markdown') {
     const node = getNode(board, itemId)
@@ -656,8 +664,9 @@ async function routeApi(req, res, { pathname, searchParams }) {
   if (pathname === '/api/workspaces') {
     if (req.method === 'GET') return sendJson(res, 200, { workspaces: workspaces.list() })
     if (req.method === 'POST') {
-      const { title, path } = await readJson(req)
-      return sendJson(res, 201, { workspace: path === undefined ? workspaces.create(title) : workspaces.attach(path) })
+      const { title, path, template } = await readJson(req)
+      if (path !== undefined && template !== undefined) throw new HttpError(400, 'Для шаблона нужна новая папка.')
+      return sendJson(res, 201, { workspace: path === undefined ? workspaces.create(title, template) : workspaces.attach(path) })
     }
     throw new HttpError(405, 'Метод не поддерживается.')
   }

@@ -17,8 +17,9 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { chatPresets } from '../src/chat-presets.js';
+import { workspacePageURL } from '../src/workspace-api.js';
 import {
-  decodeMarkdown, maxMarkdownBytes, readMarkdownFile, vaultMarkdownPath, vaultMarkdownPrefix, vaultPathKey,
+  decodeMarkdown, maxMarkdownBytes, readMarkdownFile, vaultMarkdownPath, vaultMarkdownPrefix, vaultPathKey, workspaceIdPattern,
 } from './canvas-items.js';
 import { containingFolder, fitFolderFrame, folderEntries, inside, overlaps, pathKey, placeFolderEntries } from './folder-layout.js';
 
@@ -33,6 +34,7 @@ const itemDefaults = new Map([
   ['sticky', { title: 'Стикер', width: 224, height: 174 }],
   ['markdown', { title: 'Заметка', width: 320, height: 248 }],
   ['image', { title: 'Изображение', width: 320, height: 220 }],
+  ['workspace', { title: 'Ссылка на доску', width: 300, height: 110 }],
 ]);
 const canvasFileKinds = new Set(['sticky', 'markdown', 'image']);
 const imageExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif']);
@@ -351,6 +353,17 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     if (chatPreset !== undefined && !preset) throw problem(400, 'Неизвестный пресет чата.');
     const title = readTitle(input.title ?? defaults.title);
     const geometry = readGeometry(input, { x: 0, y: 0, ...defaults });
+    const node = { id: randomUUID(), kind, title, parentId, ...geometry };
+    if (kind === 'workspace') {
+      if (parentId !== null) throw problem(400, 'Ссылку на доску нельзя поместить в рамку.');
+      const { targetWorkspaceId } = input;
+      if (typeof targetWorkspaceId !== 'string' || (targetWorkspaceId !== 'default' && !workspaceIdPattern.test(targetWorkspaceId))) {
+        throw problem(400, 'Неверный идентификатор доски.');
+      }
+      node.targetWorkspaceId = targetWorkspaceId;
+      commit({ ...state, nodes: [...state.nodes, node] });
+      return structuredClone(node);
+    }
     let content;
     if (kind === 'image') {
       if (!imageExtensions.has(input.extension) || !Buffer.isBuffer(input.bytes) || !input.bytes.length) {
@@ -365,9 +378,19 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     const folder = parentFolder(parentId);
     expectPath(folder, true);
     const relativePath = availablePath(folder, title, kind, undefined, '', input.extension);
-    const node = { id: randomUUID(), kind, title, parentId, ...geometry, path: relativePath };
+    node.path = relativePath;
     if (kind === 'sticky') node.text = content;
-    if (kind === 'chat') Object.assign(node, { archived: false, messages: [] });
+    if (kind === 'chat') {
+      Object.assign(node, { archived: false, messages: [] });
+      if (input.promptTemplate !== undefined) node.promptTemplate = readNoteText(input.promptTemplate);
+      // Display examples separately so they never enter a transcript or a linked chat.
+      if (input.exampleDialogue !== undefined) {
+        const { question, answer, detail } = input.exampleDialogue ?? {};
+        node.exampleDialogue = {
+          question: readNoteText(question), answer: readNoteText(answer), detail: readNoteText(detail),
+        };
+      }
+    }
     if (preset) node.runDefaults = { model: preset.model, effort: preset.effort };
     const destination = absolute(relativePath);
     if (kind === 'frame') {
@@ -690,12 +713,10 @@ export function createBoard(directory, { initialState, createDirectory = true } 
       updated.text = readNoteText(patch.text);
       previousText = readFileSync(expectPath(node.path, false));
     }
-    // Discovered items are references to existing folder contents. Moving the
-    // card, resizing it or changing a chat's label must not rename or move the
-    // corresponding files on disk.
-    if (node.imported) {
+    // Workspace links and imported references only change the canvas layout.
+    if (node.kind === 'workspace' || node.imported) {
       if (parentId !== node.parentId) throw problem(400, 'Эту карточку нельзя переместить в рамку.');
-      if (title !== node.title && node.kind !== 'chat') throw problem(400, 'Переименуй исходный файл или папку в Finder.');
+      if (node.imported && title !== node.title && node.kind !== 'chat') throw problem(400, 'Переименуй исходный файл или папку в Finder.');
       commit({ ...state, nodes: state.nodes.map(item => item.id === id ? updated : item) });
       return structuredClone(updated);
     }
@@ -823,7 +844,17 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     return get();
   }
 
-  function exportCanvas() {
+  function removeWorkspaceLink(id) {
+    if (requireNode(id).kind !== 'workspace') throw problem(400, 'Эта карточка не является ссылкой на доску.');
+    commit({
+      ...state,
+      nodes: state.nodes.filter(node => node.id !== id),
+      edges: state.edges.filter(edge => edge.source !== id && edge.target !== id),
+    });
+    return get();
+  }
+
+  function exportCanvas(base = 'http://127.0.0.1:4321') {
     const byId = new Map(state.nodes.map((item) => [item.id, item]));
     const depth = ({ parentId }) => parentId ? 1 + depth(byId.get(parentId)) : 0;
     const nodes = [...state.nodes].sort((a, b) => depth(a) - depth(b)).map((item) => {
@@ -841,6 +872,9 @@ export function createBoard(directory, { initialState, createDirectory = true } 
       };
       if (item.kind === 'sticky') {
         return { ...shape, type: 'text', text: item.text, ...(item.color ? { color: item.color } : {}) };
+      }
+      if (item.kind === 'workspace') {
+        return { ...shape, type: 'link', url: new URL(workspacePageURL(item.targetWorkspaceId), base).href };
       }
       if (item.deferredHistory) return { ...shape, type: 'text', text: `Чат Codex: ${item.title}` };
       const file = item.archived && item.artifactPath ? item.artifactPath : item.path;
@@ -873,7 +907,7 @@ export function createBoard(directory, { initialState, createDirectory = true } 
 
   return {
     get, create, syncFolder, hydrateThread, update, setEdges, appendMessage, archiveChat, getArtifact,
-    exportCanvas, getChatImageFolder, getCanvasFile, getReferencePath, getFolderPath, forgetFolder,
+    exportCanvas, getChatImageFolder, getCanvasFile, getReferencePath, getFolderPath, forgetFolder, removeWorkspaceLink,
     getMarkdown, saveMarkdown, getMarkdownFile: getEditableMarkdownFile,
     getNode: (id) => structuredClone(requireNode(id)),
     getChatFolder: (id) => expectPath(chatFolder(requireChat(id)), true),

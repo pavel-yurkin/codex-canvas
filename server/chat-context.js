@@ -47,7 +47,8 @@ export async function collectLinkedContext(board, chatId, chatFolder, uploads, r
   const queue = []
   const seen = new Set([chatId])
   function enqueue(id) {
-    if (!seen.has(id) && byId.has(id)) {
+    const node = byId.get(id)
+    if (node && node.kind !== 'workspace' && !seen.has(id)) {
       seen.add(id)
       queue.push(id)
     }

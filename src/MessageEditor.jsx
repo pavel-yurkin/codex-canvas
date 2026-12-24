@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Bold, Code, Eye, Italic, List, Paperclip, Pencil, Square, X } from 'lucide-react';
+import { ArrowUp, Bold, ClipboardPaste, Code, Eye, Italic, List, Paperclip, Pencil, Square, X } from 'lucide-react';
 import BoardMarkdown from './BoardMarkdown.jsx';
 import './editor.css';
 
@@ -75,12 +75,20 @@ export function formatSelection(value, start, end, format) {
   };
 }
 
-export default function MessageEditor({ chatId, value, onChange, files, onFiles, onSend, busy, onStop, stopping,
-  autoFocus = false, label = 'Сообщение Codex' }) {
+export default function MessageEditor({ chatId, promptTemplate, value, onChange, files, onFiles, onSend, busy, onStop, stopping,
+  autoFocus = false, label = 'Сообщение Codex', onExpand, contextCount = 0 }) {
   const textarea = useRef(null);
   const picker = useRef(null);
   const [preview, setPreview] = useState(false);
   const [attachmentError, setAttachmentError] = useState('');
+  const compact = Boolean(onExpand);
+
+  useEffect(() => {
+    if (!compact) return;
+    // The composer stays mounted when the expanded chat closes with Escape.
+    textarea.current?.blur();
+    setPreview(false);
+  }, [compact]);
 
   useEffect(() => {
     const input = textarea.current;
@@ -130,6 +138,7 @@ export default function MessageEditor({ chatId, value, onChange, files, onFiles,
   }
 
   function attach(newFiles) {
+    onExpand?.();
     const next = [...files];
     let totalSize = next.reduce((size, file) => size + file.size, 0);
     let error = '';
@@ -166,9 +175,19 @@ export default function MessageEditor({ chatId, value, onChange, files, onFiles,
     }
   }
 
+  const template = promptTemplate && !value && !busy && !preview && (
+    <button type="button" className="button editor-template" onClick={() => {
+      onChange(promptTemplate);
+      onExpand?.();
+      textarea.current?.focus({ preventScroll: true });
+    }}>
+      <ClipboardPaste size={14} aria-hidden="true" />Вставить запрос
+    </button>
+  );
   return (
     <form className="message-editor nodrag nopan nowheel" onSubmit={submit}
       onClick={event => event.stopPropagation()}
+      onDoubleClick={event => event.stopPropagation()}
       onDragOver={event => {
         if (event.dataTransfer.types.includes('Files')) event.preventDefault();
       }}
@@ -179,7 +198,7 @@ export default function MessageEditor({ chatId, value, onChange, files, onFiles,
         attach(event.dataTransfer.files);
       }}
       onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
-      {files.length > 0 && <div className="editor-attachments">
+      {!compact && files.length > 0 && <div className="editor-attachments">
         {files.map((file, index) => <Attachment key={file.name + file.lastModified} file={file}
           remove={() => {
             onFiles(files.filter((_, position) => position !== index));
@@ -187,14 +206,16 @@ export default function MessageEditor({ chatId, value, onChange, files, onFiles,
           }} />)}
       </div>}
       {attachmentError && <p className="editor-attachment-error" role="alert">{attachmentError}</p>}
-      {preview ? (
+      {!compact && template}
+      {preview && !compact ? (
         <div className="editor-preview message-body" role="region" aria-label="Предпросмотр Markdown">
           {value.trim()
             ? <BoardMarkdown chatId={chatId}>{value}</BoardMarkdown>
             : <span className="editor-placeholder">Текст ещё не введён</span>}
         </div>
       ) : (
-        <textarea ref={textarea} aria-label={label} placeholder="Написать Codex…" rows={2}
+        <textarea ref={textarea} aria-label={label} placeholder="Написать Codex…" rows={compact ? 1 : 2}
+          onFocus={onExpand}
           value={value} onChange={event => onChange(event.target.value)} onKeyDown={inputKeyDown}
           onPaste={event => {
             const images = [...event.clipboardData.files].filter(file => file.type.startsWith('image/'));
@@ -211,19 +232,25 @@ export default function MessageEditor({ chatId, value, onChange, files, onFiles,
           }} />
           <button type="button" className="editor-tool" title="Прикрепить изображение" aria-label="Прикрепить изображение"
             onClick={() => picker.current?.click()}><Paperclip size={15} strokeWidth={1.8} /></button>
-          <span className="editor-divider" aria-hidden="true" />
-          {formats.map(({ Icon, ...format }) => (
-            <button type="button" className="editor-tool" key={format.id} title={format.label}
-              aria-label={format.label} disabled={preview} onMouseDown={event => event.preventDefault()}
-              onClick={() => applyFormat(format)}>
-              <Icon size={15} strokeWidth={1.8} />
+          {compact ? <>
+            {!files.length && template}
+            {files.length > 0 && <button type="button" className="button editor-template" onClick={onExpand}>Вложения · {files.length}</button>}
+            {contextCount > 0 && <button type="button" className="editor-context" onClick={onExpand}>Контекст · {contextCount}</button>}
+          </> : <>
+            <span className="editor-divider" aria-hidden="true" />
+            {formats.map(({ Icon, ...format }) => (
+              <button type="button" className="editor-tool" key={format.id} title={format.label}
+                aria-label={format.label} disabled={preview} onMouseDown={event => event.preventDefault()}
+                onClick={() => applyFormat(format)}>
+                <Icon size={15} strokeWidth={1.8} />
+              </button>
+            ))}
+            <span className="editor-divider" aria-hidden="true" />
+            <button type="button" className="editor-tool" title={preview ? 'Редактировать' : 'Предпросмотр'}
+              aria-label="Предпросмотр" aria-pressed={preview} onClick={togglePreview}>
+              {preview ? <Pencil size={14} strokeWidth={1.8} /> : <Eye size={16} strokeWidth={1.8} />}
             </button>
-          ))}
-          <span className="editor-divider" aria-hidden="true" />
-          <button type="button" className="editor-tool" title={preview ? 'Редактировать' : 'Предпросмотр'}
-            aria-label="Предпросмотр" aria-pressed={preview} onClick={togglePreview}>
-            {preview ? <Pencil size={14} strokeWidth={1.8} /> : <Eye size={16} strokeWidth={1.8} />}
-          </button>
+          </>}
         </div>
         {onStop ? (
           <button type="button" className="editor-send editor-stop" title="Остановить ответ" aria-label="Остановить ответ"

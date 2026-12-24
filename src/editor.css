@@ -13,6 +13,16 @@
   border-color: var(--line-active);
   box-shadow: 0 0 0 1px var(--accent-wash);
 }
+.button.editor-template {
+  align-self: flex-start;
+  margin: 6px 8px 0;
+  min-height: 26px;
+  padding: 4px 7px;
+  font-size: 11.5px;
+  color: var(--accent-text);
+  background: var(--accent-wash);
+}
+.button.editor-template:hover { border-color: var(--line-active); }
 .message-editor textarea, .editor-preview {
   display: block;
   box-sizing: border-box;

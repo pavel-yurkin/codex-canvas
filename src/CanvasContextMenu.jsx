@@ -1,19 +1,19 @@
 import { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, FolderOpen, Trash2 } from 'lucide-react';
+import { ArrowUpRight, Copy, FolderOpen, Trash2, Unlink2 } from 'lucide-react';
 import './canvas-menu.css';
 
 const margin = 8;
 
 export function hasCanvasDestination(node) {
-  return Boolean(node && (node.path || (node.archived && node.artifactPath) || (node.kind === 'chat' && node.threadId)));
+  return Boolean(node && (node.kind === 'workspace' || node.path || (node.archived && node.artifactPath) || (node.kind === 'chat' && node.threadId)));
 }
 
 export function isContextMenuKey(event) {
   return event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
 }
 
-export default function CanvasContextMenu({ menu, nodes, reveal, openFolder, trashFolder, close }) {
+export default function CanvasContextMenu({ menu, nodes, reveal, openFolder, trashFolder, openWorkspaceLink, copyWorkspaceLink, removeWorkspaceLink, close }) {
   const menuRef = useRef(null);
   const grouped = nodes.length > 1;
 
@@ -71,6 +71,20 @@ export default function CanvasContextMenu({ menu, nodes, reveal, openFolder, tra
       {nodes.map(node => (
         <div key={node.id} className="canvas-context-menu-group" role="group" aria-label={grouped ? node.title : undefined}>
           {grouped && <div className="canvas-context-menu-label" title={node.title}>{node.title}</div>}
+          {node.kind === 'workspace' && <>
+            <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
+              onClick={() => { close(); openWorkspaceLink(node); }}>
+              <ArrowUpRight size={16} aria-hidden="true" /> Открыть доску
+            </button>
+            <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
+              onClick={() => { close(); copyWorkspaceLink(node); }}>
+              <Copy size={16} aria-hidden="true" /> Скопировать ссылку
+            </button>
+            <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
+              onClick={() => { close(); removeWorkspaceLink(node); }}>
+              <Unlink2 size={16} aria-hidden="true" /> Убрать ссылку…
+            </button>
+          </>}
           {(node.kind === 'frame' || node.kind === 'folder') && node.path && (
             <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
               onClick={() => { close(); openFolder(node.path); }}>

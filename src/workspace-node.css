@@ -1,0 +1,66 @@
+.media-node-workspace {
+  container: workspace-link / size;
+  padding: 0;
+  background: linear-gradient(110deg, #203232, var(--card));
+  --workspace-link-color: #8de7df;
+}
+.media-node-workspace[data-unavailable="true"] { --workspace-link-color: var(--negative); }
+.media-node-workspace .media-node-heading {
+  flex: 1;
+  gap: 10px;
+  padding: 0 9px 0 13px;
+}
+.workspace-node-icon {
+  display: grid;
+  flex: 0 0 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 9px;
+  background: #ffffff0c;
+  color: var(--workspace-link-color);
+}
+.workspace-node-label {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  color: var(--workspace-link-color);
+  font-size: 11px;
+  font-weight: 600;
+}
+.workspace-node-label > * {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.workspace-node-label strong { color: var(--ink); font-size: 15px; line-height: 1.24; }
+.workspace-node-actions { display: flex; align-items: center; gap: 4px; }
+.workspace-node-actions .workspace-node-open {
+  min-height: 30px;
+  gap: 4px;
+  padding: 5px 8px;
+  background: #8de7df19;
+  color: var(--workspace-link-color);
+}
+.workspace-node-open:not(:disabled):hover { background: #8de7df30; }
+.workspace-node-actions .workspace-node-remove { width: 26px; color: var(--quiet); }
+.workspace-node-actions .workspace-node-remove:hover { color: var(--negative); background: var(--negative-wash); }
+@container workspace-link (min-height: 84px) {
+  .workspace-node-label { gap: 5px; }
+  .workspace-node-label strong {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@container workspace-link (max-width: 318px) {
+  .workspace-node-open span { display: none; }
+}
+@container workspace-link (max-width: 236px) {
+  .workspace-node-icon { display: none; }
+  .media-node-workspace .media-node-heading { padding: 0 6px 0 9px; gap: 5px; }
+  .workspace-node-label { font-size: 10px; }
+  .workspace-node-label strong { font-size: 13px; }
+}
