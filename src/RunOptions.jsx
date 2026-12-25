@@ -1,5 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { SlidersHorizontal, X } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ChevronDown, RefreshCw, SlidersHorizontal, X, Zap } from 'lucide-react';
+import { api } from './board.js';
+import { changeModel, currentModel, supportsSpeed } from './chat-run-options.js';
 import './run-options.css';
 
 const effortLabels = {
@@ -11,48 +13,135 @@ const effortLabels = {
   xhigh: 'Очень высокое',
   max: 'Максимальное',
   ultra: 'Ультра',
+  persistent: 'Длительная работа',
 };
 
 function modelName(model) {
-  return model.name || model.displayName || model.model || model.id;
-}
-
-function modelEfforts(model) {
-  return model?.supportedReasoningEfforts ?? [];
+  return model.displayName || model.model || model.id;
 }
 
 function effortName(effort) {
   return effortLabels[effort] || effort;
 }
 
-export default function RunOptions({ options: overrides, onChange, disabled = false }) {
-  const options = overrides ?? {};
-  const [open, setOpen] = useState(false);
+// One catalog per workspace, even when many cards and two chat tabs are visible.
+export function useModelCatalog(enabled) {
   const [models, setModels] = useState(null);
-  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!enabled || models !== null) return;
+    let active = true;
+    api('/models').then(result => {
+      if (active) setModels(Array.isArray(result.models) ? result.models : []);
+    }).catch(() => { if (active) setModels([]); });
+    return () => { active = false; };
+  }, [enabled, models]);
+  return useMemo(() => ({ models, retry: () => setModels(null) }), [models]);
+}
+
+function OptionSelect({ label, quick, kind, value, display, disabled, onChange, children, icon, title }) {
+  return (
+    <label className={quick ? 'quick-select quick-' + kind : undefined} title={title ?? (quick ? label + ' · ' + display : undefined)}>
+      {quick && icon}
+      <span aria-hidden="true">{quick ? display : label}</span>
+      {quick && <ChevronDown size={13} aria-hidden="true" />}
+      <select aria-label={label} value={value ?? ''} disabled={disabled} onChange={event => onChange(event.target.value)}>
+        {children}
+      </select>
+    </label>
+  );
+}
+
+const speedLabels = { default: 'Обычная скорость', fast: 'Fast', ultrafast: 'Ultrafast' };
+
+function SpeedControl({ model, tier = 'default', loading, quick, disabled, onChange }) {
+  const active = tier !== 'default';
+  const bolt = <Zap size={15} strokeWidth={1.9} fill={active ? 'currentColor' : 'none'} aria-hidden="true" />;
+  // Keep the one-click toggle when the model offers only Fast. A saved
+  // Ultrafast selection must remain visible and resettable if access changes.
+  if (model?.supportsUltrafast || tier === 'ultrafast') {
+    return (
+      <OptionSelect label="Ускорение" quick={quick} kind="speed" value={tier}
+        display={active ? speedLabels[tier] : 'Ускорение'} disabled={disabled} onChange={onChange}
+        title={speedLabels[tier] + ' · Ускорение может расходовать больше лимита'}
+        icon={<>{bolt}{tier === 'ultrafast' && bolt}</>}>
+        {Object.entries(speedLabels).map(([id, name]) => {
+          const supported = supportsSpeed(model, id);
+          if (!supported && id !== tier) return null;
+          return <option key={id} value={id} disabled={!supported}>{name}{!supported && !loading && ' · недоступно'}</option>;
+        })}
+      </OptionSelect>
+    );
+  }
+  const hint = active ? 'Отключить ускорение'
+    : loading ? 'Загружаем модели…'
+      : !model?.supportsFast ? 'Ускорение недоступно для этой модели'
+        : 'Включить ускорение · может расходовать больше лимита';
+  return (
+    <button type="button" className="run-speed" aria-label="Ускорение" aria-pressed={active}
+      title={hint} disabled={disabled || (!active && !model?.supportsFast)}
+      onClick={() => onChange(active ? 'default' : 'fast')}>
+      {bolt}
+      <span>Ускорение</span>
+    </button>
+  );
+}
+
+function ModelControls({ catalog, options = {}, onChange, disabled, quick = false }) {
+  const { models, retry } = catalog;
+  const automatic = currentModel(models);
+  const selected = currentModel(models, options.model);
+  const efforts = selected?.supportedReasoningEfforts ?? [];
+  const unavailable = !models?.length;
+  const display = selected ? modelName(selected) : options.model || 'Авто';
+  const effort = options.effort ?? selected?.defaultReasoningEffort;
+  return (
+    <>
+      <OptionSelect label="Модель" quick={quick} kind="model" display={display}
+        value={selected && options.model ? selected.model || selected.id : options.model}
+        onChange={value => onChange(changeModel(options, value, models))} disabled={disabled || unavailable}>
+        <option value="">{automatic ? 'Автоматически · ' + modelName(automatic) : 'Автоматически'}</option>
+        {options.model && !selected && <option value={options.model}>{options.model}</option>}
+        {models?.map(model => <option key={model.id} value={model.model || model.id}>{modelName(model)}</option>)}
+      </OptionSelect>
+      {(!quick || efforts.length > 0) && (
+        <OptionSelect label="Глубина рассуждений" quick={quick} kind="effort" display={effortName(effort) || 'Авто'}
+          value={options.effort} disabled={disabled || !efforts.length}
+          onChange={value => onChange({ ...options, effort: value || undefined })}>
+          <option value="">{selected?.defaultReasoningEffort
+            ? 'Автоматически · ' + effortName(selected.defaultReasoningEffort) : 'Автоматически'}</option>
+          {options.effort && !efforts.some(item => item.reasoningEffort === options.effort) && (
+            <option value={options.effort}>{effortName(options.effort)}</option>
+          )}
+          {efforts.map(({ reasoningEffort }) => (
+            <option key={reasoningEffort} value={reasoningEffort}>{effortName(reasoningEffort)}</option>
+          ))}
+        </OptionSelect>
+      )}
+      <SpeedControl model={selected} tier={options.serviceTier} loading={!models} quick={quick} disabled={disabled}
+        onChange={serviceTier => onChange({ ...options, serviceTier })} />
+      {models?.length === 0 && (
+        <button type="button" className="run-retry" onClick={retry} title="Повторить загрузку моделей"
+          aria-label="Повторить загрузку моделей"><RefreshCw size={14} />{!quick && 'Загрузить модели снова'}</button>
+      )}
+    </>
+  );
+}
+
+export function ComposerOptions(props) {
+  return (
+    <div className="run-quick" role="group" aria-label="Параметры чата">
+      <ModelControls {...props} quick />
+    </div>
+  );
+}
+
+export default function RunOptions({ options = {}, onChange, catalog, disabled = false }) {
+  const [open, setOpen] = useState(false);
   const wrapper = useRef(null);
   const trigger = useRef(null);
   const panel = useRef(null);
   const panelId = useId();
   const titleId = useId();
-
-  useEffect(() => {
-    if (!open || models !== null || failed) return;
-    const request = new AbortController();
-    async function readModels() {
-      try {
-        const response = await fetch('/api/models', { signal: request.signal });
-        if (!response.ok) throw new Error('Model list unavailable');
-        const result = await response.json();
-        if (!Array.isArray(result.models)) throw new Error('Invalid model list');
-        if (!request.signal.aborted) setModels(result.models);
-      } catch {
-        if (!request.signal.aborted) setFailed(true);
-      }
-    }
-    readModels();
-    return () => request.abort();
-  }, [open, models, failed]);
 
   useEffect(() => {
     if (!open) return;
@@ -64,11 +153,6 @@ export default function RunOptions({ options: overrides, onChange, disabled = fa
     document?.addEventListener('pointerdown', dismissOutside, true);
     return () => document?.removeEventListener('pointerdown', dismissOutside, true);
   }, [open]);
-
-  const automatic = models?.find(model => model.isDefault);
-  const selected = options.model ? models?.find(model => model.id === options.model) : automatic;
-  const efforts = modelEfforts(selected);
-  const hasModels = Boolean(models?.length);
 
   function closePanel() {
     setOpen(false);
@@ -85,29 +169,11 @@ export default function RunOptions({ options: overrides, onChange, disabled = fa
     }
   }
 
-  function changeModel(event) {
-    const model = event.target.value;
-    const next = { ...options };
-    if (model) next.model = model;
-    else delete next.model;
-    const chosen = model ? models.find(item => item.id === model) : automatic;
-    if (!modelEfforts(chosen).some(item => item.reasoningEffort === options.effort)) {
-      delete next.effort;
-    }
-    onChange(next);
-  }
-
   function changeOption(key, value) {
     const next = { ...options };
     if (value) next[key] = value;
     else delete next[key];
     onChange(next);
-  }
-
-  function retryModels() {
-    panel.current?.focus({ preventScroll: true });
-    setFailed(false);
-    setModels(null);
   }
 
   return (
@@ -119,7 +185,7 @@ export default function RunOptions({ options: overrides, onChange, disabled = fa
       <button ref={trigger} className="run-options-trigger" type="button" title="Настройки запуска"
         aria-label="Настройки запуска" aria-haspopup="dialog" aria-expanded={open}
         aria-controls={open ? panelId : undefined} disabled={disabled}
-        data-overridden={Boolean(options.model || options.effort || options.approvalPolicy || options.mode === 'plan')}
+        data-overridden={Boolean(options.model || options.effort || options.approvalPolicy || (options.serviceTier && options.serviceTier !== 'default') || options.mode === 'plan')}
         onClick={() => setOpen(current => !current)}>
         <SlidersHorizontal size={16} strokeWidth={1.8} aria-hidden="true" />
       </button>
@@ -132,29 +198,7 @@ export default function RunOptions({ options: overrides, onChange, disabled = fa
               <X size={15} strokeWidth={1.8} aria-hidden="true" />
             </button>
           </div>
-          <label>
-            <span>Модель</span>
-            <select aria-label="Модель" value={options.model ?? ''} disabled={disabled || !hasModels} onChange={changeModel}>
-              <option value="">{automatic ? `Автоматически · ${modelName(automatic)}` : 'Автоматически'}</option>
-              {options.model && !selected && <option value={options.model}>{options.model}</option>}
-              {models?.map(model => <option key={model.id} value={model.id}>{modelName(model)}</option>)}
-            </select>
-          </label>
-          <label>
-            <span>Глубина рассуждений</span>
-            <select aria-label="Глубина рассуждений" value={options.effort ?? ''} disabled={disabled || !efforts.length}
-              onChange={event => changeOption('effort', event.target.value)}>
-              <option value="">{selected?.defaultReasoningEffort
-                ? `Автоматически · ${effortName(selected.defaultReasoningEffort)}`
-                : 'Автоматически'}</option>
-              {options.effort && !efforts.some(item => item.reasoningEffort === options.effort) && (
-                <option value={options.effort}>{effortName(options.effort)}</option>
-              )}
-              {efforts.map(({ reasoningEffort }) => (
-                <option key={reasoningEffort} value={reasoningEffort}>{effortName(reasoningEffort)}</option>
-              ))}
-            </select>
-          </label>
+          <ModelControls catalog={catalog} options={options} onChange={onChange} disabled={disabled} />
           <label>
             <span>Подтверждения</span>
             <select aria-label="Подтверждения" value={options.approvalPolicy ?? ''} disabled={disabled}
@@ -171,14 +215,9 @@ export default function RunOptions({ options: overrides, onChange, disabled = fa
               <option value="plan">Планирование</option>
             </select>
           </label>
-          {failed || models?.length === 0 ? (
-            <div className="run-options-status">
-              <span role="status">{failed ? 'Не удалось загрузить список моделей.' : 'Список моделей пуст.'}</span>
-              <button type="button" onClick={retryModels}>Повторить</button>
-            </div>
-          ) : !hasModels && (
-            <div className="run-options-status" role="status">Загружаем модели…</div>
-          )}
+          {!catalog.models?.length && <div className="run-options-status" role="status">
+            {catalog.models ? 'Нет доступных моделей.' : 'Загружаем модели…'}
+          </div>}
         </div>
       )}
     </div>

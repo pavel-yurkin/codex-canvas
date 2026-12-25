@@ -1,7 +1,7 @@
+import { linkedSources } from '../src/chat-sources.js'
 import { dirname, relative, resolve } from 'node:path'
 import { maxImageBytes, maxImageCount, maxTotalBytes, readLocalImage } from './images.js'
 
-const maxSources = 12
 const maxTextLength = 24_000
 const maxSourceTextLength = 6_000
 const contextHeader = 'Connected canvas sources (reference JSON):'
@@ -35,34 +35,14 @@ function recentTranscript(messages, limit) {
 // A frame contributes only cards on the board inside the frame. Never enumerate
 // arbitrary files or follow other links from a linked card.
 export async function collectLinkedContext(board, chatId, chatFolder, uploads, readDeferredChat) {
-  const { root, nodes, edges } = board.get()
-  const byId = new Map(nodes.map(node => [node.id, node]))
-  const children = new Map()
-  for (const node of nodes) {
-    if (!node.parentId) continue
-    if (!children.has(node.parentId)) children.set(node.parentId, [])
-    children.get(node.parentId).push(node.id)
-  }
-
-  const queue = []
-  const seen = new Set([chatId])
-  function enqueue(id) {
-    const node = byId.get(id)
-    if (node && node.kind !== 'workspace' && !seen.has(id)) {
-      seen.add(id)
-      queue.push(id)
-    }
-  }
-  for (const edge of edges) {
-    if (edge.target === chatId) enqueue(edge.source)
-  }
-
+  const snapshot = board.get()
+  const { root } = snapshot
+  const { nodes, truncated, byId, children } = linkedSources(snapshot, chatId)
   const sources = []
   const images = []
   let remainingText = maxTextLength
   let remainingImageBytes = maxTotalBytes - uploads.reduce((sum, image) => sum + image.bytes.length, 0)
-  for (let index = 0; index < queue.length && index < maxSources; index++) {
-    const node = byId.get(queue[index])
+  for (const node of nodes) {
     const kind = node.kind === 'frame' && node.imported ? 'folder' : node.kind
     const source = { kind, title: node.title }
     if (node.parentId && byId.has(node.parentId)) {
@@ -71,9 +51,7 @@ export async function collectLinkedContext(board, chatId, chatFolder, uploads, r
     const textLimit = Math.min(maxSourceTextLength, remainingText)
     switch (kind) {
       case 'frame': {
-        const members = children.get(node.id) ?? []
-        source.childCount = members.length
-        members.forEach(enqueue)
+        source.childCount = children.get(node.id)?.length ?? 0
         break
       }
       case 'sticky':
@@ -147,7 +125,7 @@ export async function collectLinkedContext(board, chatId, chatFolder, uploads, r
   return {
     images,
     text: sources.length
-      ? `${contextHeader}\n${JSON.stringify({ sources, truncated: queue.length > sources.length })}`
+      ? `${contextHeader}\n${JSON.stringify({ sources, truncated })}`
       : '',
   }
 }

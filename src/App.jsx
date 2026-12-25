@@ -6,6 +6,9 @@ import { api, absolutePosition, byDepth, canvasFileKind, dimensions, frameAt, fr
   importCanvasFile, placeInFrame, streamChat } from './board.js';
 import { nodeTypes } from './CanvasNodes.jsx';
 import ChatTab, { ChatDraftsContext } from './ChatPanel.jsx';
+import { useModelCatalog } from './RunOptions.jsx';
+import { turnOptions } from './chat-run-options.js';
+import { linkedSources } from './chat-sources.js';
 import CanvasContextMenu, { hasCanvasDestination, isContextMenuKey } from './CanvasContextMenu.jsx';
 import Inspector from './Inspector.jsx';
 import GraphView, { GRAPH_FIT_OPTIONS } from './GraphView.jsx';
@@ -283,6 +286,7 @@ export default function App({ savedWorkspace }) {
   const [chatDrafts, setChatDrafts] = useState(() => savedWorkspace?.chatDrafts ?? readChatState(draftStorageKey));
   const [chatFiles, setChatFiles] = useState(() => savedWorkspace?.chatFiles ?? {});
   const [runOptions, setRunOptions] = useState(() => savedWorkspace?.runOptions ?? readChatState(optionsStorageKey));
+  const catalog = useModelCatalog(ready && board.nodes.some(node => node.kind === 'chat' && !node.archived));
   // Keep input updates independent of React Flow’s node store.
   const changeChatDraft = useCallback((id, value) => {
     setChatDrafts(current => {
@@ -299,13 +303,14 @@ export default function App({ savedWorkspace }) {
     setRunOptions(current => ({ ...current, [id]: options }));
   }, []);
   const draftContext = useMemo(() => ({
+    catalog,
     drafts: chatDrafts,
     changeDraft: changeChatDraft,
     files: chatFiles,
     changeFiles: changeChatFiles,
     options: runOptions,
     changeOptions: changeRunOptions,
-  }), [chatDrafts, chatFiles, runOptions, changeChatDraft, changeChatFiles, changeRunOptions]);
+  }), [catalog, chatDrafts, chatFiles, runOptions, changeChatDraft, changeChatFiles, changeRunOptions]);
   const [canvasSize, setCanvasSize] = useState({ width: 900, height: 640 });
   const [targetId, setTargetId] = useState(null);
   const [running, setRunning] = useState({});
@@ -435,10 +440,10 @@ export default function App({ savedWorkspace }) {
   async function switchFolder(chooseWorkspace) {
     if (switchingCanvasRef.current) return;
     if (activeRequests.current.size) throw new Error('Дождись завершения работы Codex, прежде чем менять папку.');
-    if (workspaceSwitchRef.current.isSaving()) throw new Error('Дождись сохранения заметки.');
     switchingCanvasRef.current = true;
     setSwitchingCanvas(true);
     try {
+      await workspaceSwitchRef.current.flush();
       await Promise.all([...nodeWrites.current.values(), edgeWrite.current]);
       const targetId = await chooseWorkspace();
       if (targetId === workspaceId) {
@@ -1424,7 +1429,11 @@ export default function App({ savedWorkspace }) {
     setRunning(current => ({ ...current, [id]: { kind: 'chat', text: '', status: 'Подключение к Codex…' } }));
     try {
       await Promise.all([...nodeWrites.current.values(), edgeWrite.current]);
-      await streamChat(id, { text, files, options }, event => {
+      // Context is read on the server. Don't let a pending autosave send stale text.
+      const { nodes: sources } = linkedSources(boardRef.current, id);
+      const notes = sources.filter(canEditMarkdown);
+      if (notes.length) await workspaceSwitchRef.current.flush(new Set(notes.map(note => note.id)));
+      await streamChat(id, { text, files, options: turnOptions(options, catalog.models) }, event => {
         if (event.node) mergeNode(event.node);
         if (event.type === 'node' && !userSaved) {
           userSaved = true;

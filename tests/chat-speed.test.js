@@ -1,0 +1,114 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+import { modelSpeedTier } from '../server/codex.js'
+
+test('Fast and Ultrafast are independent capabilities in modern and legacy catalogs', () => {
+  const legacy = { additionalSpeedTiers: ['fast', 'ultrafast'] }
+  const both = { serviceTiers: [{ id: 'priority', name: 'Fast' }, { id: 'ultrafast', name: 'Ultrafast' }] }
+  for (const model of [legacy, both]) {
+    assert.equal(modelSpeedTier(model, 'fast'), 'priority')
+    assert.equal(modelSpeedTier(model, 'ultrafast'), 'ultrafast')
+  }
+  assert.equal(modelSpeedTier({ serviceTiers: [{ id: 'fast' }] }, 'fast'), 'fast')
+  assert.equal(modelSpeedTier({ ...legacy, serviceTiers: [{ id: 'ultrafast' }] }, 'fast'), undefined)
+  assert.equal(modelSpeedTier({ ...legacy, serviceTiers: [{ id: 'priority' }] }, 'ultrafast'), undefined)
+  assert.equal(modelSpeedTier({ additionalSpeedTiers: ['fast'] }, 'ultrafast'), undefined)
+  assert.equal(modelSpeedTier({}, 'fast'), undefined)
+  assert.equal(modelSpeedTier(undefined, 'ultrafast'), undefined)
+})
+
+test('chat API validates speed before saving and switches Fast, Ultrafast and standard on resumed turns', { timeout: 15_000 }, async t => {
+  const temp = await mkdtemp(join(tmpdir(), 'canvas-chat-speed-'))
+  const root = join(temp, 'project')
+  const launcher = join(temp, 'fake-codex')
+  const fake = join(temp, 'mock.mjs')
+  const log = join(temp, 'requests.jsonl')
+  let server
+  t.after(async () => {
+    if (server && server.exitCode === null && server.signalCode === null) {
+      server.kill()
+      await once(server, 'exit')
+    }
+    await rm(temp, { recursive: true, force: true })
+  })
+  await writeFile(launcher, '#!/bin/sh\nexec "$CANVAS_TEST_NODE" "$CANVAS_TEST_FAKE" "$@"\n', { mode: 0o700 })
+  await writeFile(fake, `
+    import { appendFileSync } from 'node:fs'
+    import { createInterface } from 'node:readline'
+    const send = value => console.log(JSON.stringify(value))
+    for await (const line of createInterface({ input: process.stdin })) {
+      const { id, method, params } = JSON.parse(line)
+      if (id === undefined) continue
+      appendFileSync(process.env.CANVAS_TEST_LOG, line + '\\n')
+      let result = {}
+      if (method === 'model/list') {
+        result = { data: [
+          { id: 'main', model: 'model-a', isDefault: true, serviceTiers: [{ id: 'priority', name: 'Fast' }] },
+          { id: 'base', model: 'model-b', serviceTiers: [] },
+          { id: 'other', model: 'model-c', serviceTiers: [{ id: 'priority', name: 'Fast' }, { id: 'ultrafast', name: 'Ultrafast' }] },
+          { id: 'legacy', model: 'model-d', additionalSpeedTiers: ['fast', 'ultrafast'] }
+        ] }
+      }
+      if (method === 'thread/start' || method === 'thread/resume') result = { model: params.model || 'model-b', thread: { id: 'demo' } }
+      if (method === 'turn/start') result = { turn: { id: 'turn-' + id } }
+      send({ id, result })
+      if (method === 'turn/start') send({ method: 'turn/completed', params: {
+        threadId: params.threadId, turn: { ...result.turn, status: 'completed', items: [{ type: 'agentMessage', id: 'a', text: 'OK' }] }
+      } })
+    }
+  `)
+  server = spawn(process.execPath, [fileURLToPath(new URL('../server/index.js', import.meta.url))], {
+    env: { ...process.env, PORT: '0', CODEX_HOME: temp, CANVAS_VAULT_DIR: root, CANVAS_WORKSPACES_DIR: join(temp, 'boards'),
+      CANVAS_CODEX_BIN: launcher, CANVAS_TEST_NODE: process.execPath, CANVAS_TEST_FAKE: fake, CANVAS_TEST_LOG: log },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  const lines = createInterface({ input: server.stdout })
+  const [line] = await once(lines, 'line', { signal: AbortSignal.timeout(6000) })
+  const base = line.match(/http:\/\/127\.0\.0\.1:\d+/u)[0]
+  const request = (path, body) => fetch(base + '/api/' + path, { method: body ? 'POST' : 'GET',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) })
+  const { models } = await (await request('models')).json()
+  assert.deepEqual(models.map(model => model.supportsFast), [true, false, true, true])
+  assert.deepEqual(models.map(model => model.supportsUltrafast), [false, false, true, true])
+  assert.equal(models[0].serviceTiers[0].id, 'priority')
+  const chat = await (await request('nodes', { kind: 'chat', title: 'Preview', x: 10, y: 10 })).json()
+  const send = options => request('chat/' + chat.id + '/send', { text: 'Hello', ...options })
+  for (const options of [{ serviceTier: 'ultrafast' }, { serviceTier: 'fast', model: 'model-b' },
+    { serviceTier: 'fast', model: 'unknown' }, { serviceTier: 'ultrafast', model: 'model-a' },
+    { serviceTier: 'invalid', model: 'model-c' }]) {
+    const response = await send(options)
+    assert.equal(response.status, 400)
+    assert.match((await response.json()).message, /ускорени/iu)
+  }
+  assert.deepEqual((await (await request('board')).json()).nodes[0].messages, [])
+  for (const options of [{ serviceTier: 'fast', effort: 'high' },
+    { serviceTier: 'default', model: 'model-b', effort: 'low', mode: 'plan' },
+    { serviceTier: 'fast', model: 'model-c', effort: 'medium' },
+    { serviceTier: 'ultrafast', model: 'model-c', effort: 'medium' },
+    { serviceTier: 'default', model: 'model-c', effort: 'medium' },
+    { serviceTier: 'ultrafast', model: 'legacy' }, {}]) {
+    const response = await send(options)
+    const events = (await response.text()).trim().split('\n').map(line => JSON.parse(line))
+    assert.equal(events.at(-1).type, 'done', JSON.stringify(events.at(-1)))
+  }
+  const requests = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+  const turns = requests.filter(r => r.method === 'turn/start').map(r => r.params)
+  assert.deepEqual(turns.map(p => [p.threadId, p.model, p.effort, p.serviceTierForTurn]), [
+    ['demo', 'model-a', 'high', 'priority'], ['demo', 'model-b', 'low', 'default'],
+    ['demo', 'model-c', 'medium', 'priority'], ['demo', 'model-c', 'medium', 'ultrafast'],
+    ['demo', 'model-c', 'medium', 'default'], ['demo', 'model-d', undefined, 'ultrafast'],
+    ['demo', undefined, undefined, undefined],
+  ])
+  assert.equal(turns[1].collaborationMode.settings.model, 'model-b')
+  assert.equal(turns[1].collaborationMode.settings.reasoning_effort, 'low')
+  assert.equal(requests.some(r => Object.hasOwn(r.params, 'serviceTier')), false, 'no persistent speed changes')
+  assert.deepEqual(requests.filter(r => r.method === 'thread/resume').map(r => r.params.model),
+    ['model-b', 'model-c', 'model-c', 'model-c', 'model-d', undefined])
+})

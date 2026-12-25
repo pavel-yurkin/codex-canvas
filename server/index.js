@@ -5,10 +5,11 @@ import { homedir } from 'node:os'
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { currentModel } from '../src/chat-run-options.js'
 import {
   canvasImportAllowance, isProjectSegment, maxMarkdownBytes, parseCanvasImport, readCanvasMarkdown, vaultMarkdownPrefix,
 } from './canvas-items.js'
-import { createCodexBridge, summaryFormatVersion } from './codex.js'
+import { createCodexBridge, modelSpeedTier, summaryFormatVersion } from './codex.js'
 import { collectLinkedContext } from './chat-context.js'
 import { collectMarkdownLinks } from './markdown-links.js'
 import { createWorkspaceRegistry } from './workspaces.js'
@@ -148,7 +149,7 @@ function updateNode({ board, running }, id, input) {
 }
 
 async function sendChat(req, res, id, { board, running, id: workspaceId }) {
-  const { text = '', images = [], model, effort, approvalPolicy = 'never', mode = 'default' } = await readJson(
+  const { text = '', images = [], model, effort, serviceTier, approvalPolicy = 'never', mode = 'default' } = await readJson(
     req, maxBodySize + imageRequestAllowance,
   )
   if (typeof text !== 'string') {
@@ -160,6 +161,9 @@ async function sendChat(req, res, id, { board, running, id: workspaceId }) {
   }
   if (effort !== undefined && (typeof effort !== 'string' || !/^[a-z][a-z0-9_-]{0,39}$/.test(effort))) {
     throw new HttpError(400, 'Некорректный уровень рассуждений Codex.')
+  }
+  if (serviceTier !== undefined && !['default', 'fast', 'ultrafast'].includes(serviceTier)) {
+    throw new HttpError(400, 'Некорректный режим ускорения Codex.')
   }
   if (!['never', 'on-request'].includes(approvalPolicy)) {
     throw new HttpError(400, 'Некорректный режим подтверждений Codex.')
@@ -184,6 +188,19 @@ async function sendChat(req, res, id, { board, running, id: workspaceId }) {
   let threadId = chat.threadId
   running.add(id)
   try {
+    let turnModel = model
+    let serviceTierForTurn = serviceTier
+    if (serviceTier && serviceTier !== 'default') {
+      // Check the current catalog before persisting a message or its attachments.
+      // Pin the selected model so a resumed thread cannot inherit an incompatible one.
+      const selected = currentModel(await codex.listModels(), model)
+      serviceTierForTurn = modelSpeedTier(selected, serviceTier)
+      if (!serviceTierForTurn) {
+        const name = serviceTier === 'ultrafast' ? 'Ultrafast' : 'Fast'
+        throw new HttpError(400, `Ускорение ${name} недоступно для выбранной модели. Выбери другую модель или скорость.`)
+      }
+      turnModel = selected.model || selected.id
+    }
     await hydrateProjectChat(board, id)
     const folder = board.getChatFolder(id)
     const context = await collectLinkedContext(board, id, folder, uploads, async node => {
@@ -212,8 +229,9 @@ async function sendChat(req, res, id, { board, running, id: workspaceId }) {
       title: chat.title,
       prompt: text,
       context: context.text,
-      model,
+      model: turnModel,
       effort,
+      serviceTierForTurn,
       approvalPolicy,
       mode,
       images: [...attachments.map(({ file }) => file), ...context.images],

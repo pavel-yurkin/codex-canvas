@@ -17,6 +17,10 @@ On the canvas, `V` (or `1`) selects the cursor. Drag on an empty area to select 
 
 Select a canvas card or frame and drag a corner or edge to resize it. The canvas saves the new size. Chat cards at least 320 × 240 show the latest exchange and a composer once their history is loaded. Click the composer to open the full chat. Images keep their proportions and can also be opened from the button in the card header.
 
+Use the model picker beside **Send** in a card or tab to change the model for that chat. Wide composers also show reasoning effort. On narrower cards, open **Настройки запуска** in the expanded chat to change it.
+
+Click the lightning bolt (**Ускорение**) to toggle [Fast mode](https://developers.openai.com/codex/speed/). For models that also offer **Ultrafast**, the bolt opens a menu with **Обычная скорость** (standard), **Fast** (one filled bolt), and **Ultrafast** (two filled bolts). The Codex model catalog determines which speeds are available. Switching to a model that lacks the selected speed resets it to standard. Speed and reasoning effort are independent. Faster modes can use more of your allowance.
+
 Drag a connection handle to a chat or press `L` and click the source card followed by the chat. Each new chat message includes the current saved content of cards connected by incoming arrows. Markdown, sticky notes, recent chat messages, archived summaries, images, and the canvas cards inside linked frames are supported. The chat shows its incoming context sources. Removing a connection stops sending fresh content from that source, while context from earlier turns remains in the Codex thread. Automatic context includes up to 12 sources and 24,000 text characters, subject to the attachment limits for images.
 
 ## Tabs and split panes
@@ -32,9 +36,9 @@ The card and tab share one Codex thread, message draft, attachments, settings, a
 | Work beside the canvas | Right-click a chat or Markdown card and choose **Открыть рядом с канвасом**, or drag its tab to the right edge of the workspace. |
 | Arrange two panes | Drag tabs within or between panes. Drag the divider to resize, double-click it for equal widths, or select **Объединить панели** to return to one pane. |
 | Protect a tab | Right-click it and choose **Закрепить вкладку**. Click the pin to unpin it before closing. The canvas tab always stays open. |
-| Close or restore tabs | Middle-click to close a tab. Right-click a tab to close others, close tabs to its right, or choose **Открыть закрытую вкладку**. You'll be asked about each unsaved Markdown file. |
+| Close or restore tabs | Middle-click to close a tab. Right-click a tab to close others, close tabs to its right, or choose **Открыть закрытую вкладку**. If a Markdown file can't be saved, you'll be prompted before it closes. |
 
-Each workspace remembers its tab order, active tabs, pins, divider position, and up to 20 recently closed tabs on this device. The browser and macOS app keep separate layouts. Chat message drafts survive a page reload in the same browser session. Save Markdown changes before reloading and reattach any unsent files afterward.
+Each workspace remembers its tab order, active tabs, pins, divider position, and up to 20 recently closed tabs on this device. The browser and macOS app keep separate layouts. Chat message drafts survive a page reload in the same browser session. Wait for **Сохранено** on edited notes before reloading and reattach any unsent files afterward.
 
 ### Tab shortcuts
 
@@ -80,6 +84,10 @@ Open **Разбор Android** in the analytics example to compare the two app ve
 ![A Markdown note with backlinks open beside the canvas](docs/images/markdown.png)
 
 Markdown cards display the note content and use its first H1 as their title when present. Resize a selected card to reveal more text. At low zoom, unselected cards show their title only. Double-click a note to edit it with live formatting, tabs, and resizable split panes. Type `[[` to find and link a note, then Cmd/Ctrl-click a link to open it. Backlinks list the files that reference the current note.
+
+Markdown notes and archived chat summaries save automatically 750 ms after you stop typing. Use `⌘S` or `Ctrl+S` to save immediately. Closing a tab or switching workspaces also triggers a save. Before sending a chat message, Canvas saves pending edits to linked notes so Codex receives the latest text.
+
+If another editor changed the file, autosave pauses and preserves your draft. Copy any edits you want to keep before choosing **Загрузить с диска** to reload the external version. A chat that needs an unsaved source waits for you to resolve the conflict and send again.
 
 ## Relationship graph
 

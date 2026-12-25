@@ -75,7 +75,7 @@ export function formatSelection(value, start, end, format) {
   };
 }
 
-export default function MessageEditor({ chatId, promptTemplate, value, onChange, files, onFiles, onSend, busy, onStop, stopping,
+export default function MessageEditor({ chatId, promptTemplate, value, onChange, files, onFiles, onSend, busy, onStop, stopping, runControls,
   autoFocus = false, label = 'Сообщение Codex', onExpand, contextCount = 0 }) {
   const textarea = useRef(null);
   const picker = useRef(null);
@@ -178,12 +178,12 @@ export default function MessageEditor({ chatId, promptTemplate, value, onChange,
   }
 
   const template = promptTemplate && !value && !busy && !preview && (
-    <button type="button" className="button editor-template" onClick={() => {
+    <button type="button" className="button editor-template" title="Вставить запрос" aria-label="Вставить запрос" onClick={() => {
       onChange(promptTemplate);
       onExpand?.();
       textarea.current?.focus({ preventScroll: true });
     }}>
-      <ClipboardPaste size={14} aria-hidden="true" />Вставить запрос
+      <ClipboardPaste size={14} aria-hidden="true" /><span><span>Вставить </span>запрос</span>
     </button>
   );
   return (
@@ -254,6 +254,7 @@ export default function MessageEditor({ chatId, promptTemplate, value, onChange,
             </button>
           </>}
         </div>
+        {runControls}
         {onStop ? (
           <button type="button" className="editor-send editor-stop" title="Остановить ответ" aria-label="Остановить ответ"
             onClick={onStop} disabled={stopping}><Square size={13} fill="currentColor" /></button>

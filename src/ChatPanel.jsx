@@ -4,7 +4,7 @@ import ChatImage, { canvasImagePath } from './ChatImage.jsx';
 import ChatTranscript, { ChatPreview, ExampleDialogue } from './ChatTranscript.jsx';
 import MessageEditor from './MessageEditor.jsx';
 import RunApprovals from './RunApprovals.jsx';
-import RunOptions from './RunOptions.jsx';
+import RunOptions, { ComposerOptions } from './RunOptions.jsx';
 import RunQuestions from './RunQuestions.jsx';
 import './chat-example.css';
 import './chat-tab.css';
@@ -47,13 +47,14 @@ export function exampleForChat(node) {
 
 export function ChatRunActions({ data, compact }) {
   const { node, run, convert } = data;
-  const { options, changeOptions } = useContext(ChatDraftsContext);
+  const { catalog, options, changeOptions } = useContext(ChatDraftsContext);
   const settings = options[node.id] ?? node.runDefaults;
   const converting = run?.kind === 'convert';
   const artifact = node.archived && node.artifactPath;
   return (
     <>
-      {!node.archived && <RunOptions options={settings} onChange={value => changeOptions(node.id, value)} disabled={Boolean(run)} />}
+      {!node.archived && <RunOptions catalog={catalog} options={settings}
+        onChange={value => changeOptions(node.id, value)} disabled={Boolean(run)} />}
       {!artifact && (
         <button className="button outline chat-convert" type="button" disabled={Boolean(run) || !node.messages?.length}
           title={!node.messages?.length ? 'Сначала отправь сообщение' : 'Сжать переписку и сохранить итог'}
@@ -69,7 +70,7 @@ export function ChatRunActions({ data, compact }) {
 
 export function ChatContent({ data, inline = false, autoFocus = true, scrollPositions }) {
   const { node, run, historyStatus, loadHistory, send, stop, decideApproval, answerQuestion, contextSources = [] } = data;
-  const { drafts, changeDraft, files, changeFiles, options } = useContext(ChatDraftsContext);
+  const { drafts, changeDraft, files, changeFiles, options, catalog, changeOptions } = useContext(ChatDraftsContext);
   const draft = drafts[node.id] || '';
   const attachments = files[node.id] || [];
   const settings = options[node.id] ?? node.runDefaults;
@@ -101,6 +102,8 @@ export function ChatContent({ data, inline = false, autoFocus = true, scrollPosi
       {!node.archived && (
         <MessageEditor
           chatId={node.id}
+          runControls={<ComposerOptions catalog={catalog} options={settings}
+            onChange={value => changeOptions(node.id, value)} disabled={Boolean(run)} />}
           promptTemplate={promptTemplate}
           value={draft}
           onChange={value => changeDraft(node.id, value)}

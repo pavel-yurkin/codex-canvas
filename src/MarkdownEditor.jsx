@@ -1,8 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { Bold, Check, ChevronRight, Code, FileText, Heading2, Italic, Link2, List,
   LoaderCircle, Quote, Save } from 'lucide-react';
 import { formatSelection } from './MessageEditor.jsx';
 import { api } from './board.js';
+import { createMarkdownAutosave, hasChanges } from './markdown-autosave.js';
 import './markdown-editor.css';
 
 const formats = [
@@ -15,10 +16,6 @@ const formats = [
   { id: 'link', label: 'Ссылка', Icon: Link2, key: 'k' },
 ];
 const MarkdownInput = lazy(() => import('./MarkdownInput.jsx'));
-
-function hasChanges(entry) {
-  return Boolean(entry?.ready && entry.saved !== (entry.editorSession?.markdown ?? entry.draft));
-}
 
 function endpoint(id) {
   return '/markdown/' + encodeURIComponent(id);
@@ -130,7 +127,8 @@ function MarkdownDocument({ document, entry, noteLinks, backlinks, backlinksStat
   const raw = Boolean(entry?.raw);
   const dirty = hasChanges(entry);
   const busy = entry?.loading || entry?.saving;
-  const status = entry?.saving ? 'Сохраняем…' : entry?.loading ? 'Загружаем…' : dirty ? 'Есть изменения' : ready ? 'Сохранено' : '';
+  const status = entry?.saving ? 'Сохраняем…' : entry?.loading ? 'Загружаем…'
+    : dirty ? entry.error ? 'Не сохранено' : 'Автосохранение…' : ready ? 'Сохранено' : '';
   const path = (document.kind === 'chat' ? document.artifactPath : document.path) ?? entry?.path;
 
   return (
@@ -197,10 +195,33 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
   ])));
   const [pending, setPending] = useState(null);
   const requests = useRef(new Map());
-  const saves = useRef(new Set());
+  const closing = useRef(false);
   const switchingWorkspace = useRef(false);
   const documentsById = new Map(documents.map(document => [document.id, document]));
-  const hasDrafts = [...entries.values()].some(hasChanges);
+  const hasDrafts = [...entries.values()].some(entry => entry.saving || hasChanges(entry));
+
+  // The next write or workspace snapshot may run before React renders the last
+  // response. Keep its file version and the current draft available immediately.
+  const latest = useRef(entries);
+  const savedCallback = useRef(onSaved);
+  useLayoutEffect(() => { savedCallback.current = onSaved; }, [onSaved]);
+  const patch = useCallback((id, change) => {
+    const next = new Map(latest.current);
+    if (change === null) next.delete(id);
+    else {
+      const previous = next.get(id) ?? {};
+      next.set(id, { ...previous, ...(typeof change === 'function' ? change(previous) : change) });
+    }
+    latest.current = next;
+    setEntries(next);
+  }, []);
+  const [autosave] = useState(() => createMarkdownAutosave({
+    entries: () => latest.current,
+    patch,
+    write: (id, body) => api(endpoint(id), 'PUT', body),
+    onSaved: (id, updated) => savedCallback.current?.(id, updated),
+  }));
+  useEffect(() => autosave.clear, [autosave]);
 
   function draftTitle(id) {
     const entry = entries.get(id);
@@ -209,24 +230,19 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
 
   useImperativeHandle(workspaceSwitchRef, () => ({
     drafts() {
-      return [...entries].filter(([, entry]) => hasChanges(entry)).map(([id, entry]) => {
-        const { saved, path, version, raw, backlinksOpen } = entry;
+      return [...latest.current].filter(([, entry]) => hasChanges(entry)).map(([id, entry]) => {
+        const { saved, path, version, raw, backlinksOpen, error } = entry;
         const draft = entry.editorSession?.markdown ?? entry.draft;
-        return [id, { saved, draft, path, version, raw, backlinksOpen }];
+        return [id, { saved, draft, path, version, raw, backlinksOpen, error }];
       });
     },
-    isSaving: () => saves.current.size > 0,
-    allowNavigation: () => { switchingWorkspace.current = true; },
-  }), [entries]);
-
-  const patch = useCallback((id, change) => {
-    setEntries(current => {
-      const previous = current.get(id) ?? {};
-      const next = new Map(current);
-      next.set(id, { ...previous, ...(typeof change === 'function' ? change(previous) : change) });
-      return next;
-    });
-  }, []);
+    isSaving: autosave.isSaving,
+    flush: autosave.flush,
+    allowNavigation: () => {
+      switchingWorkspace.current = true;
+      autosave.clear();
+    },
+  }), [autosave]);
 
   const load = useCallback(async (id, replace = false) => {
     if (requests.current.has(id)) return;
@@ -254,6 +270,8 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
     // Drop the previous file and any pending read before this ID is used again.
     for (const [id, entry] of entries) {
       if (!documentsById.has(id) && !hasChanges(entry) && !entry.saving) forgetDocument(id);
+      else if (pending?.id === id || switchingWorkspace.current) autosave.cancel(id);
+      else autosave.schedule(id);
     }
     for (const id of activeIds) {
       if (documentsById.has(id) && !entries.has(id)) load(id);
@@ -267,18 +285,21 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
       event.preventDefault();
       event.returnValue = '';
     }
+    function saveWhenHidden() {
+      if (document.hidden && !switchingWorkspace.current && !pending) autosave.flush();
+    }
     window.addEventListener('beforeunload', keepDrafts);
-    return () => window.removeEventListener('beforeunload', keepDrafts);
-  }, [hasDrafts]);
+    document.addEventListener('visibilitychange', saveWhenHidden);
+    return () => {
+      window.removeEventListener('beforeunload', keepDrafts);
+      document.removeEventListener('visibilitychange', saveWhenHidden);
+    };
+  }, [autosave, hasDrafts, pending]);
 
   function forgetDocument(id) {
     requests.current.delete(id);
-    setEntries(current => {
-      if (!current.has(id)) return current;
-      const next = new Map(current);
-      next.delete(id);
-      return next;
-    });
+    autosave.cancel(id);
+    if (latest.current.has(id)) patch(id, null);
   }
 
   function close(id) {
@@ -286,17 +307,25 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
     onClose(id);
   }
 
-  // Process bulk closes in order. Never let a second prompt replace an unsaved file's dialog.
-  function closeNext(ids) {
-    for (const [index, id] of ids.entries()) {
-      if (saves.current.has(id)) continue;
-      if (hasChanges(entries.get(id))) {
-        setPending({ action: 'close', id, remaining: ids.slice(index + 1) });
-        return;
+  // Save before closing. If a write fails, ask about each unsaved file in turn.
+  async function closeNext(ids) {
+    if (closing.current) return;
+    closing.current = true;
+    try {
+      for (const [index, id] of ids.entries()) {
+        const entry = latest.current.get(id);
+        if (entry?.saving || (hasChanges(entry) && !entry.error)) await autosave.save(id);
+        if (hasChanges(latest.current.get(id))) {
+          autosave.cancel(id);
+          setPending({ action: 'close', id, remaining: ids.slice(index + 1) });
+          return;
+        }
+        close(id);
       }
-      close(id);
+      setPending(null);
+    } finally {
+      closing.current = false;
     }
-    setPending(null);
   }
 
   function requestClose(ids) {
@@ -308,29 +337,9 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
     closeNext(pending.remaining);
   }
 
-  async function save(id, closeOnSuccess = false) {
-    const target = entries.get(id);
-    const markdown = target?.editorSession?.markdown ?? target?.draft;
-    if (!target?.ready || target.saved === markdown || target.loading || saves.current.has(id)) return;
-    saves.current.add(id);
-    patch(id, { saving: true, error: '' });
-    let updated;
-    try {
-      updated = await api(endpoint(id), 'PUT', { markdown, version: target.version });
-    } catch (problem) {
-      patch(id, { saving: false, error: problem.message });
-      return;
-    } finally {
-      saves.current.delete(id);
-    }
-    patch(id, {
-      saved: updated.markdown,
-      version: updated.version,
-      path: updated.path,
-      saving: false,
-    });
-    onSaved?.(id, updated);
-    if (closeOnSuccess) confirmClose(id);
+  async function saveAndClose(id) {
+    await autosave.save(id);
+    if (!hasChanges(latest.current.get(id))) confirmClose(id);
   }
 
   useEffect(() => {
@@ -339,7 +348,7 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
       if (event.isComposing || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey
         || event.key.toLowerCase() !== 's') return;
       event.preventDefault();
-      if (!pending) save(focusedId);
+      if (!pending) autosave.save(focusedId);
     }
     window.addEventListener('keydown', handleSave);
     return () => window.removeEventListener('keydown', handleSave);
@@ -352,7 +361,7 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
     return (
       <MarkdownDocument key={id} document={document} entry={entries.get(id)} noteLinks={noteLinks}
         backlinks={backlinksById?.get(id) ?? []} backlinksStatus={backlinksStatus} onOpenBacklink={onOpenBacklink}
-        onChange={change => patch(id, change)} onSave={() => save(id)}
+        onChange={change => patch(id, change)} onSave={() => autosave.save(id)}
         onReload={() => setPending({ action: 'reload', id })} onRetry={() => load(id)} />
     );
   }
@@ -369,7 +378,7 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
       {pending && (
         <PendingChange action={pending.action} title={documentsById.get(pending.id)?.title ?? draftTitle(pending.id)}
           entry={entries.get(pending.id)} onCancel={() => setPending(null)} onDiscard={() => confirmClose(pending.id)}
-          onConfirm={() => pending.action === 'close' ? save(pending.id, true) : load(pending.id, true)} />
+          onConfirm={() => pending.action === 'close' ? saveAndClose(pending.id) : load(pending.id, true)} />
       )}
     </>
   );

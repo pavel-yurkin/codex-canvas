@@ -465,8 +465,16 @@ function createTurn({ onText, onStatus, onActivity, onApproval, onQuestion, fina
   }
 }
 
+// Use the advertised service tier ID. Older catalogs only expose speed names.
+export function modelSpeedTier(model, speed) {
+  const id = speed === 'fast' ? 'priority' : speed
+  const tiers = model?.serviceTiers
+  if (tiers?.length) return tiers.find(tier => tier.id === id || tier.id === speed)?.id
+  return model?.additionalSpeedTiers?.includes(speed) ? id : undefined
+}
+
 async function runTurn(connection, {
-  id, folder, input, sandboxPolicy, model, effort, onText, onStatus, onActivity, onApproval, onQuestion,
+  id, folder, input, sandboxPolicy, model, effort, serviceTierForTurn, onText, onStatus, onActivity, onApproval, onQuestion,
   approvalPolicy = 'never', collaborationMode, finalOnly = false,
 }) {
   const turn = createTurn({
@@ -483,6 +491,7 @@ async function runTurn(connection, {
       sandboxPolicy,
       model: model || undefined,
       effort: effort || undefined,
+      serviceTierForTurn,
       collaborationMode,
     })
     turn.id = startedTurn.id
@@ -561,7 +570,7 @@ export function createCodexBridge({ binary = process.env.CANVAS_CODEX_BIN || 'co
       return messages
     },
     async run({
-      threadId, folder, prompt = '', context = '', images = [], title, model, effort, approvalPolicy, mode,
+      threadId, folder, prompt = '', context = '', images = [], title, model, effort, serviceTierForTurn, approvalPolicy, mode,
       onThread, onText, onStatus, onActivity, onApproval, onQuestion,
     }) {
       if (!Array.isArray(images) || !images.every(path => typeof path === 'string' && isAbsolute(path))) {
@@ -581,7 +590,7 @@ export function createCodexBridge({ binary = process.env.CANVAS_CODEX_BIN || 'co
         onStatus?.('Подключаемся к Codex…')
         await connection.ready
 
-        const settings = { cwd: folder, approvalPolicy: policy, sandbox: plan ? 'read-only' : 'workspace-write' }
+        const settings = { cwd: folder, model, approvalPolicy: policy, sandbox: plan ? 'read-only' : 'workspace-write' }
         let session
         if (id) {
           session = await connection.request('thread/resume', {
@@ -619,7 +628,7 @@ export function createCodexBridge({ binary = process.env.CANVAS_CODEX_BIN || 'co
         }
         if (plan) planThreads.add(id)
         const text = await runTurn(connection, {
-          id, folder, input, model, effort, onText, onStatus, onActivity, approvalPolicy: policy, collaborationMode,
+          id, folder, input, model, effort, serviceTierForTurn, onText, onStatus, onActivity, approvalPolicy: policy, collaborationMode,
           onApproval: policy === 'on-request' && typeof onApproval === 'function' ? onApproval : undefined,
           onQuestion: typeof onQuestion === 'function' ? onQuestion : undefined,
           sandboxPolicy: plan ? { type: 'readOnly', networkAccess: false } : {
@@ -705,6 +714,11 @@ export function createCodexBridge({ binary = process.env.CANVAS_CODEX_BIN || 'co
         isDefault: model.isDefault,
         supportedReasoningEfforts: model.supportedReasoningEfforts,
         defaultReasoningEffort: model.defaultReasoningEffort,
+        serviceTiers: model.serviceTiers ?? [],
+        defaultServiceTier: model.defaultServiceTier ?? null,
+        additionalSpeedTiers: model.additionalSpeedTiers ?? [],
+        supportsFast: Boolean(modelSpeedTier(model, 'fast')),
+        supportsUltrafast: Boolean(modelSpeedTier(model, 'ultrafast')),
         inputModalities: model.inputModalities,
       }))
     },
