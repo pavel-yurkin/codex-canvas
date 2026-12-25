@@ -96,6 +96,8 @@ export default function MessageEditor({ chatId, promptTemplate, value, onChange,
     const document = input.ownerDocument;
     const start = performance.now();
     const initialFocus = document.activeElement;
+    // Arrow keys navigate the tab strip until the user moves into the conversation.
+    if (input.closest('.chat-tab') && initialFocus?.matches('[role="tab"]:focus-visible')) return;
     let frame;
 
     function focusEditor() {

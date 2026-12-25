@@ -202,6 +202,11 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
   const documentsById = new Map(documents.map(document => [document.id, document]));
   const hasDrafts = [...entries.values()].some(hasChanges);
 
+  function draftTitle(id) {
+    const entry = entries.get(id);
+    return hasChanges(entry) ? entry.path?.split('/').at(-1) ?? 'Черновик' : null;
+  }
+
   useImperativeHandle(workspaceSwitchRef, () => ({
     drafts() {
       return [...entries].filter(([, entry]) => hasChanges(entry)).map(([id, entry]) => {
@@ -245,6 +250,11 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
   }, [patch]);
 
   useEffect(() => {
+    // A summary can turn back into a live chat without closing its tab.
+    // Drop the previous file and any pending read before this ID is used again.
+    for (const [id, entry] of entries) {
+      if (!documentsById.has(id) && !hasChanges(entry) && !entry.saving) forgetDocument(id);
+    }
     for (const id of activeIds) {
       if (documentsById.has(id) && !entries.has(id)) load(id);
     }
@@ -261,22 +271,41 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
     return () => window.removeEventListener('beforeunload', keepDrafts);
   }, [hasDrafts]);
 
-  function close(id) {
+  function forgetDocument(id) {
     requests.current.delete(id);
     setEntries(current => {
+      if (!current.has(id)) return current;
       const next = new Map(current);
       next.delete(id);
       return next;
     });
-    setPending(null);
+  }
+
+  function close(id) {
+    forgetDocument(id);
     onClose(id);
   }
 
-  function requestClose(id) {
-    const target = entries.get(id);
-    if (!documentsById.has(id) || pending || saves.current.has(id)) return;
-    if (hasChanges(target)) setPending({ action: 'close', id });
-    else close(id);
+  // Process bulk closes in order. Never let a second prompt replace an unsaved file's dialog.
+  function closeNext(ids) {
+    for (const [index, id] of ids.entries()) {
+      if (saves.current.has(id)) continue;
+      if (hasChanges(entries.get(id))) {
+        setPending({ action: 'close', id, remaining: ids.slice(index + 1) });
+        return;
+      }
+      close(id);
+    }
+    setPending(null);
+  }
+
+  function requestClose(ids) {
+    if (!pending) closeNext(Array.isArray(ids) ? ids : [ids]);
+  }
+
+  function confirmClose(id) {
+    close(id);
+    closeNext(pending.remaining);
   }
 
   async function save(id, closeOnSuccess = false) {
@@ -301,7 +330,7 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
       saving: false,
     });
     onSaved?.(id, updated);
-    if (closeOnSuccess) close(id);
+    if (closeOnSuccess) confirmClose(id);
   }
 
   useEffect(() => {
@@ -317,8 +346,9 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
   });
 
   function renderDocument(id) {
-    const document = documentsById.get(id);
-    if (!document) return null;
+    const title = draftTitle(id);
+    const document = documentsById.get(id) ?? (title && { id, title, kind: 'markdown', path: entries.get(id).path });
+    if (!document) return <p className="md-editor-placeholder md-editor-load" role="status">Открываем вкладку…</p>;
     return (
       <MarkdownDocument key={id} document={document} entry={entries.get(id)} noteLinks={noteLinks}
         backlinks={backlinksById?.get(id) ?? []} backlinksStatus={backlinksStatus} onOpenBacklink={onOpenBacklink}
@@ -332,12 +362,13 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
       {children({
         renderDocument,
         requestClose,
+        draftTitle,
         isDirty: id => hasChanges(entries.get(id)),
         isSaving: id => Boolean(entries.get(id)?.saving),
       })}
       {pending && (
-        <PendingChange action={pending.action} title={documentsById.get(pending.id)?.title}
-          entry={entries.get(pending.id)} onCancel={() => setPending(null)} onDiscard={() => close(pending.id)}
+        <PendingChange action={pending.action} title={documentsById.get(pending.id)?.title ?? draftTitle(pending.id)}
+          entry={entries.get(pending.id)} onCancel={() => setPending(null)} onDiscard={() => confirmClose(pending.id)}
           onConfirm={() => pending.action === 'close' ? save(pending.id, true) : load(pending.id, true)} />
       )}
     </>

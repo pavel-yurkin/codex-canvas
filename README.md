@@ -1,14 +1,16 @@
 # Codex Canvas
 
-A local visual workspace for Codex chats and Markdown notes.
+A local visual workspace for Codex chats and Markdown notes. Work directly on the canvas or open [chats and notes in tabs](#tabs-and-split-panes) to compare them side by side.
+
+[Run locally](#run-locally) · [Try the analytics example](#analytics-example) · [Keyboard shortcuts](#tab-shortcuts)
 
 ## Canvases and chats
 
 ![A product launch canvas with nested folders, Markdown cards, sticky notes, and a Codex chat card](docs/images/canvas.png)
 
 - Open a folder to work with its canvas, file tree, tabs, and graph. Nested frames map to subfolders.
-- Chat with Codex in a card. Choose a model and reasoning level, attach images, and work from the card's folder.
-- Archive a chat to create a Markdown summary in its folder and move the full transcript and attachments to `chat_archive/`.
+- Chat with Codex in a card or a full tab. Choose a model and reasoning level, attach images, and work from the card's folder.
+- Select **Конвертировать в .md** to archive a chat. Its tab becomes an editable Markdown summary. The full transcript and attachments move to `chat_archive/`. To continue the conversation, save any summary edits, right-click the card, and choose **Вернуть в работу**.
 - Add color-coded sticky notes, paste images, and draw connections between cards.
 
 On the canvas, `V` (or `1`) selects the cursor. Drag on an empty area to select cards, Shift-click to add or remove a card, and drag the selection to move it. `H` activates the hand tool, and holding Space temporarily pans the board. The zoom controls offer mouse and trackpad navigation, a minimap (`M`), and fit-to-board. Double-click a chat to open it in place. Press `2` for Astra Ultra, `3` for Sol Ultra, `4` for Sol High, or `5` for a sticky note, then click to place the card.
@@ -17,11 +19,43 @@ Select a canvas card or frame and drag a corner or edge to resize it. The canvas
 
 Drag a connection handle to a chat or press `L` and click the source card followed by the chat. Each new chat message includes the current saved content of cards connected by incoming arrows. Markdown, sticky notes, recent chat messages, archived summaries, images, and the canvas cards inside linked frames are supported. The chat shows its incoming context sources. Removing a connection stops sending fresh content from that source, while context from earlier turns remains in the Codex thread. Automatic context includes up to 12 sources and 24,000 text characters, subject to the attachment limits for images.
 
+## Tabs and split panes
+
+Select a chat in the folder tree or click **Во вкладке** in its card header. Narrow cards show only the tab icon. You can also Cmd/Ctrl-click a chat or Markdown card to open its tab. Double-click a chat card to expand it in place. In a chat tab, **На канвас** takes you back to the card.
+
+The card and tab share one Codex thread, message draft, attachments, settings, and linked sources. You can switch tabs or close the chat tab while Codex works. The reply continues and the card stays on the canvas. Wait for the reply to finish before switching workspaces.
+
+| Task | How to do it |
+| --- | --- |
+| Find a chat or note | Click **+** in the pane where you want it, then search by title. Choosing a tab from the other pane moves it here. |
+| Start a chat | Choose **+** → **Новый чат**. Its card appears at the root of the workspace. To start in a subfolder, place a chat card inside its frame. |
+| Work beside the canvas | Right-click a chat or Markdown card and choose **Открыть рядом с канвасом**, or drag its tab to the right edge of the workspace. |
+| Arrange two panes | Drag tabs within or between panes. Drag the divider to resize, double-click it for equal widths, or select **Объединить панели** to return to one pane. |
+| Protect a tab | Right-click it and choose **Закрепить вкладку**. Click the pin to unpin it before closing. The canvas tab always stays open. |
+| Close or restore tabs | Middle-click to close a tab. Right-click a tab to close others, close tabs to its right, or choose **Открыть закрытую вкладку**. You'll be asked about each unsaved Markdown file. |
+
+Each workspace remembers its tab order, active tabs, pins, divider position, and up to 20 recently closed tabs on this device. The browser and macOS app keep separate layouts. Chat message drafts survive a page reload in the same browser session. Save Markdown changes before reloading and reattach any unsent files afterward.
+
+### Tab shortcuts
+
+The macOS app lists these commands in **Вкладки**. Browsers may reserve the same shortcuts for browser tabs.
+
+| macOS | Action |
+| --- | --- |
+| `⌘T` | Find a chat or note, or start a chat |
+| `⌘W` | Close the active unpinned tab |
+| `⇧⌘T` | Reopen the last closed tab |
+| `⇧⌘[` / `⇧⌘]` | Switch to the previous or next tab |
+
+With the tab strip focused, use `←` / `→` to navigate, `Alt+Shift+←` / `Alt+Shift+→` to reorder, and `Shift+F10` to open the tab menu.
+
 ## Analytics example
 
 ![Two independent analyses feed a release decision alongside the source data and worked report](docs/images/analytics.png)
 
 Choose **Пример аналитики** in the folder switcher to create a separate workspace with fictional checkout data, a change log, three chats, and a worked report. Each chat shows a sample exchange and its [linked image](docs/analytics-assets.md). The sample disappears when you send a message and stays out of the transcript and downstream analysis.
+
+To compare two analyses, open **01 · Расчёт метрик** in a tab and drag it to the right edge. Click **+** above the canvas on the left and choose **02 · Проверка гипотез**. Both chats now have their own composer and context. You can switch the left pane back to the canvas at any time.
 
 1. Select **Вставить запрос** on **01 · Расчёт метрик** to open the chat with an editable draft. Review the prompt and send it. Repeat for **02 · Проверка гипотез**. These two chats can run in parallel.
 2. Wait for both answers before sending the prompt in **03 · Решение по релизу**. Compare its conclusion with **Образец отчёта**. The worked report stays outside the linked chat context.
@@ -69,9 +103,9 @@ pnpm start
 
 Open [127.0.0.1:4321](http://127.0.0.1:4321).
 
-On macOS 13+, install Xcode Command Line Tools and run `./macos/install-launcher.sh`. Open **Codex Canvas** from `~/Applications` to start the server and open the board in its own window.
+On macOS 13+, install Xcode Command Line Tools and run `./macos/install-launcher.sh`. Open **Codex Canvas** from `~/Applications` to start the server and open the board in its own window. If you're upgrading from a version without the **Вкладки** menu, rebuild with `pnpm build`, rerun the installer, then quit and reopen the app. Reuse any custom runtime or vault paths you set during installation.
 
-Run `pnpm test` to check folder synchronization, chat context, graph routing, and the HTTP API. The API test starts a temporary local server with a simulated Codex session.
+Run `pnpm test` to check tab order, pinning, layout restoration, folder synchronization, chat context, graph routing, and the HTTP API. The API test starts a temporary local server with a simulated Codex session.
 
 ## Local files
 

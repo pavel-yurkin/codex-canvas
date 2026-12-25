@@ -1,10 +1,7 @@
-import { useState } from 'react';
 import { MessageCircleQuestion } from 'lucide-react';
 
-function QuestionForm({ request, answer }) {
-  const [values, setValues] = useState({});
-  const [selected, setSelected] = useState({});
-  const answers = Object.fromEntries(request.questions.map(item => [item.id, values[item.id]?.trim() || '']));
+function QuestionForm({ request, edit, answer }) {
+  const answers = Object.fromEntries(request.questions.map(item => [item.id, request.draft?.[item.id]?.value?.trim() || '']));
   return (
     <form className="run-approval" onSubmit={event => {
       event.preventDefault();
@@ -13,10 +10,7 @@ function QuestionForm({ request, answer }) {
       <h3><MessageCircleQuestion size={15} /> Codex уточняет</h3>
       {request.questions.map(item => {
         const choices = item.options || [];
-        const choice = selected[item.id] ?? '';
-        function update(value) {
-          setValues(previous => ({ ...previous, [item.id]: value }));
-        }
+        const { choice = '', value = '' } = request.draft?.[item.id] ?? {};
         return (
           <fieldset className="run-question" key={item.id}>
             <legend>{item.header || item.question}</legend>
@@ -24,9 +18,8 @@ function QuestionForm({ request, answer }) {
             {choices.length > 0 && (
               <select aria-label={item.header || item.question} value={choice}
                 onChange={event => {
-                  const value = event.target.value;
-                  setSelected(current => ({ ...current, [item.id]: value }));
-                  update(value ? choices[Number(value)]?.label || '' : '');
+                  const next = event.target.value;
+                  edit(request.id, item.id, { choice: next, value: next ? choices[Number(next)]?.label || '' : '' });
                 }}>
                 <option value="">Выбрать ответ</option>
                 {choices.map((option, index) => <option key={index} value={index}>{option.label}</option>)}
@@ -39,7 +32,8 @@ function QuestionForm({ request, answer }) {
             {(!choices.length || choice === 'other') && (
               <input aria-label={(item.header || item.question) + (choices.length ? ' — свой ответ' : '')} autoComplete="off"
                 type={item.isSecret ? 'password' : 'text'} placeholder="Твой ответ"
-                value={values[item.id] || ''} maxLength={4000} onChange={event => update(event.target.value)} />
+                value={value} maxLength={4000}
+                onChange={event => edit(request.id, item.id, { choice, value: event.target.value })} />
             )}
           </fieldset>
         );
@@ -52,12 +46,12 @@ function QuestionForm({ request, answer }) {
   );
 }
 
-export default function RunQuestions({ requests, answer }) {
+export default function RunQuestions({ requests, edit, answer }) {
   if (!requests?.length) return null;
   return (
     <section className="run-approvals run-questions nodrag nopan nowheel" aria-label="Вопросы Codex"
       onClick={event => event.stopPropagation()}>
-      {requests.map(request => <QuestionForm key={request.id} request={request} answer={answer} />)}
+      {requests.map(request => <QuestionForm key={request.id} request={request} edit={edit} answer={answer} />)}
     </section>
   );
 }

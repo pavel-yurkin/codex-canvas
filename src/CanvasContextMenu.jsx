@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, Copy, FolderOpen, Trash2, Unlink2 } from 'lucide-react';
+import { ArchiveRestore, ArrowUpRight, Columns2, Copy, FolderOpen, PanelsTopLeft, Trash2, Unlink2 } from 'lucide-react';
 import './canvas-menu.css';
 
 const margin = 8;
@@ -13,7 +13,8 @@ export function isContextMenuKey(event) {
   return event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
 }
 
-export default function CanvasContextMenu({ menu, nodes, reveal, openFolder, trashFolder, openWorkspaceLink, copyWorkspaceLink, removeWorkspaceLink, close }) {
+export default function CanvasContextMenu({ menu, nodes, reveal, openFolder, trashFolder, openTab, openBesideCanvas, reopen,
+  openWorkspaceLink, copyWorkspaceLink, removeWorkspaceLink, close }) {
   const menuRef = useRef(null);
   const grouped = nodes.length > 1;
 
@@ -71,6 +72,22 @@ export default function CanvasContextMenu({ menu, nodes, reveal, openFolder, tra
       {nodes.map(node => (
         <div key={node.id} className="canvas-context-menu-group" role="group" aria-label={grouped ? node.title : undefined}>
           {grouped && <div className="canvas-context-menu-label" title={node.title}>{node.title}</div>}
+          {(node.kind === 'chat' || node.kind === 'markdown') && <>
+            <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
+              onClick={() => openTab(node.id)}>
+              <PanelsTopLeft size={16} aria-hidden="true" /> Открыть в отдельной вкладке
+            </button>
+            <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
+              onClick={() => openBesideCanvas(node.id)}>
+              <Columns2 size={16} aria-hidden="true" /> Открыть рядом с канвасом
+            </button>
+          </>}
+          {node.kind === 'chat' && node.archived && (
+            <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
+              onClick={() => { close(); reopen(node); }}>
+              <ArchiveRestore size={16} aria-hidden="true" /> Вернуть в работу
+            </button>
+          )}
           {node.kind === 'workspace' && <>
             <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
               onClick={() => { close(); openWorkspaceLink(node); }}>

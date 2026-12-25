@@ -191,7 +191,7 @@ private func readyServer() async throws -> (url: URL, started: Bool) {
 
 @main
 @MainActor
-final class CanvasLauncher: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class CanvasLauncher: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     private struct Download {
         let destination: URL
         let temporary: URL
@@ -248,15 +248,57 @@ final class CanvasLauncher: NSObject, NSApplicationDelegate, NSWindowDelegate, W
         controlPaste.target = self
         controlPaste.keyEquivalentModifierMask = [.control]
         edit.addItem(withTitle: "Выбрать всё", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let tabs = addMenu("Вкладки")
+        func tabCommand(_ title: String, _ key: String, _ code: String, shifted: String? = nil) {
+            let item = tabs.addItem(withTitle: title, action: #selector(tabFromMenu(_:)), keyEquivalent: key)
+            item.target = self
+            item.keyEquivalentModifierMask = shifted == nil ? [.command] : [.command, .shift]
+            item.representedObject = ["key": shifted ?? key, "code": code, "shiftKey": shifted != nil] as [String: Any]
+        }
+        tabCommand("Новая вкладка", "t", "KeyT")
+        tabCommand("Закрыть вкладку", "w", "KeyW")
+        tabCommand("Открыть закрытую вкладку", "t", "KeyT", shifted: "T")
+        tabs.addItem(.separator())
+        tabCommand("Предыдущая вкладка", "[", "BracketLeft", shifted: "{")
+        tabCommand("Следующая вкладка", "]", "BracketRight", shifted: "}")
         let view = addMenu("Вид")
         view.addItem(withTitle: "Обновить", action: #selector(reloadCanvas), keyEquivalent: "r").target = self
         let fullscreen = view.addItem(withTitle: "Полноэкранный режим", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         fullscreen.keyEquivalentModifierMask = [.command, .control]
         let window = addMenu("Окно")
-        window.addItem(withTitle: "Закрыть окно", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        window.addItem(withTitle: "Закрыть окно", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "")
         window.addItem(withTitle: "Свернуть окно", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         app.windowsMenu = window
         app.mainMenu = main
+    }
+
+    private var activeCanvas: WKWebView? {
+        guard let window = canvasWindow, NSApp.keyWindow === window,
+              let webView = canvasView, window.contentView === webView,
+              isCanvasURL(webView.url), webView.url?.path == "/" else { return nil }
+        return webView
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard item.action == #selector(tabFromMenu(_:)) else { return true }
+        if activeCanvas != nil { return true }
+        guard let preview = NSApp.keyWindow, previews.contains(preview),
+              let options = item.representedObject as? [String: Any] else { return false }
+        return options["code"] as? String == "KeyW"
+    }
+
+    @objc private func tabFromMenu(_ item: NSMenuItem) {
+        guard let options = item.representedObject as? [String: Any] else { return }
+        if let preview = NSApp.keyWindow, previews.contains(preview), options["code"] as? String == "KeyW" {
+            preview.performClose(item)
+            return
+        }
+        // Let the workspace handle the permanent canvas tab and unsaved Markdown.
+        activeCanvas?.callAsyncJavaScript("""
+            (document.activeElement || window).dispatchEvent(new KeyboardEvent('keydown', {
+                ...options, metaKey: true, bubbles: true, cancelable: true
+            }));
+            """, arguments: ["options": options], in: nil, in: .page, completionHandler: nil)
     }
 
     private func makeWebView(configuration: WKWebViewConfiguration? = nil) -> WKWebView {

@@ -62,7 +62,7 @@ function Message({ role, text, images, chatId }) {
   );
 }
 
-export default function ChatTranscript({ node, run, activity }) {
+export default function ChatTranscript({ node, run, activity, scrollPositions }) {
   const scroll = useRef(null);
   const followsLatest = useRef(true);
   const [generated, setGenerated] = useState([]);
@@ -100,6 +100,13 @@ export default function ChatTranscript({ node, run, activity }) {
     }
   }
 
+  // Keep the reading position for a tab, without retaining its entire message DOM.
+  useLayoutEffect(() => {
+    const saved = scrollPositions?.get(node.id);
+    followsLatest.current = saved === undefined;
+    if (saved !== undefined) scroll.current.scrollTop = saved;
+  }, [node.id, scrollPositions]);
+
   useLayoutEffect(showLatest, [messages, run?.text, run?.status, generated, activity, storedActivity]);
 
   return (
@@ -108,6 +115,8 @@ export default function ChatTranscript({ node, run, activity }) {
       onScroll={event => {
         const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
         followsLatest.current = scrollHeight - scrollTop - clientHeight < 28;
+        if (followsLatest.current) scrollPositions?.delete(node.id);
+        else scrollPositions?.set(node.id, scrollTop);
       }}>
       {messages.length === 0 && !run && (
         <div className="empty-chat">
