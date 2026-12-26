@@ -1,0 +1,184 @@
+.theme-scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  z-index: -1;
+  pointer-events: none;
+  user-select: none;
+  contain: strict;
+}
+.theme-scene > * { position: absolute; }
+.theme-stars {
+  inset: 0;
+  fill: #e3feff;
+  mask-image: linear-gradient(black, transparent 78%);
+  animation: starlight 6s ease-in-out infinite alternate;
+}
+@keyframes starlight { from { opacity: .5; } to { opacity: 1; } }
+
+.aurora-sky {
+  top: -20%;
+  left: -20%;
+  width: 140%;
+  height: 110%;
+  filter: blur(13px);
+  animation: drift 16s ease-in-out infinite alternate;
+}
+.aurora-sky path:first-of-type { animation: veil 11s ease-in-out infinite alternate; }
+.aurora-ridge {
+  width: 100%;
+  height: 39%;
+  bottom: 0;
+}
+@keyframes drift {
+  from { transform: translate(-8%, -6%) skewY(-6deg); }
+  to { transform: translate(8%, 4%) skewY(5deg); }
+}
+@keyframes veil {
+  from { transform: translateY(9%); }
+  to { transform: translateY(-10%); }
+}
+
+.synth-sun {
+  top: 46%;
+  left: 82%;
+  width: min(27%, 30vh);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: linear-gradient(#ffee88 3%, #ff9271 33%, #ff418f 70%, #f73dff);
+  mask-image: linear-gradient(#000 32%, transparent 32%),
+    repeating-linear-gradient(#000 0% 4.8%, transparent 4.8% 6.7%);
+  animation: sunrise 9s ease-in-out infinite alternate;
+}
+@keyframes sunrise {
+  from { transform: translate(-50%, -40%); }
+  to { transform: translate(-50%, -54%); }
+}
+.synth-ridge { bottom: 32%; width: 100%; height: 24%; }
+.synth-grid {
+  inset: 68% 0 0;
+  width: 100%;
+  height: 32%;
+  overflow: hidden;
+  border-top: 2px solid #fe78d3;
+  box-shadow: 0 -3px 20px #ec60f589;
+  background: linear-gradient(#34124d, var(--canvas) 82%);
+  stroke: #b25ffe70;
+}
+.synth-grid line { vector-effect: non-scaling-stroke; }
+.synth-grid g {
+  stroke: #f466d193;
+  transform-origin: 50% 0;
+  animation: synth-road 2.4s linear infinite;
+}
+/* Each horizontal line reaches the next one at the end of the loop. */
+@keyframes synth-road { to { transform: scaleY(1.4); } }
+
+.rain-column {
+  top: 0;
+  color: #43ff76;
+  white-space: pre;
+  font: 500 14px/1.26 var(--mono);
+  text-align: center;
+  mask-image: linear-gradient(transparent, #0008 53%, #000);
+  animation: rain linear infinite;
+}
+.rain-column::after {
+  content: '0';
+  display: block;
+  color: #e1ffcd;
+  text-shadow: 0 0 7px #65ff32;
+}
+@keyframes rain {
+  from { transform: translateY(-100%); }
+  to { transform: translateY(100vh); }
+}
+
+.cat-sky { opacity: .58; }
+.cat-saucer {
+  right: -2%;
+  top: 3%;
+  width: min(32%, 36vh, 345px);
+  animation: cat-hover 5s ease-in-out infinite alternate;
+}
+.cat-heart {
+  transform-origin: 39px 54px;
+  animation: cat-heartbeat 2.4s ease-in-out infinite;
+}
+.cat-hunter {
+  left: 0;
+  bottom: max(16%, 136px);
+  width: min(28%, 31vh, 266px);
+  overflow: visible;
+}
+.cat-paw {
+  transform-origin: 0 230px;
+  animation: cat-swipe 5s ease-in-out infinite;
+}
+.cat-pointer { animation: cat-dodge 5s ease-in-out infinite; }
+.cat-pupil { animation: cat-watch 5s ease-in-out infinite; }
+@keyframes cat-hover {
+  from { transform: translateY(-4%) rotate(-4deg); }
+  to { transform: translateY(6%) rotate(3deg); }
+}
+@keyframes cat-heartbeat {
+  10%, 28% { transform: scale(1.16); }
+  0%, 19%, 38% { transform: scale(1); }
+}
+@keyframes cat-swipe {
+  0%, 33%, 60%, 100% { transform: rotate(8deg); }
+  41%, 50% { transform: rotate(-6deg) scale(1.1); }
+  46% { transform: rotate(-1deg); }
+}
+@keyframes cat-dodge {
+  0%, 100% { transform: translate(0, 0); }
+  34% { transform: translate(-13px, 28px); }
+  41%, 53% { transform: translate(28px, -2px); }
+  70% { transform: translate(20px, 21px); }
+}
+@keyframes cat-watch {
+  34% { transform: translate(-2px, 3px); }
+  41%, 53% { transform: translate(2px, -1px); }
+  70% { transform: translate(2px, 2px); }
+}
+@container canvas (max-width: 680px) {
+  .cat-hunter { bottom: 180px; }
+  .cat-saucer { width: min(44%, 25vh); }
+}
+/* Fit beside the 390px welcome card, or peek over it in a narrow pane. */
+.canvas-panel:has(> .canvas-empty) .cat-hunter { max-width: max(110px, 50% - 205px); }
+.canvas-panel:has(> .canvas-empty) .cat-saucer { max-width: max(145px, 55% - 205px); }
+@container canvas (max-width: 620px) {
+  .canvas-panel:has(> .canvas-empty) .cat-hunter { top: 48px; bottom: auto; width: min(30%, 13vh); }
+  .canvas-panel:has(> .canvas-empty) .cat-saucer { top: 0; }
+}
+
+/* Theme motion never affects the chat activity spinner or the canvas camera. */
+[data-motion="paused"] .theme-scene *,
+.workspace-canvas[data-visible="false"] .theme-scene * {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-scene * {
+    animation-play-state: paused;
+    animation-duration: 20s !important;
+    animation-iteration-count: infinite !important;
+  }
+}
+
+/* Keep a small hint of the active scene when a chat or note fills the window. */
+.app-header:has(.theme-motion) {
+  position: relative;
+}
+.app-header:has(.theme-motion)::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent 10%, var(--secondary), var(--accent) 53%, transparent 85%) 0 / 55% 100% no-repeat;
+  pointer-events: none;
+  opacity: .7;
+  animation: header-glow 12s ease-in-out infinite alternate;
+}
+@keyframes header-glow { to { background-position: 100%; } }
+[data-motion="paused"] .app-header:has(.theme-motion)::after { animation-play-state: paused; }

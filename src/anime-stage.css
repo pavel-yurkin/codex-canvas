@@ -1,0 +1,66 @@
+.anime-stage {
+  inset: 0 0 16px;
+  container-type: size;
+}
+
+/* Scale to the visible pane above the dock, independently of board zoom. */
+.anime-trio {
+  position: absolute;
+  bottom: 0;
+  right: min(2cqw, 24px);
+  height: min(32cqh, clamp(22cqw, 132px, 29cqw), 230px);
+  aspect-ratio: 1.8;
+  opacity: .64;
+}
+/* Fit beside the centered folder picker or empty-board prompt. */
+.workspace-start .anime-trio,
+.canvas-panel:has(> .canvas-empty) .anime-trio {
+  max-height: max(110px, (48cqw - 224px) / 1.8);
+}
+@container canvas (max-width: 720px) {
+  .canvas-panel:not(:has(.react-flow__minimap)) .anime-trio {
+    top: 0;
+    bottom: auto;
+    height: min(27cqh, 25cqw, 124px);
+  }
+}
+.anime-dancer {
+  --skin: #ffdfcf;
+  --blush: #ef7688;
+  --shade: #e69290;
+  --cloth: #392656;
+  position: absolute;
+  height: 91%;
+  width: auto;
+  aspect-ratio: 416 / 558;
+  bottom: 6%;
+  overflow: visible;
+  transform: translateX(-50%);
+  background: radial-gradient(ellipse 50% 42% at 50% 58%, color-mix(in srgb, var(--hair) 21%, transparent), transparent);
+}
+.dancer-aqua {
+  --hair: #38ead8;
+  --hair-light: #cbfff2;
+  --hair-dark: #2374bc;
+  --theme-pop: #ff5dab;
+  left: 18%;
+}
+.dancer-pink {
+  --hair: #ff74b1;
+  --hair-light: #ffd8ee;
+  --hair-dark: #be3987;
+  --theme-pop: #72ffe5;
+  height: 100%;
+  bottom: 0;
+  left: 50%;
+}
+.dancer-gold {
+  --hair: #ffb338;
+  --hair-light: #fff4ad;
+  --hair-dark: #ed5b4b;
+  --theme-pop: #b690ff;
+  --cloth: #58358b;
+  --skin: #f9bc96;
+  --shade: #d57067;
+  left: 82%;
+}

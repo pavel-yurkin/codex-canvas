@@ -1,19 +1,30 @@
-const defaultWorkspace = 'default';
 const validWorkspace = /^[a-z\d-]+$/i;
 
-function workspaceOrDefault(id) {
-  return typeof id === 'string' && validWorkspace.test(id) ? id : defaultWorkspace;
+export function workspaceFromSearch(search) {
+  const id = new URLSearchParams(search).get('workspace');
+  return id && validWorkspace.test(id) ? id : null;
 }
 
-const query = new URLSearchParams(globalThis.location?.search);
-export const workspaceId = workspaceOrDefault(query.get('workspace'));
+export const workspaceId = workspaceFromSearch(globalThis.location?.search);
 
 export function workspaceAPIPath(path) {
-  const prefix = workspaceId === defaultWorkspace ? '/api' : '/api/workspaces/' + workspaceId;
+  if (!workspaceId) throw new Error('Сначала открой папку.');
+  const prefix = workspaceId === 'default' ? '/api' : '/api/workspaces/' + workspaceId;
   return prefix + path;
 }
 
 export function workspacePageURL(id) {
-  const query = new URLSearchParams({ workspace: workspaceOrDefault(id) });
-  return '/?' + query;
+  if (!id || !validWorkspace.test(id)) return '/';
+  return '/?' + new URLSearchParams({ workspace: id });
+}
+
+export async function workspaceCatalog(input, action = '', method = 'POST') {
+  const response = await fetch('/api/workspaces' + action, input === undefined ? undefined : {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.message || 'Не удалось открыть список папок.');
+  return result;
 }

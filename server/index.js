@@ -476,7 +476,7 @@ async function chooseProjectFolder(res) {
   if (process.platform !== 'darwin') throw new HttpError(501, 'Введи путь к папке вручную.')
   try {
     const { stdout } = await openFinder('/usr/bin/osascript', [
-      '-e', 'POSIX path of (choose folder with prompt "Выбери папку для Codex Canvas")',
+      '-e', 'POSIX path of (choose folder with prompt "Выбери папку для Orbis")',
     ])
     sendJson(res, 200, { path: stdout.replace(/\r?\n$/u, '') })
   } catch (error) {
@@ -485,7 +485,7 @@ async function chooseProjectFolder(res) {
   }
 }
 
-function moveFolderToTrash(path) {
+function moveToTrash(path) {
   if (process.platform !== 'darwin') throw new HttpError(501, 'Перемещение в Корзину доступно на macOS.')
   const script = `
     ObjC.import('Foundation')
@@ -500,7 +500,7 @@ function moveFolderToTrash(path) {
   try {
     execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script, path], { stdio: 'pipe' })
   } catch {
-    throw new HttpError(409, 'macOS не удалось переместить папку в Корзину.')
+    throw new HttpError(409, 'macOS не удалось переместить объект в Корзину.')
   }
 }
 
@@ -510,18 +510,14 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
   const nodeMatch = path.match(/^\/api\/nodes\/([\w-]+)$/)
   const linkMatch = path.match(/^\/api\/workspace-links\/([\w-]+)$/)
   const [, markdownId] = path.match(/^\/api\/markdown\/([\w-]+)$/) ?? []
-  const [, itemId, itemAction] = path.match(/^\/api\/nodes\/([\w-]+)\/(markdown|image)$/) ?? []
+  const [, itemId, itemAction] = path.match(/^\/api\/nodes\/([\w-]+)\/(markdown|image|file)$/) ?? []
   const [, chatId, chatAction] = path.match(/^\/api\/chat\/([\w-]+)\/(send|stop|approval|questions|convert|artifact|activity|history|image|generated-images|generated-image)$/) ?? []
 
-  if (method === 'GET' && path === '/api/health') {
-    sendJson(res, 200, { app: 'codex-canvas', root: boardRoot })
-  } else if (method === 'GET' && path === '/api/board') {
+  if (method === 'GET' && path === '/api/board') {
     sendJson(res, 200, board.syncFolder({ excludedRoots: workspaces.privateRoots(boardRoot) }))
-  } else if (method === 'GET' && path === '/api/models') {
-    sendJson(res, 200, { models: await codex.listModels() })
   } else if (method === 'GET' && path === '/api/canvas') {
     sendJson(res, 200, board.exportCanvas(`http://127.0.0.1:${req.socket.localPort}`), {
-      'Content-Disposition': 'attachment; filename="codex-canvas.canvas"',
+      'Content-Disposition': 'attachment; filename="orbis.canvas"',
     })
   } else if (method === 'GET' && path === '/api/markdown/links') {
     sendJson(res, 200, await collectMarkdownLinks(board, workspaces.privateRoots(boardRoot)))
@@ -595,12 +591,25 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
     }
     const file = board.getCanvasFile(itemId)
     sendImage(res, await readLocalImage(reference ?? file.absolute, dirname(file.absolute), boardRoot))
+  } else if (method === 'PATCH' && path === '/api/nodes/color') {
+    const { ids, color } = await readJson(req)
+    sendJson(res, 200, board.setNodeColors(ids, color))
+  } else if (method === 'PATCH' && path === '/api/nodes/visibility') {
+    const { ids, hidden } = await readJson(req)
+    if (hidden === true && Array.isArray(ids)) {
+      for (const id of ids) requireIdleChat(running, id)
+    }
+    sendJson(res, 200, board.setNodeVisibility(ids, hidden))
   } else if (method === 'PATCH' && nodeMatch) {
     const patch = await readJson(req)
     sendJson(res, 200, updateNode(workspace, nodeMatch[1], patch))
+  } else if (method === 'DELETE' && itemAction === 'file') {
+    const { path: expectedPath } = await readJson(req)
+    workspaces.trashFile(workspace.id, moveToTrash, itemId, expectedPath)
+    sendJson(res, 200, { board: board.get() })
   } else if (method === 'DELETE' && nodeMatch) {
     await readJson(req)
-    workspaces.trash(workspace.id, moveFolderToTrash, nodeMatch[1])
+    workspaces.trash(workspace.id, moveToTrash, nodeMatch[1])
     sendJson(res, 200, { board: board.get(), workspaces: workspaces.list() })
   } else if (method === 'PUT' && path === '/api/edges') {
     const { edges } = await readJson(req)
@@ -674,6 +683,14 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
   }
 }
 
+// Only direct, unscoped operations that can start on an empty folder may
+// initialize the old default board. Unknown URLs and missing IDs must not.
+const legacyEntryPoints = new Set([
+  'GET /api/board', 'GET /api/canvas', 'GET /api/markdown/links', 'GET /api/project/chats',
+  'POST /api/project/chats', 'POST /api/nodes', 'POST /api/nodes/import', 'POST /api/workspace-links',
+  'PUT /api/edges', 'POST /api/reveal',
+])
+
 async function routeApi(req, res, { pathname, searchParams }) {
   if (req.method === 'POST' && pathname === '/api/workspaces/choose-folder') {
     await readJson(req)
@@ -691,14 +708,21 @@ async function routeApi(req, res, { pathname, searchParams }) {
   const workspaceDelete = pathname.match(/^\/api\/workspaces\/([\w-]+)$/)
   if (req.method === 'DELETE' && workspaceDelete) {
     await readJson(req)
-    workspaces.trash(workspaceDelete[1], moveFolderToTrash)
+    workspaces.trash(workspaceDelete[1], moveToTrash)
     return sendJson(res, 200, { workspaces: workspaces.list() })
   }
   const scope = pathname.match(/^\/api\/workspaces\/([\w-]+)(\/.*)$/)
   if (!scope && pathname.startsWith('/api/workspaces/')) throw new HttpError(404, 'Запрос не найден.')
-  const workspace = workspaces.open(scope?.[1] ?? 'default')
-  const apiBase = scope ? `/api/workspaces/${workspace.id}` : '/api'
   const path = scope ? '/api' + scope[2] : pathname
+  const scoped = scope && workspaces.open(scope[1], { createLegacy: false })
+  if (req.method === 'GET' && path === '/api/health') {
+    return sendJson(res, 200, { app: 'codex-canvas', root: scoped?.root ?? workspaces.legacyRoot })
+  }
+  if (req.method === 'GET' && path === '/api/models') {
+    return sendJson(res, 200, { models: await codex.listModels() })
+  }
+  const workspace = scoped ?? workspaces.open('default', { createLegacy: legacyEntryPoints.has(`${req.method} ${path}`) })
+  const apiBase = scope ? `/api/workspaces/${workspace.id}` : '/api'
   await findApi(req, res, { path, searchParams, apiBase, workspace })
 }
 
@@ -757,7 +781,7 @@ const server = createServer(async (req, res) => {
 })
 
 server.listen(port, '127.0.0.1', () => {
-  console.log(`Codex Canvas: http://127.0.0.1:${server.address().port}`)
+  console.log(`Orbis: http://127.0.0.1:${server.address().port}`)
 })
 
 function shutdown() {

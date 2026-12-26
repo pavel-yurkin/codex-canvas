@@ -15,14 +15,14 @@
 .cm-editor .cm-live-strike { color: var(--muted); text-decoration: line-through; }
 .cm-editor .cm-live-inline-code {
   border-radius: 3px;
-  background: #192b20;
-  color: #b6e8c4;
+  background: var(--raised);
+  color: var(--accent-text);
   font-family: var(--mono);
   font-size: .92em;
 }
 .cm-editor .cm-live-code-line {
-  background: #101b14;
-  color: #c3dec9;
+  background: var(--panel);
+  color: var(--content);
   font-family: var(--mono);
 }
 .cm-editor .cm-live-quote {
@@ -32,12 +32,12 @@
 .cm-editor .cm-live-link {
   color: var(--accent-text);
   text-decoration: underline;
-  text-decoration-color: #85d9a176;
+  text-decoration-color: color-mix(in srgb, currentColor 50%, transparent);
   text-underline-offset: .17em;
 }
 .cm-editor .cm-live-note-link {
-  color: #97ddc2;
-  text-decoration-color: #97ddc278;
+  color: var(--secondary-text);
+  text-decoration-color: color-mix(in srgb, currentColor 50%, transparent);
 }
 .cm-editor .cm-live-list-mark, .cm-editor .cm-live-bullet { color: var(--accent-text); }
 .cm-editor .cm-live-bullet {

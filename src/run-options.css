@@ -42,7 +42,7 @@
   border-radius: 10px;
   background: var(--panel);
   color: var(--content);
-  box-shadow: 0 12px 30px #000a;
+  box-shadow: var(--shadow-lg);
 }
 
 .chat-header-actions .run-options { position: static; }
@@ -199,17 +199,21 @@
 @container composer (max-width: 535px) {
   .run-quick .quick-effort { display: none; }
 }
+@container composer (max-width: 490px) {
+  .chat-inline .editor-actions .editor-template span span { display: none; }
+  .chat-inline .editor-actions .editor-template span::first-letter { text-transform: uppercase; }
+}
 @container composer (max-width: 415px) {
   .run-quick { gap: 1px; }
   .quick-select, .run-quick button { font-size: 11px; gap: 2px; padding-inline: 5px; }
-  .chat-inline .editor-actions .editor-template span span { display: none; }
-  .chat-inline .editor-actions .editor-template span::first-letter { text-transform: uppercase; }
   .message-editor .editor-actions .editor-tools { gap: 1px; flex-wrap: nowrap; }
   .message-editor .editor-tools .editor-tool { width: 24px; }
   .message-editor .editor-tools .editor-divider { display: none; }
 }
-@container composer (max-width: 335px) {
+@container composer (max-width: 375px) {
   .chat-inline .editor-actions .editor-template span { display: none; }
+}
+@container composer (max-width: 335px) {
   :is(.chat-tab, .chat-expanded) .editor-actions { flex-wrap: wrap; }
   :is(.chat-tab, .chat-expanded) .editor-actions .editor-tools { flex: 1 0 100%; }
 }

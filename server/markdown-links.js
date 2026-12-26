@@ -1,6 +1,8 @@
 import { opendir, realpath } from 'node:fs/promises'
 import { basename, extname, posix, resolve } from 'node:path'
+import { GFM, parser } from '@lezer/markdown'
 import { createNoteLinkIndex, extractNoteLinks } from '../src/note-links.js'
+import { findNoteHeading } from '../src/note-preview.js'
 import {
   decodeMarkdown, isProjectSegment, isVaultMarkdownPath, isVisibleVaultSegment, maxMarkdownBytes, readMarkdownFile,
   vaultMarkdownId, vaultPathKey,
@@ -11,6 +13,7 @@ const maxDocuments = 4_000
 const maxIndexBytes = 24 * 1024 * 1024
 const maxEdges = 30_000
 const unavailablePath = new Set(['EACCES', 'ENOENT', 'ENOTDIR', 'ELOOP', 'EPERM'])
+const markdownParser = parser.configure(GFM)
 
 async function* findVaultMarkdown(root, frames, project) {
   const pending = [{ directory: '', parentId: null }]
@@ -58,7 +61,13 @@ export async function collectMarkdownLinks(board, excludedRoots) {
       const { bytes } = readMarkdownFile(resolve(root, document.path), byteLimit)
       byteCount += bytes.length
       const markdown = decodeMarkdown(bytes)
-      sources.push({ document, references: extractNoteLinks(markdown) })
+      const tree = markdownParser.parse(markdown)
+      sources.push({
+        document: document.kind === 'markdown'
+          ? { ...document, heading: findNoteHeading(markdown, tree)?.heading ?? '' }
+          : document,
+        references: extractNoteLinks(markdown, tree),
+      })
     } catch (error) {
       if (![400, 404, 409, 413, 415].includes(error.status) && !unavailablePath.has(error.code)) throw error
     }

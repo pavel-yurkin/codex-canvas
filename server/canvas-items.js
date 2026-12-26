@@ -54,11 +54,11 @@ export function decodeMarkdown(bytes, { ignoreBOM = false } = {}) {
   throw problem(415, 'Markdown-файл должен содержать текст в UTF-8.')
 }
 
-export function parseCanvasImport({ kind, name, data, parentId, x, y, width, height }) {
+export function parseCanvasImport({ kind, name, data, parentId, x, y, width, height, color }) {
   if (typeof name !== 'string' || typeof data !== 'string') {
     throw problem(400, 'Не удалось прочитать файл.')
   }
-  const placement = { parentId, x, y, width, height }
+  const placement = { parentId, x, y, width, height, color }
   if (kind === 'image') {
     const [image] = parseImageUploads([{ name, data }])
     const extension = image.type === 'image/jpeg' ? '.jpg' : '.' + image.type.split('/')[1]

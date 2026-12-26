@@ -110,11 +110,19 @@ function openFolderBoard(workspace) {
 }
 
 export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
-  const defaultBoard = createBoard(vaultDirectory)
-  const root = defaultBoard.get().root
-  const boards = new Map([['default', {
-    id: 'default', root, board: defaultBoard, info: identity(root), running: new Set(),
-  }]])
+  const root = canonicalDestination(vaultDirectory)
+  const boards = new Map()
+  // Keep old links and parent IDs resolvable without initializing a board
+  // or reading its contents when the launcher only needs the folder list.
+  const legacy = { id: 'default', root, running: new Set() }
+  try {
+    legacy.info = lstatSync(root, { throwIfNoEntry: false })
+    if (legacy.info?.isDirectory() && lstatSync(join(root, stateFileName), { throwIfNoEntry: false })?.isFile()) {
+      boards.set(legacy.id, legacy)
+    }
+  } catch (error) {
+    console.warn('Не удалось проверить прежнюю папку:', error.message)
+  }
   let storage
   let storageInfo
 
@@ -190,7 +198,7 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
         if (![1, 2].includes(saved.version) || typeof saved.root !== 'string' || !isAbsolute(saved.root)) continue
         const current = identity(saved.root)
         if (current.dev !== saved.dev || current.ino !== saved.ino) continue
-        if ([...boards.values()].some(folder => folder.root === saved.root)) continue
+        if (saved.root === root || [...boards.values()].some(folder => folder.root === saved.root)) continue
         boards.set(entry.name, {
           id: entry.name, root: saved.root, info: current,
           registration: metadata, registrationInfo: metadataInfo, registrationVersion: saved.version, running: new Set(),
@@ -222,12 +230,23 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
     }
   }
 
-  function open(id) {
-    const workspace = boards.get(id)
+  function open(id, { createLegacy = true } = {}) {
+    let workspace = boards.get(id)
+    if (!workspace && id === legacy.id && createLegacy) {
+      if (!legacy.info) {
+        if (canonicalDestination(root).normalize('NFC') !== root.normalize('NFC')) {
+          throw problem(409, 'Папка была перемещена или заменена.')
+        }
+        mkdirSync(root, { recursive: true })
+        legacy.info = identity(root)
+      }
+      workspace = legacy
+    }
     if (!workspace) throw problem(404, 'Папка не найдена.')
     checkIdentity(workspace.root, workspace.info)
     if (workspace.registration) checkIdentity(workspace.registration, workspace.registrationInfo)
     workspace.board ??= openFolderBoard(workspace)
+    if (workspace === legacy) boards.set(id, workspace)
     return workspace
   }
 
@@ -246,9 +265,13 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
       }
       throw error
     }
+    if (dirname(path) === path) throw problem(400, 'Выбери рабочую папку.')
+    if (path.normalize('NFC') === root.normalize('NFC')) {
+      legacy.info ??= directory
+      return info(open(legacy.id))
+    }
     const existing = [...boards.values()].find(board => board.root.normalize('NFC') === path.normalize('NFC'))
     if (existing) return info(open(existing.id))
-    if (dirname(path) === path) throw problem(400, 'Выбери рабочую папку.')
     const storage = getStorage(true)
     if (path === storage || within(join(storage, '.projects'), path)) {
       throw problem(400, 'Выбери рабочую папку.')
@@ -280,20 +303,20 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
 
   // Keep the hierarchy in the marker. Physical folders stay independent so
   // syncing the parent never imports a child's notes, threads or images.
-  function addWorkspaceLink(parentId, { title, targetWorkspaceId, x, y, width, height }, populate) {
+  function addWorkspaceLink(parentId, { title, targetWorkspaceId, x, y, width, height, color }, populate) {
     const parent = open(parentId)
     let node
     function link(target) {
       node = parent.board.create({
         kind: 'workspace', title: Array.from(target.title).slice(0, 100).join(''),
-        targetWorkspaceId: target.id, x, y, width, height,
+        targetWorkspaceId: target.id, x, y, width, height, color,
       })
     }
     if (targetWorkspaceId === undefined) {
       createFolder(title, { parentWorkspaceId: parent.id, populate, link })
     } else {
       if (targetWorkspaceId === parent.id) throw problem(400, 'Выбери другую доску.')
-      link(info(open(targetWorkspaceId)))
+      link(info(open(targetWorkspaceId, { createLegacy: false })))
     }
     return node
   }
@@ -346,11 +369,32 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
   }
 
   function trash(id, moveToTrash, nodeId) {
-    const workspace = open(id)
+    const workspace = open(id, { createLegacy: false })
     const destination = nodeId ? workspace.board.getFolderPath(nodeId) : workspace.root
+    trashPath(destination, moveToTrash, false)
+  }
+
+  function trashFile(id, moveToTrash, nodeId, expectedPath) {
+    const workspace = open(id, { createLegacy: false })
+    const destination = workspace.board.getTrashFilePath(nodeId, expectedPath)
+    if (privateRoots(workspace.root).some(root => within(root, destination))) {
+      throw problem(403, 'Этот файл нельзя удалить из Orbis.')
+    }
+    const info = lstatSync(destination)
+    trashPath(destination, path => {
+      // Other layouts may have been opened or migrated since the first check.
+      const current = lstatSync(path, { throwIfNoEntry: false })
+      if (!current?.isFile() || current.dev !== info.dev || current.ino !== info.ino || realpathSync(path) !== path) {
+        throw problem(409, 'Файл был перемещён или заменён. Обнови канвас.')
+      }
+      moveToTrash(path)
+    }, true)
+  }
+
+  function trashPath(destination, moveToTrash, isFile) {
     const container = storage ?? canonicalDestination(workspaceDirectory)
     if (within(destination, root) || within(destination, container) || within(join(container, '.projects'), destination)) {
-      throw problem(403, 'Эту папку нельзя удалить из Codex Canvas.')
+      throw problem(403, isFile ? 'Этот файл нельзя удалить из Orbis.' : 'Эту папку нельзя удалить из Orbis.')
     }
     const ancestors = []
     const removed = []
@@ -358,6 +402,7 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
       if (within(destination, folder.root)) removed.push(folder)
       else if (within(folder.root, destination)) ancestors.push(folder)
     }
+    if (isFile && removed.length) throw problem(409, 'Файл заменил рабочую папку. Обнови канвас.')
     if ([...ancestors, ...removed].some(folder => folder.running.size)) {
       throw problem(409, 'Дождись завершения запросов Codex в затронутых папках.')
     }
@@ -365,7 +410,7 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
     const restore = []
     try {
       for (const parent of parents) {
-        const undo = parent.board.forgetFolder(destination)
+        const undo = isFile ? parent.board.forgetFile(destination) : parent.board.forgetFolder(destination)
         if (undo) restore.push(undo)
       }
       moveToTrash(destination)
@@ -378,11 +423,13 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
     for (const folder of removed) boards.delete(folder.id)
   }
 
+  function privateRoots(folder) {
+    const container = storage ?? canonicalDestination(workspaceDirectory)
+    return folder !== container && within(folder, container) ? [container] : []
+  }
+
   return {
-    list: () => Array.from(boards.values(), info), create, open, attach, trash, addWorkspaceLink,
-    privateRoots(folder) {
-      const container = storage ?? canonicalDestination(workspaceDirectory)
-      return folder !== container && within(folder, container) ? [container] : []
-    },
+    legacyRoot: root,
+    list: () => Array.from(boards.values(), info), create, open, attach, trash, trashFile, addWorkspaceLink, privateRoots,
   }
 }

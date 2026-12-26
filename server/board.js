@@ -16,10 +16,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import { isCanvasColor } from '../src/canvas-colors.js';
 import { chatPresets } from '../src/chat-presets.js';
 import { workspacePageURL } from '../src/workspace-api.js';
 import {
-  decodeMarkdown, maxMarkdownBytes, readMarkdownFile, vaultMarkdownPath, vaultMarkdownPrefix, vaultPathKey, workspaceIdPattern,
+  decodeMarkdown, isProjectSegment, maxMarkdownBytes, readMarkdownFile, vaultMarkdownPath, vaultMarkdownPrefix, vaultPathKey, workspaceIdPattern,
 } from './canvas-items.js';
 import { containingFolder, fitFolderFrame, folderEntries, inside, overlaps, pathKey, placeFolderEntries } from './folder-layout.js';
 
@@ -37,11 +38,17 @@ const itemDefaults = new Map([
   ['workspace', { title: 'Ссылка на доску', width: 300, height: 110 }],
 ]);
 const canvasFileKinds = new Set(['sticky', 'markdown', 'image']);
+const trashableFileKinds = new Set([...canvasFileKinds, 'file']);
 const imageExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif']);
-const stickerColors = new Set(['1', '2', '3', '4', '5', '6', null]);
 
 function problem(status, message) {
   return Object.assign(new Error(message), { status });
+}
+
+function applyColor(item, color) {
+  if (color === null) delete item.color;
+  else if (isCanvasColor(color)) item.color = color;
+  else throw problem(400, 'Выбери цвет из палитры или укажи его в формате #RRGGBB.');
 }
 
 function statIfExists(file) {
@@ -185,7 +192,7 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     return fullPath;
   }
 
-  function expectPath(relativePath, isDirectory) {
+  function expectPath(relativePath, isDirectory, { canonical = false } = {}) {
     const fullPath = absolute(relativePath);
     const info = statIfExists(fullPath);
     if (!info || (isDirectory ? !info.isDirectory() : !info.isFile())) {
@@ -196,7 +203,7 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     if (realPath.normalize('NFC') !== fullPath.normalize('NFC')) {
       throw problem(409, 'Канвас не записывает данные через символические ссылки.');
     }
-    return fullPath;
+    return canonical ? realPath : fullPath;
   }
 
   function requireNode(id) {
@@ -354,6 +361,7 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     const title = readTitle(input.title ?? defaults.title);
     const geometry = readGeometry(input, { x: 0, y: 0, ...defaults });
     const node = { id: randomUUID(), kind, title, parentId, ...geometry };
+    if (input.color !== undefined) applyColor(node, input.color);
     if (kind === 'workspace') {
       if (parentId !== null) throw problem(400, 'Ссылку на доску нельзя поместить в рамку.');
       const { targetWorkspaceId } = input;
@@ -452,6 +460,8 @@ export function createBoard(directory, { initialState, createDirectory = true } 
         nodes.set(node.id, { ...node, parentId });
         needsPlacement.add(node.id);
       }
+      // Retain path and thread reservations, but leave the space free for new cards.
+      if (node.hidden) continue;
       if (!children.has(parentId)) children.set(parentId, []);
       children.get(parentId).push(node.id);
     }
@@ -490,6 +500,44 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     return folder;
   }
 
+  function getTrashFilePath(id, expectedPath) {
+    const node = requireNode(id);
+    if (!trashableFileKinds.has(node.kind)) throw problem(400, 'Выбери файл, изображение, заметку или стикер.');
+    if (typeof expectedPath !== 'string' || !expectedPath) throw problem(400, 'Укажи путь к файлу.');
+    if (node.path !== expectedPath) throw problem(409, 'Путь к файлу изменился. Обнови канвас.');
+    if (!node.path.split(path.sep).every(isProjectSegment)) throw problem(403, 'Этот файл нельзя удалить из Orbis.');
+    return expectPath(node.path, false, { canonical: true });
+  }
+
+  function edgesWithout(removed) {
+    return state.edges.filter(edge => !removed.has(edge.source) && !removed.has(edge.target));
+  }
+
+  function forgetNodes(removed) {
+    if (!removed.size) return null;
+    const previous = state;
+    commit({ ...state, nodes: state.nodes.filter(node => !removed.has(node.id)), edges: edgesWithout(removed) });
+    return () => commit(previous);
+  }
+
+  function forgetFile(file) {
+    // A regular file in one folder may be internal data in a parent folder.
+    if (!path.relative(root, file).split(path.sep).every(isProjectSegment)) {
+      throw problem(403, 'Этот файл нельзя удалить из Orbis.');
+    }
+    const key = pathKey(root, file);
+    const chatKey = vaultPathKey(file);
+    const removed = new Set();
+    for (const node of state.nodes) {
+      if (node.kind === 'chat' && [node.path, node.artifactPath].some(value =>
+        typeof value === 'string' && vaultPathKey(path.resolve(root, value)) === chatKey)) {
+        throw problem(409, 'Этот файл принадлежит чату. Его можно только убрать с канваса.');
+      }
+      if (trashableFileKinds.has(node.kind) && pathKey(root, node.path) === key) removed.add(node.id);
+    }
+    return forgetNodes(removed);
+  }
+
   function forgetFolder(folder) {
     const belongsToFolder = file => typeof file === 'string' && inside(folder, path.resolve(root, file));
     const removed = new Set(state.nodes.filter(node => [node.path, node.workingDirectory, node.artifactPath]
@@ -499,11 +547,7 @@ export function createBoard(directory, { initialState, createDirectory = true } 
       size = removed.size;
       for (const node of state.nodes) if (removed.has(node.parentId)) removed.add(node.id);
     } while (removed.size !== size);
-    if (!removed.size) return null;
-    const previous = state;
-    commit({ ...previous, nodes: previous.nodes.filter(node => !removed.has(node.id)),
-      edges: state.edges.filter(edge => !removed.has(edge.source) && !removed.has(edge.target)) });
-    return () => commit(previous);
+    return forgetNodes(removed);
   }
 
   function hydrateThread(id, messages) {
@@ -699,13 +743,7 @@ export function createBoard(directory, { initialState, createDirectory = true } 
       }
       updated.threadId = patch.threadId;
     }
-    if (patch.color !== undefined) {
-      if (node.kind !== 'sticky' || !stickerColors.has(patch.color)) {
-        throw problem(400, 'Выбери цвет стикера из палитры.');
-      }
-      if (patch.color === null) delete updated.color;
-      else updated.color = patch.color;
-    }
+    if (patch.color !== undefined) applyColor(updated, patch.color);
 
     let previousText;
     if (patch.text !== undefined) {
@@ -824,9 +862,44 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     return structuredClone(updated);
   }
 
+  function mapSelection(ids, apply) {
+    if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !id.trim())) {
+      throw problem(400, 'Выбери карточки.');
+    }
+    const remaining = new Set(ids);
+    if (remaining.size !== ids.length) throw problem(400, 'В списке есть повторяющиеся карточки.');
+    const nodes = state.nodes.map(node => {
+      if (!remaining.delete(node.id)) return node;
+      const updated = { ...node };
+      apply(updated);
+      return updated;
+    });
+    if (remaining.size) throw problem(404, 'Карточка не найдена.');
+    return nodes;
+  }
+
+  function setNodeColors(ids, color) {
+    const nodes = mapSelection(ids, node => applyColor(node, color));
+    commit({ ...state, nodes });
+    return { ids, color };
+  }
+
+  function setNodeVisibility(ids, hidden) {
+    if (typeof hidden !== 'boolean') throw problem(400, 'Укажи видимость карточек.');
+    const nodes = mapSelection(ids, node => {
+      if (node.kind !== 'chat' && !trashableFileKinds.has(node.kind)) {
+        throw problem(400, 'Убрать с канваса можно только файлы, заметки, изображения, стикеры и чаты.');
+      }
+      if (hidden) node.hidden = true;
+      else delete node.hidden;
+    });
+    commit({ ...state, nodes, edges: hidden ? edgesWithout(new Set(ids)) : state.edges });
+    return get();
+  }
+
   function setEdges(value) {
     if (!Array.isArray(value)) throw problem(400, 'Ожидался список связей.');
-    const existing = new Set(state.nodes.map((item) => item.id));
+    const existing = new Set(state.nodes.filter(item => !item.hidden).map(item => item.id));
     const ids = new Set();
     const edges = value.map((edge) => {
       const { id, source, target, sourceHandle, targetHandle, label } = edge ?? {};
@@ -835,6 +908,7 @@ export function createBoard(directory, { initialState, createDirectory = true } 
       }
       ids.add(id);
       const result = { id, source, target };
+      if (edge.color !== undefined) applyColor(result, edge.color);
       if (typeof sourceHandle === 'string') result.sourceHandle = sourceHandle;
       if (typeof targetHandle === 'string') result.targetHandle = targetHandle;
       if (typeof label === 'string') result.label = label;
@@ -846,18 +920,14 @@ export function createBoard(directory, { initialState, createDirectory = true } 
 
   function removeWorkspaceLink(id) {
     if (requireNode(id).kind !== 'workspace') throw problem(400, 'Эта карточка не является ссылкой на доску.');
-    commit({
-      ...state,
-      nodes: state.nodes.filter(node => node.id !== id),
-      edges: state.edges.filter(edge => edge.source !== id && edge.target !== id),
-    });
+    forgetNodes(new Set([id]));
     return get();
   }
 
   function exportCanvas(base = 'http://127.0.0.1:4321') {
     const byId = new Map(state.nodes.map((item) => [item.id, item]));
     const depth = ({ parentId }) => parentId ? 1 + depth(byId.get(parentId)) : 0;
-    const nodes = [...state.nodes].sort((a, b) => depth(a) - depth(b)).map((item) => {
+    const nodes = state.nodes.filter(node => !node.hidden).sort((a, b) => depth(a) - depth(b)).map((item) => {
       let { x, y } = item;
       for (let parentId = item.parentId; parentId;) {
         const parent = byId.get(parentId);
@@ -870,9 +940,8 @@ export function createBoard(directory, { initialState, createDirectory = true } 
         width: Math.round(item.width),
         height: Math.round(item.archived && item.artifactPath ? Math.max(item.height, 220) : item.height),
       };
-      if (item.kind === 'sticky') {
-        return { ...shape, type: 'text', text: item.text, ...(item.color ? { color: item.color } : {}) };
-      }
+      if (isCanvasColor(item.color)) shape.color = item.color;
+      if (item.kind === 'sticky') return { ...shape, type: 'text', text: item.text };
       if (item.kind === 'workspace') {
         return { ...shape, type: 'link', url: new URL(workspacePageURL(item.targetWorkspaceId), base).href };
       }
@@ -883,8 +952,9 @@ export function createBoard(directory, { initialState, createDirectory = true } 
         : { ...shape, type: 'file', file: file.split(path.sep).join('/') };
     });
     const allowedSides = ['top', 'right', 'bottom', 'left'];
-    const edges = state.edges.map(({ id, source, target, sourceHandle, targetHandle, label }) => {
+    const edges = state.edges.map(({ id, source, target, sourceHandle, targetHandle, label, color }) => {
       const item = { id, fromNode: source, toNode: target, toEnd: 'arrow' };
+      if (isCanvasColor(color)) item.color = color;
       if (allowedSides.includes(sourceHandle)) item.fromSide = sourceHandle;
       if (allowedSides.includes(targetHandle)) item.toSide = targetHandle;
       if (label) item.label = label;
@@ -906,8 +976,8 @@ export function createBoard(directory, { initialState, createDirectory = true } 
   }
 
   return {
-    get, create, syncFolder, hydrateThread, update, setEdges, appendMessage, archiveChat, getArtifact,
-    exportCanvas, getChatImageFolder, getCanvasFile, getReferencePath, getFolderPath, forgetFolder, removeWorkspaceLink,
+    get, create, syncFolder, hydrateThread, update, setNodeColors, setNodeVisibility, setEdges, appendMessage, archiveChat, getArtifact,
+    exportCanvas, getChatImageFolder, getCanvasFile, getReferencePath, getFolderPath, forgetFolder, getTrashFilePath, forgetFile, removeWorkspaceLink,
     getMarkdown, saveMarkdown, getMarkdownFile: getEditableMarkdownFile,
     getNode: (id) => structuredClone(requireNode(id)),
     getChatFolder: (id) => expectPath(chatFolder(requireChat(id)), true),

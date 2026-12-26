@@ -14,7 +14,6 @@ const editability = new Compartment();
 const rawMarkdown = EditorView.editorAttributes.of({ class: 'md-editor-raw' });
 const readOnlyExtensions = [EditorState.readOnly.of(true), EditorView.editable.of(false)];
 const editableExtensions = [];
-const dark = EditorView.theme({}, { dark: true });
 const literalMarkdown = new Set(['FencedCode', 'CodeBlock', 'InlineCode', 'HTMLBlock', 'CommentBlock', 'Link', 'Image']);
 
 function completeNote(view, completion, from, to) {
@@ -99,7 +98,7 @@ function createState(source, session, id, preview, shortcuts) {
       EditorState.phrases.of({ Completions: 'Подсказки по заметкам' }),
       EditorView.clipboardInputFilter.of(text => text.replace(/\r\n|[\r\n]/g, separator)),
       EditorView.contentAttributes.of({ 'aria-label': 'Текст Markdown', spellcheck: 'false', autocapitalize: 'off' }),
-      dark,
+      EditorView.darkTheme.of(true),
       EditorView.lineWrapping,
       drawSelection(),
       placeholder('Начни писать…'),

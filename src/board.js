@@ -133,7 +133,7 @@ export function dimensions(kind, parent) {
 
 export function placeInFrame(kind, parent, nodes) {
   const { width, height } = dimensions(kind, parent);
-  const children = nodes.filter(node => node.parentId === parent.id);
+  const children = nodes.filter(node => !node.hidden && node.parentId === parent.id);
   for (let y = 55; y + height <= parent.height - 14; y += 24) {
     for (let x = 20; x + width <= parent.width - 14; x += 24) {
       if (children.every(node => (

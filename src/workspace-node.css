@@ -1,8 +1,8 @@
 .media-node-workspace {
   container: workspace-link / size;
   padding: 0;
-  background: linear-gradient(110deg, #203232, var(--card));
-  --workspace-link-color: #8de7df;
+  background: linear-gradient(110deg, var(--secondary-wash), transparent), var(--card);
+  --workspace-link-color: var(--secondary-text);
 }
 .media-node-workspace[data-unavailable="true"] { --workspace-link-color: var(--negative); }
 .media-node-workspace .media-node-heading {
@@ -16,7 +16,7 @@
   height: 34px;
   place-items: center;
   border-radius: 9px;
-  background: #ffffff0c;
+  background: color-mix(in srgb, var(--workspace-link-color) 7%, transparent);
   color: var(--workspace-link-color);
 }
 .workspace-node-label {
@@ -39,10 +39,10 @@
   min-height: 30px;
   gap: 4px;
   padding: 5px 8px;
-  background: #8de7df19;
+  background: var(--secondary-wash);
   color: var(--workspace-link-color);
 }
-.workspace-node-open:not(:disabled):hover { background: #8de7df30; }
+.workspace-node-open:not(:disabled):hover { background: color-mix(in srgb, var(--secondary) 20%, transparent); }
 .workspace-node-actions .workspace-node-remove { width: 26px; color: var(--quiet); }
 .workspace-node-actions .workspace-node-remove:hover { color: var(--negative); background: var(--negative-wash); }
 @container workspace-link (min-height: 84px) {

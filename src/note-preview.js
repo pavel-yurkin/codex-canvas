@@ -17,15 +17,18 @@ function inlineText(markdown, node) {
   return result + markdown.slice(cursor, node.to);
 }
 
-export function notePreview(markdown) {
-  if (markdown === null) return { heading: '', markdown };
-
-  const document = markdownParser.parse(markdown).topNode;
+export function findNoteHeading(markdown, tree = markdownParser.parse(markdown)) {
+  const document = tree.topNode;
   for (let block = document.firstChild; block; block = block.nextSibling) {
     if (block.name !== 'ATXHeading1' && block.name !== 'SetextHeading1') continue;
     const heading = inlineText(markdown, block).replace(/\s+/gu, ' ').trim();
-    if (!heading) continue;
-    return { heading, markdown: markdown.slice(0, block.from) + markdown.slice(block.to) };
+    if (heading) return { heading, from: block.from, to: block.to };
   }
-  return { heading: '', markdown };
+  return null;
+}
+
+export function notePreview(markdown) {
+  const title = markdown === null ? null : findNoteHeading(markdown);
+  if (!title) return { heading: '', markdown };
+  return { heading: title.heading, markdown: markdown.slice(0, title.from) + markdown.slice(title.to) };
 }

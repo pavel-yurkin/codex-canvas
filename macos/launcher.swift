@@ -19,7 +19,7 @@ private struct Workspace {
 
     init() throws {
         guard let projectPath = Bundle.main.object(forInfoDictionaryKey: "CanvasProjectPath") as? String else {
-            throw LauncherError("Переустанови запускатель из папки проекта Codex Canvas.")
+            throw LauncherError("Переустанови запускатель из папки проекта Orbis.")
         }
         let project = URL(fileURLWithPath: projectPath, isDirectory: true)
         let vaultPath = Bundle.main.object(forInfoDictionaryKey: "CanvasVaultPath") as? String
@@ -116,6 +116,7 @@ private func startServer(_ workspace: Workspace) throws -> URL {
         : fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/ChatGPT.app", isDirectory: true)
     let node = try runtime("node", from: app, relativePath: "Contents/Resources/node", override: "CanvasNodePath")
     let codex = try runtime("codex", from: app, relativePath: "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex", override: "CanvasCodexPath")
+    // Keep existing service metadata and logs in place across the Orbis rename.
     let support = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Codex Canvas", isDirectory: true)
     let logs = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Codex Canvas", isDirectory: true)
     try fm.createDirectory(at: support, withIntermediateDirectories: true)
@@ -152,7 +153,7 @@ private func startServer(_ workspace: Workspace) throws -> URL {
         // The server was unreachable before setup. A reinstalled launcher may have a new workspace.
         if previousData != jobData {
             guard try launchctl(["bootout", service]) == 0 else {
-                throw LauncherError("Не удалось обновить настройки службы Codex Canvas.")
+                throw LauncherError("Не удалось обновить настройки службы Orbis.")
             }
         }
     }
@@ -160,7 +161,7 @@ private func startServer(_ workspace: Workspace) throws -> URL {
         try jobData.write(to: plist, options: .atomic)
         let bootstrap = try launchctl(["bootstrap", domain, plist.path])
         guard try bootstrap == 0 || launchctl(["print", service]) == 0 else {
-            throw LauncherError("macOS не смогла подключить службу Codex Canvas. Журнал: \(log.path)")
+            throw LauncherError("macOS не смогла подключить службу Orbis. Журнал: \(log.path)")
         }
     }
     guard try launchctl(["kickstart", service]) == 0 else {
@@ -200,6 +201,7 @@ final class CanvasLauncher: NSObject, NSApplicationDelegate, NSWindowDelegate, N
 
     private var canvasWindow: NSWindow?
     private var canvasView: WKWebView?
+    private var themeObservation: NSKeyValueObservation?
     private var loadTask: Task<Void, Never>?
     private var previews: [NSWindow] = []
     private var downloads: [WKDownload: Download] = [:]
@@ -233,7 +235,7 @@ final class CanvasLauncher: NSObject, NSApplicationDelegate, NSWindowDelegate, N
             return menu
         }
 
-        addMenu("Codex Canvas").addItem(withTitle: "Завершить Codex Canvas",
+        addMenu("Orbis").addItem(withTitle: "Завершить Orbis",
             action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let edit = addMenu("Правка")
         edit.addItem(withTitle: "Отменить", action: Selector(("undo:")), keyEquivalent: "z")
@@ -275,7 +277,10 @@ final class CanvasLauncher: NSObject, NSApplicationDelegate, NSWindowDelegate, N
     private var activeCanvas: WKWebView? {
         guard let window = canvasWindow, NSApp.keyWindow === window,
               let webView = canvasView, window.contentView === webView,
-              isCanvasURL(webView.url), webView.url?.path == "/" else { return nil }
+              let url = webView.url, isCanvasURL(url), url.path == "/",
+              URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: {
+                  $0.name == "workspace" && $0.value?.isEmpty == false
+              }) == true else { return nil }
         return webView
     }
 
@@ -325,7 +330,7 @@ final class CanvasLauncher: NSObject, NSApplicationDelegate, NSWindowDelegate, N
     private func openCanvas() {
         if canvasWindow == nil {
             let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 900)
-            let window = makeWindow(title: "Codex Canvas",
+            let window = makeWindow(title: "Orbis",
                 size: NSSize(width: min(1320, screen.width - 80), height: min(860, screen.height - 70)))
             window.minSize = NSSize(width: 460, height: 400)
             window.setFrameAutosaveName("CanvasWindow")
@@ -398,7 +403,7 @@ final class CanvasLauncher: NSObject, NSApplicationDelegate, NSWindowDelegate, N
 
     private func loadCanvas(reloadExistingPage: Bool) {
         guard loadTask == nil, let canvasWindow else { return }
-        if canvasView?.url == nil { setStatus("Открываю канвас…", in: canvasWindow) }
+        if canvasView?.url == nil { setStatus("Открываю Orbis…", in: canvasWindow) }
         loadTask = Task {
             defer { loadTask = nil }
             do {
@@ -406,7 +411,19 @@ final class CanvasLauncher: NSObject, NSApplicationDelegate, NSWindowDelegate, N
                 let webView = canvasView ?? makeWebView()
                 let needsReattach = canvasWindow.contentView !== webView
                 canvasView = webView
-                if needsReattach { canvasWindow.contentView = webView }
+                if needsReattach {
+                    canvasWindow.contentView = webView
+                    themeObservation = webView.observe(\.themeColor, options: [.initial, .new]) { view, _ in
+                        Task { @MainActor in
+                            guard let color = view.themeColor?.usingColorSpace(.sRGB),
+                                  let window = view.window else { return }
+                            window.appearance = NSAppearance(named: color.brightnessComponent > 0.65 ? .aqua : .darkAqua)
+                            window.titlebarAppearsTransparent = true
+                            window.backgroundColor = color
+                            view.underPageBackgroundColor = color
+                        }
+                    }
+                }
                 if webView.url == nil {
                     webView.load(URLRequest(url: server.url, cachePolicy: .reloadIgnoringLocalCacheData))
                 } else if reloadExistingPage || server.started || needsReattach {
@@ -490,7 +507,7 @@ final class CanvasLauncher: NSObject, NSApplicationDelegate, NSWindowDelegate, N
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard action.navigationType == .linkActivated, let url = action.request.url else { return nil }
         if isCanvasURL(url) {
-            let preview = makeWindow(title: "Просмотр · Codex Canvas", size: NSSize(width: 880, height: 660))
+            let preview = makeWindow(title: "Просмотр · Orbis", size: NSSize(width: 880, height: 660))
             let previewView = makeWebView(configuration: configuration)
             preview.contentView = previewView
             previews.append(preview)

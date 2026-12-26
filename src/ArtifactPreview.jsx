@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from './board.js';
 import BoardMarkdown from './BoardMarkdown.jsx';
 
-export function useArtifact(id, markdownFile, revision) {
+export function useArtifact(id, markdownFile, revision, enabled = true) {
   const [result, setResult] = useState(null);
   const key = JSON.stringify([id, markdownFile, revision]);
 
   useEffect(() => {
+    if (!enabled) return;
     let requestVersion = 0;
     const encodedId = encodeURIComponent(id);
     const endpoint = markdownFile ? '/nodes/' + encodedId + '/markdown' : '/chat/' + encodedId + '/artifact';
@@ -31,7 +32,7 @@ export function useArtifact(id, markdownFile, revision) {
       requestVersion++;
       window.removeEventListener('focus', load);
     };
-  }, [id, markdownFile, key]);
+  }, [id, markdownFile, key, enabled]);
 
   return result?.key === key ? result : { artifact: null, error: null };
 }

@@ -8,7 +8,7 @@
   height: 100%;
   overflow: hidden;
   color: var(--content);
-  background: #0c140f;
+  background: var(--base);
 }
 .md-editor-toolbar {
   display: flex;
@@ -18,7 +18,7 @@
   min-height: 52px;
   padding: 7px 16px;
   border-bottom: 1px solid var(--line);
-  background: #111d16;
+  background: var(--panel);
 }
 .md-editor-formats {
   display: flex;
@@ -50,14 +50,14 @@
   opacity: 1;
   color: var(--quiet);
   border-color: var(--line-strong);
-  background: #17241b;
+  background: var(--raised);
   box-shadow: none;
 }
 .md-editor-input {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
-  background: #0c1510;
+  background: var(--base);
 }
 .md-editor-input .cm-editor {
   height: 100%;
@@ -71,7 +71,7 @@
   scrollbar-color: var(--line-active) transparent;
   overscroll-behavior: contain;
 }
-.md-editor-input .cm-content {
+.md-editor-input .cm-editor .cm-content {
   box-sizing: border-box;
   width: 100%;
   max-width: 890px;
@@ -84,14 +84,18 @@
   font: 13px / 1.75 var(--mono);
   tab-size: 4;
 }
-.md-editor-input .cm-editor .cm-cursor { border-color: var(--accent); }
-.md-editor-input .cm-editor.cm-focused .cm-selectionBackground { background: #2b5b3b; }
+.md-editor-input .cm-editor .cm-cursorLayer .cm-cursor { border-color: var(--accent); }
+/* Match CodeMirror's focused selection rule even when its dark extension is active. */
+.md-editor-input .cm-editor .cm-selectionLayer .cm-selectionBackground { background: var(--hover); }
+.md-editor-input .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: color-mix(in srgb, var(--accent) 25%, var(--base));
+}
 .md-editor-input .cm-editor :is(.cm-placeholder, .cm-specialChar), .md-editor-placeholder { color: var(--quiet); }
-.md-editor-input .cm-tooltip.md-note-completion {
+.md-editor-input .cm-editor .cm-tooltip.md-note-completion {
   border: 1px solid var(--line-active);
   border-radius: 8px;
-  background: #122018;
-  box-shadow: 0 8px 26px #030704a6;
+  background: var(--card);
+  box-shadow: var(--shadow-lg);
   color: var(--ink);
   overflow: hidden;
 }
@@ -106,7 +110,7 @@
   padding: 6px 9px;
   cursor: pointer;
 }
-.md-editor-input .md-note-completion > ul > li[aria-selected='true'] {
+.md-editor-input .cm-editor .cm-tooltip.md-note-completion > ul > li[aria-selected='true'] {
   color: var(--ink);
   background: var(--accent-wash);
 }
@@ -136,7 +140,7 @@
   flex: 0 0 auto;
   min-width: 0;
   border-top: 1px solid var(--line);
-  background: #101b14;
+  background: var(--panel);
 }
 .md-editor-backlinks summary {
   display: flex;
@@ -214,7 +218,7 @@
   padding: 0 15px;
   border-top: 1px solid var(--line);
   color: var(--quiet);
-  background: #111d16;
+  background: var(--panel);
   font-size: 11px;
 }
 .md-editor-path, .md-editor-file-status { display: inline-flex; align-items: center; gap: 6px; }
@@ -230,9 +234,9 @@
   align-items: center;
   gap: 8px 12px;
   padding: 8px 16px;
-  border-bottom: 1px solid #734743;
+  border-bottom: 1px solid color-mix(in srgb, var(--negative) 40%, var(--base));
   color: var(--negative);
-  background: #382420;
+  background: var(--negative-wash);
   font-size: 12px;
 }
 .md-editor-error .button { min-height: 27px; padding-block: 4px; }
@@ -244,9 +248,9 @@
   border-radius: 14px;
   color: var(--ink);
   background: var(--panel);
-  box-shadow: 0 18px 70px #000b;
+  box-shadow: var(--shadow-lg);
 }
-.md-editor-dialog::backdrop { background: #040906ad; }
+.md-editor-dialog::backdrop { background: var(--shadow-color); }
 .md-editor-dialog h2 { margin-bottom: 9px; font-size: 18px; }
 .md-editor-dialog p { margin-bottom: 8px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .md-editor-dialog .md-editor-dialog-file { color: var(--ink); font-weight: 650; }

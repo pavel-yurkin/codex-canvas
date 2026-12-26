@@ -1,0 +1,132 @@
+.canvas-selection-colors {
+  position: absolute;
+  z-index: 29;
+  width: min(238px, 100% - 12px);
+  padding: 5px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--shadow-lg);
+}
+.canvas-context-menu .canvas-palette { min-width: 224px; padding: 2px 3px; }
+.canvas-selection-colors:has(.selection-remove) {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: min(276px, 100% - 12px);
+}
+.canvas-selection-colors .canvas-palette { flex: 1; min-width: 0; }
+.canvas-selection-colors .selection-remove {
+  height: 28px;
+  border-left: 1px solid var(--line-strong);
+  border-radius: 0 6px 6px 0;
+  color: var(--muted);
+}
+.canvas-selection-colors .selection-remove:hover { background: var(--negative-wash); color: var(--negative); }
+.canvas-palette:has(+ .canvas-context-menu-group) {
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.canvas-palette-label { font-size: 11px; font-weight: 600; color: var(--muted); padding: 3px 5px 5px; }
+.canvas-swatches {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  justify-items: center;
+}
+.canvas-swatch {
+  width: 100%;
+  height: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+}
+.canvas-swatch:hover, .canvas-swatch[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
+.canvas-swatch:focus-visible { outline-offset: -1px; }
+.canvas-swatch span {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #141622;
+}
+.canvas-swatch:is([aria-pressed="true"], [aria-checked="true"], [data-active="true"]) > * {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 50%;
+}
+.custom-swatch span {
+  background: conic-gradient(#ff817e, #f8d57b, #7be39b, #65d8ff, #ac88fe, #fd8ee0, #ff817e);
+}
+.custom-swatch span::after {
+  content: '';
+  border-radius: 50%;
+  width: 12px;
+  height: 12px;
+  background: var(--custom-swatch, var(--panel));
+}
+.canvas-custom-color {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding: 7px 2px 1px;
+  margin-top: 5px;
+  border-top: 1px solid var(--line);
+}
+.canvas-custom-color input {
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  padding: 3px 8px;
+  background: var(--base);
+  color: var(--ink);
+  height: 28px;
+  font: 13px var(--mono);
+  flex: 1;
+  min-width: 0;
+}
+.canvas-custom-color input[type="color"] { flex: 0 0 32px; padding: 2px; cursor: pointer; }
+.canvas-custom-color input[type="text"] { width: 0; }
+.canvas-custom-color input[aria-invalid="true"] { border-color: var(--negative); }
+.canvas-custom-color .icon-btn { width: 30px; height: 28px; color: var(--accent-text); background: var(--accent-wash); }
+
+/* Keep text, images and chat controls readable even for very light or dark custom colors. */
+.board-flow .canvas-colored {
+  --tint-line: color-mix(in srgb, var(--node-tint) 75%, var(--ink));
+  --tint-ink: color-mix(in srgb, var(--node-tint) 40%, var(--ink));
+  --tint-fill: color-mix(in srgb, var(--node-tint) 13%, var(--card));
+}
+.board-flow .canvas-colored > :is(.media-node, .chat-card, .frame):not(.frame-target) {
+  border-color: var(--tint-line);
+  background: var(--tint-fill);
+  outline: 1px solid var(--tint-line);
+  outline-offset: -2px;
+}
+.board-flow .canvas-colored > .frame:not(.frame-target) {
+  --frame-ink: var(--tint-ink);
+  --frame-chip: color-mix(in srgb, var(--node-tint) 20%, var(--panel));
+  background: color-mix(in srgb, var(--node-tint) 8%, color-mix(in srgb, var(--panel) 68%, transparent));
+}
+.board-flow .canvas-colored .media-node-sticky { --sticker-ink: var(--tint-ink); }
+.board-flow .canvas-colored .media-node-workspace[data-unavailable="false"] { --workspace-link-color: var(--tint-ink); }
+.board-flow .canvas-colored :is(.media-node-heading > svg, .chat-card-icon) { color: var(--tint-ink); }
+.board-flow .canvas-colored .chat-card-icon { background: color-mix(in srgb, var(--node-tint) 18%, var(--panel)); }
+.board-flow .canvas-colored :is(.chat-expanded, .chat-inline) .chat-card-heading {
+  background: var(--tint-fill);
+  border-color: color-mix(in srgb, var(--node-tint) 30%, var(--panel));
+}
+.board-flow .canvas-colored > .chat-card:is(.chat-expanded, .chat-inline) {
+  background: color-mix(in srgb, var(--node-tint) 6%, var(--panel));
+}
+.board-flow .canvas-colored .canvas-resize-line { border-color: var(--tint-line); }
+.board-flow .canvas-colored.selected > :is(.media-node, .chat-card, .frame) {
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px var(--accent), var(--shadow-sm);
+}
+.board-flow .canvas-colored:focus-visible > :is(.media-node, .chat-card, .frame) {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}

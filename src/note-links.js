@@ -49,10 +49,10 @@ export function isMarkdownFileLink(reference) {
   return !externalReference.test(destination) && markdownExtension.test(destination);
 }
 
-export function extractNoteLinks(markdown) {
+export function extractNoteLinks(markdown, tree = parsedMarkdown.parse(markdown)) {
   const references = new Set();
   const ignored = [];
-  parsedMarkdown.parse(markdown).iterate({
+  tree.iterate({
     enter({ name, node, from, to }) {
       if (ignoredMarkdown.has(name)) {
         ignored.push({ from, to });

@@ -19,7 +19,7 @@
   padding: 5px 8px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
-  background: #142119;
+  background: var(--card);
   color: var(--content);
   font-size: 12px;
   font-weight: 650;
@@ -62,7 +62,7 @@
   border-radius: 10px;
   background: var(--panel);
   color: var(--content);
-  box-shadow: 0 12px 30px #040805ad;
+  box-shadow: 0 12px 30px var(--shadow-color);
   font-size: 13px;
   scrollbar-width: thin;
   scrollbar-color: var(--line-active) transparent;

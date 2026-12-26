@@ -3,9 +3,11 @@
 const maxSources = 12;
 
 export function linkedSources({ nodes, edges }, chatId) {
-  const byId = new Map(nodes.map(node => [node.id, node]));
+  const byId = new Map();
   const children = new Map();
   for (const node of nodes) {
+    if (node.hidden) continue;
+    byId.set(node.id, node);
     if (!node.parentId) continue;
     if (!children.has(node.parentId)) children.set(node.parentId, []);
     children.get(node.parentId).push(node.id);

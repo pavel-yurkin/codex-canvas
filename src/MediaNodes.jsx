@@ -3,25 +3,15 @@ import { Handle, Position, useStore } from '@xyflow/react';
 import { ArrowUpRight, Check, File, FileText, Folder, Image, LayoutDashboard, Palette, Pencil, StickyNote, Unlink2 } from 'lucide-react';
 import { NoteOverview, useArtifact } from './ArtifactPreview.jsx';
 import ChatImage, { canvasImagePath } from './ChatImage.jsx';
+import { colorLabel } from './CanvasColorPalette.jsx';
 import { notePreview } from './note-preview.js';
 import { workspaceId } from './workspace-api.js';
 import './media-nodes.css';
 import './workspace-node.css';
 
-const stickerColors = [
-  { value: null, label: 'По умолчанию' },
-  { value: '1', label: 'Красный' },
-  { value: '2', label: 'Оранжевый' },
-  { value: '3', label: 'Жёлтый' },
-  { value: '4', label: 'Зелёный' },
-  { value: '5', label: 'Бирюзовый' },
-  { value: '6', label: 'Фиолетовый' },
-];
-
 function MediaCard({ node, selected, Icon, linkStart, headingTitle, headingAction, className = '', label = node.title, children }) {
   return (
     <article className={`media-node media-node-${node.kind}${selected || linkStart ? ' media-node-selected' : ''}${className ? ' ' + className : ''}`}
-      data-sticker-color={node.kind === 'sticky' ? node.color ?? 'default' : undefined}
       aria-label={label}>
       <Handle type="target" id="in" position={Position.Left} />
       <Handle type="source" id="out" position={Position.Right} />
@@ -146,6 +136,10 @@ function readStickerDraft(id, savedText) {
   }
 }
 
+export function hasStickerDraft(id) {
+  return readStickerDraft(id, null) !== null;
+}
+
 function storeStickerDraft(id, draft, savedText) {
   try {
     const key = 'canvas-sticker-draft:' + id;
@@ -156,111 +150,8 @@ function storeStickerDraft(id, draft, savedText) {
   }
 }
 
-function StickyColorPicker({ node, saveColor }) {
-  const [open, setOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const control = useRef(null);
-  const toggle = useRef(null);
-  const paletteId = useId();
-  const color = stickerColors.find(choice => choice.value === node.color) ?? stickerColors[0];
-
-  useEffect(() => {
-    if (!open) return;
-    control.current?.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
-
-    function dismissOutside(event) {
-      if (!control.current?.contains(event.target)) setOpen(false);
-    }
-
-    document.addEventListener('pointerdown', dismissOutside);
-    return () => document.removeEventListener('pointerdown', dismissOutside);
-  }, [open]);
-
-  function close(restoreFocus = false) {
-    if (restoreFocus) toggle.current?.focus({ preventScroll: true });
-    setOpen(false);
-  }
-
-  async function choose(value) {
-    if (saving) return;
-    if (value === color.value) {
-      close(true);
-      return;
-    }
-    setSaving(true);
-    setFailed(false);
-    try {
-      await saveColor(node.id, value);
-      close(control.current?.contains(document.activeElement));
-    } catch {
-      setFailed(true);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function navigate(event) {
-    if (!open && event.key === 'Escape') return;
-    event.stopPropagation();
-    if (!open) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      close(true);
-      return;
-    }
-
-    const directions = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
-    const step = directions[event.key];
-    if (!step) return;
-    const choices = [...control.current.querySelectorAll('.sticky-color-choice')];
-    const index = choices.indexOf(event.target);
-    if (index === -1) return;
-    event.preventDefault();
-    choices[(index + step + choices.length) % choices.length].focus({ preventScroll: true });
-  }
-
-  return (
-    <div className="sticky-color-control nodrag nopan" ref={control}
-      onClick={event => event.stopPropagation()}
-      onMouseDown={event => {
-        // WebKit can blur the focused swatch before a pointer click reaches another button.
-        if (open && event.button === 0) event.preventDefault();
-      }}
-      onBlur={event => {
-        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) close();
-      }}
-      onKeyDown={navigate}>
-      <button className="sticky-color-toggle" type="button" ref={toggle}
-        aria-label={`Цвет стикера: ${color.label}`} title={`Цвет стикера: ${color.label}`}
-        aria-expanded={open} aria-controls={open ? paletteId : undefined}
-        onClick={() => {
-          setFailed(false);
-          setOpen(current => !current);
-        }}>
-        <Palette size={15} aria-hidden="true" />
-      </button>
-      {open && (
-        <div className="sticky-color-palette" id={paletteId} role="group"
-          aria-label="Цвета стикера" aria-busy={saving}>
-          <div className="sticky-color-choices">
-            {stickerColors.map(({ value, label }) => (
-              <button key={value ?? 'default'} className="sticky-color-choice" type="button"
-                data-sticker-color={value ?? 'default'} title={label} aria-label={label}
-                aria-pressed={value === color.value} aria-disabled={saving} onClick={() => choose(value)}>
-                {value === color.value && <Check size={12} strokeWidth={2.5} aria-hidden="true" />}
-              </button>
-            ))}
-          </div>
-          {failed && <p className="sticky-color-error" role="alert">Выбери цвет ещё раз</p>}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function StickyNode({ data, selected }) {
-  const { node, saveSticky, saveStickyTitle, saveStickyColor, focusSticker, linkStart, placing } = data;
+  const { node, saveSticky, saveStickyTitle, openStickerPalette, focusSticker, linkStart, placing } = data;
   const [value, setValue] = useState(() => readStickerDraft(node.id, node.text || ''));
   const [writeFailed, setWriteFailed] = useState(false);
   const draft = useRef(value);
@@ -313,7 +204,13 @@ export function StickyNode({ data, selected }) {
   return (
     <MediaCard node={node} selected={selected} linkStart={linkStart} Icon={StickyNote}
       headingTitle={<StickyTitleEditor node={node} editable={!placing} saveTitle={saveStickyTitle} />}
-      headingAction={<StickyColorPicker node={node} saveColor={saveStickyColor} />}>
+      headingAction={!placing && (
+        <button type="button" className="sticky-color-toggle nodrag nopan" aria-haspopup="menu" aria-expanded={data.stickerPaletteOpen}
+          title={`Цвет стикера: ${colorLabel(node.color)}`} aria-label={`Цвет стикера: ${colorLabel(node.color)}`}
+          onClick={event => openStickerPalette(event, node.id)}>
+          <Palette size={15} aria-hidden="true" />
+        </button>
+      )}>
       <textarea className="sticky-text nodrag nopan nowheel" ref={editor}
         aria-label={`Текст стикера ${node.title}`} placeholder="Текст стикера…" value={value}
         onClick={event => event.stopPropagation()}
@@ -415,11 +312,23 @@ export function DirectoryEntryNode({ data, selected }) {
 }
 
 export function MarkdownNode({ data, selected }) {
-  const { node, linkStart, placing, openMarkdown, openNote, markdownRevision } = data;
-  const zoomedOut = useStore(state => state.transform[2] < 0.55);
-  const titleOnly = zoomedOut && !selected;
-  const { artifact, error } = useArtifact(node.id, true, node.path + ':' + markdownRevision);
-  const { heading, markdown } = useMemo(() => notePreview(artifact?.markdown ?? null), [artifact?.markdown]);
+  const { node, linkStart, placing, openMarkdown, openNote, markdownRevision, overviewHeading, previewsReady } = data;
+  const detail = useStore(state => {
+    const [panX, panY, zoom] = state.transform;
+    if (!previewsReady || (zoom < 0.55 && !selected)) return 'title';
+    if (selected) return 'preview';
+    const position = state.nodeLookup.get(node.id)?.internals.positionAbsolute;
+    if (!position || !state.width || !state.height) return 'card';
+    const left = position.x * zoom + panX;
+    const top = position.y * zoom + panY;
+    const inViewport = left < state.width && top < state.height
+      && left + node.width * zoom > 0 && top + node.height * zoom > 0;
+    return inViewport ? 'preview' : 'card';
+  });
+  const showPreview = detail === 'preview';
+  const { artifact, error } = useArtifact(node.id, true, node.path + ':' + markdownRevision, showPreview);
+  const { heading: previewHeading, markdown } = useMemo(() => notePreview(artifact?.markdown ?? null), [artifact?.markdown]);
+  const heading = showPreview && artifact ? previewHeading : overviewHeading ?? previewHeading;
   const title = heading || node.title;
   const label = title === node.title ? title : `${title} — файл ${node.title}`;
   const edit = !placing && (
@@ -431,10 +340,10 @@ export function MarkdownNode({ data, selected }) {
   );
   return (
     <MediaCard node={node} selected={selected} linkStart={linkStart} Icon={FileText} headingAction={edit}
-      className={titleOnly ? 'note-title-only' : undefined}
+      className={detail === 'title' ? 'note-title-only' : undefined}
       label={label}
       headingTitle={<strong title={heading && heading !== node.title ? heading + '\n' + node.title : node.title}>{title}</strong>}>
-      <NoteOverview id={node.id} markdown={markdown} error={error} heading={heading} openNote={openNote} />
+      {showPreview && <NoteOverview id={node.id} markdown={markdown} error={error} heading={heading} openNote={openNote} />}
     </MediaCard>
   );
 }

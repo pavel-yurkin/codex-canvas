@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Background, BaseEdge, Handle, Position, ReactFlow, useReactFlow, useStoreApi } from '@xyflow/react';
 import { Folder, FolderTree, RotateCcw } from 'lucide-react';
+import { canvasTint } from './canvas-colors.js';
 import { folderGraphLayout, graphPositions } from './graph-layout.js';
 import { roundedGraphPath, routeGraphEdges } from './graph-routing.js';
 import './graph-view.css';
@@ -30,7 +31,7 @@ export const GRAPH_FIT_OPTIONS = {
 function RelationshipNode({ data }) {
   return (
     <div className={`relationship-node relationship-node-${data.state}`}
-      data-kind={data.kind} data-sticker-color={data.color} title={data.title}>
+      data-kind={data.kind} style={{ '--relationship-tint': data.tint }} title={data.title}>
       <Handle className="relationship-handle" id="in" type="target" position={Position.Left} isConnectable={false} />
       <Handle className="relationship-handle" id="out" type="source" position={Position.Right} isConnectable={false} />
       <span className="relationship-dot-track" aria-hidden="true">
@@ -45,7 +46,8 @@ function FolderGroup({ data }) {
   const { group, active, dimmed, onSelect } = data;
   const nested = group.path && group.path !== group.title;
   return (
-    <div className={`relationship-folder${active ? ' relationship-folder-active' : ''}${dimmed ? ' relationship-folder-dim' : ''}`}>
+    <div className={`relationship-folder${active ? ' relationship-folder-active' : ''}${dimmed ? ' relationship-folder-dim' : ''}`}
+      style={{ '--relationship-tint': data.tint }}>
       <button className="relationship-folder-heading nopan" type="button" aria-pressed={active}
         aria-label={`Карточки папки: ${group.path || group.title}`} title={group.path || group.title}
         onClick={event => {
@@ -70,7 +72,8 @@ function RelationshipEdge({ id, sourceX, sourceY, targetX, targetY, data }) {
     && Math.hypot(targetX - route.last.x, targetY - route.last.y) <= 2;
   // React Flow moves the endpoints during a drag. Use the saved detour once the
   // positions match again, so the path never trails behind its endpoints.
-  return <BaseEdge id={id} path={matches ? route.path : `M ${sourceX},${sourceY} L ${targetX},${targetY}`} />;
+  return <BaseEdge id={id} style={{ '--relationship-tint': data?.tint }}
+    path={matches ? route.path : `M ${sourceX},${sourceY} L ${targetX},${targetY}`} />;
 }
 
 const edgeTypes = { relationship: RelationshipEdge };
@@ -102,18 +105,20 @@ export default function GraphView({ boardKey, nodes, edges, onOpen }) {
   const refit = useRef(false);
   const layoutMode = grouped ? 'grouped' : 'free';
   const customLayout = arrangement[layoutMode];
-  const { positions, groups, folderByCard, links, neighbors } = useMemo(() => {
+  const { positions, groups, folderByCard, folderTints, links, neighbors } = useMemo(() => {
     const { positions, groups } = grouped
       ? folderGraphLayout(nodes, edges)
       : { positions: graphPositions(nodes, edges), groups: [] };
     const neighbors = new Map(Array.from(positions.keys(), id => [id, new Set()]));
     const folderByCard = new Map(groups.flatMap(group => group.cardIds.map(id => [id, group])));
+    const folderTints = new Map(nodes.filter(node => node.kind === 'frame' && node.color)
+      .map(node => [node.id, canvasTint(node.color)]));
     const links = edges.filter(edge => positions.has(edge.source) && positions.has(edge.target));
     for (const { source, target } of links) {
       neighbors.get(source).add(target);
       neighbors.get(target).add(source);
     }
-    return { positions, groups, folderByCard, links, neighbors };
+    return { positions, groups, folderByCard, folderTints, links, neighbors };
   }, [nodes, edges, grouped]);
 
   const { folderPositions, cardPositions, detours } = useMemo(() => {
@@ -182,6 +187,7 @@ export default function GraphView({ boardKey, nodes, edges, onOpen }) {
     style: { pointerEvents: 'none' },
     data: {
       group,
+      tint: folderTints.get(group.id),
       active: activeGroup?.id === group.id,
       dimmed: Boolean(activeGroup && activeGroup.id !== group.id),
       onSelect: () => highlight('folder', group.id),
@@ -212,7 +218,7 @@ export default function GraphView({ boardKey, nodes, edges, onOpen }) {
       data: {
         kind,
         title: node.title,
-        color: node.kind === 'sticky' ? node.color ?? 'default' : undefined,
+        tint: canvasTint(node.color),
         size: Math.min(26, 14 + neighbors.get(node.id).size * 3),
         state,
       },
@@ -230,7 +236,7 @@ export default function GraphView({ boardKey, nodes, edges, onOpen }) {
       sourceHandle: 'out',
       targetHandle: 'in',
       type: 'relationship',
-      data: { route: detours.get(edge.id) },
+      data: { route: detours.get(edge.id), tint: canvasTint(edge.color) },
       className: highlighted ? 'relationship-edge-active' : subdued ? 'relationship-edge-dim' : 'relationship-edge',
       zIndex: highlighted ? 1 : 0,
     };

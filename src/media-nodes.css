@@ -9,14 +9,14 @@
   border: 1px solid var(--line-strong);
   border-radius: 11px;
   background: var(--card);
-  box-shadow: 0 4px 11px #0008, 0 1px 2px #0009;
+  box-shadow: var(--shadow-sm);
   color: var(--ink);
 }
 
 .media-node:hover { border-color: var(--line-active); }
 .media-node-selected, .media-node-selected:hover {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-glow), 0 4px 11px #0008;
+  box-shadow: 0 0 0 2px var(--accent-glow), var(--shadow-sm);
 }
 .media-node-heading {
   display: flex;
@@ -61,22 +61,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-[data-sticker-color="default"] { --sticker-tint: #bae286; }
-[data-sticker-color="1"] { --sticker-tint: #fb9299; }
-[data-sticker-color="2"] { --sticker-tint: #ffb77a; }
-[data-sticker-color="3"] { --sticker-tint: #f3d577; }
-[data-sticker-color="4"] { --sticker-tint: #81df97; }
-[data-sticker-color="5"] { --sticker-tint: #77dad5; }
-[data-sticker-color="6"] { --sticker-tint: #c9acf5; }
 .media-node-sticky {
-  background: #232e1a;
-  background: color-mix(in srgb, var(--sticker-tint, #bae286) 15%, #10140e);
+  --sticker-ink: #bae286;
+  background: color-mix(in srgb, #bae286 15%, var(--base));
 }
 .media-node-sticky .media-node-heading {
-  color: #e0edbc;
-  color: color-mix(in srgb, var(--sticker-tint, #bae286) 52%, #fffcf3);
+  color: color-mix(in srgb, var(--sticker-ink) 52%, var(--ink));
 }
-.media-node-sticky .media-node-heading > svg { color: var(--sticker-tint, #bae286); }
+.media-node-sticky .media-node-heading > svg { color: var(--sticker-ink); }
 .sticky-title-button {
   display: inline-flex;
   align-items: center;
@@ -98,12 +90,12 @@
 }
 .sticky-title-button svg {
   flex: 0 0 auto;
-  color: var(--sticker-tint, #bae286);
+  color: var(--sticker-ink);
   opacity: .7;
 }
 .sticky-title-button:hover, .sticky-title-button:focus-visible {
-  border-color: #ffffff25;
-  background: #ffffff0c;
+  border-color: color-mix(in srgb, var(--ink) 15%, transparent);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 .sticky-title-button:hover svg, .sticky-title-button:focus-visible svg { opacity: 1; }
 .sticky-title-editor {
@@ -122,7 +114,7 @@
   padding: 2px 6px;
   border: 1px solid var(--line-active);
   border-radius: 5px;
-  background: #10180f;
+  background: var(--panel);
   color: inherit;
   font-size: 13px;
   font-weight: 650;
@@ -162,27 +154,21 @@
   padding: 6px 5px;
   resize: none;
   border: 0;
-  border-top: 1px solid #536341;
-  border-top-color: color-mix(in srgb, var(--sticker-tint, #bae286) 33%, #161a12);
+  border-top: 1px solid color-mix(in srgb, var(--sticker-ink) 33%, var(--panel));
   border-radius: 0;
   background: transparent;
-  color: #eef4df;
+  color: var(--ink);
   font: inherit;
   font-size: 13px;
   line-height: 1.48;
   outline-offset: -2px;
 }
 .sticky-text::placeholder {
-  color: #a9bd92;
-  color: color-mix(in srgb, var(--sticker-tint, #bae286) 52%, #a6ac9c);
-}
-.sticky-color-control {
-  position: relative;
-  flex: 0 0 auto;
-  margin-left: auto;
-  cursor: default;
+  color: color-mix(in srgb, var(--sticker-ink) 52%, var(--muted));
 }
 .sticky-color-toggle {
+  flex: 0 0 auto;
+  margin-left: auto;
   display: grid;
   width: 26px;
   height: 26px;
@@ -191,50 +177,12 @@
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
-  color: var(--sticker-tint, #bae286);
+  color: var(--sticker-ink);
   cursor: pointer;
 }
 .sticky-color-toggle:hover, .sticky-color-toggle[aria-expanded="true"] {
-  border-color: #ffffff25;
-  background: #ffffff0c;
-}
-.sticky-color-palette {
-  position: absolute;
-  z-index: 3;
-  top: calc(100% + 6px);
-  right: 0;
-  padding: 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: var(--panel);
-  box-shadow: 0 5px 16px #000b;
-}
-.sticky-color-choices {
-  display: flex;
-  gap: 5px;
-}
-.sticky-color-choice {
-  display: grid;
-  width: 21px;
-  height: 21px;
-  place-items: center;
-  padding: 0;
-  border: 1px solid #ffffff24;
-  border-radius: 50%;
-  background: var(--sticker-tint);
-  color: #162014;
-  cursor: pointer;
-}
-.sticky-color-choice:hover { border-color: #fff; }
-.sticky-color-choice:focus-visible, .sticky-color-toggle:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-.sticky-color-choice[aria-disabled="true"] { cursor: progress; }
-.sticky-color-error {
-  margin: 8px 0 0;
-  color: var(--negative);
-  font-size: 11px;
+  border-color: color-mix(in srgb, var(--ink) 15%, transparent);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 .sticky-retry {
   flex: 0 0 auto;

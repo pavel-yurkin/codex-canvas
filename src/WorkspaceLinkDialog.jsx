@@ -3,7 +3,7 @@ import { LayoutDashboard, Link2, Plus, X } from 'lucide-react';
 import { workspaceId } from './workspace-api.js';
 
 export default function WorkspaceLinkDialog({ dialog, workspaces, pending, submit, close }) {
-  const targets = workspaces.filter(item => item.id !== workspaceId);
+  const targets = workspaces.filter(item => item.id !== workspaceId && (item.id !== 'default' || item.id === dialog.targetWorkspaceId));
   const [existing, setExisting] = useState(Boolean(dialog.targetWorkspaceId));
   const [targetId, setTargetId] = useState(dialog.targetWorkspaceId ?? targets[0]?.id ?? '');
   const [title, setTitle] = useState('');

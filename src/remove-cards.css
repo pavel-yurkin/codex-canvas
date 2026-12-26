@@ -1,0 +1,44 @@
+.name-dialog.remove-cards {
+  width: min(406px, 100% - 32px);
+  padding: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.remove-cards::backdrop { background: #030805ae; backdrop-filter: blur(2px); }
+.remove-cards form { padding: 18px; }
+.remove-cards .dialog-head { gap: 12px; }
+.remove-items {
+  margin: 0 0 14px;
+  padding: 9px 12px;
+  max-height: 23vh;
+  overflow-y: auto;
+  list-style: none;
+  border-radius: 8px;
+  color: var(--content);
+  background: var(--base);
+  font: 12px/1.5 var(--mono);
+}
+.remove-items li + li { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
+.remove-cards fieldset { display: grid; gap: 8px; padding: 0; border: 0; margin: 0; min-width: 0; }
+.remove-cards fieldset label {
+  display: grid;
+  grid-template-columns: 16px 1fr 18px;
+  align-items: start;
+  gap: 10px;
+  margin: 0;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--content);
+  cursor: pointer;
+}
+.remove-cards label:hover { background: var(--raised); }
+.remove-cards label:has(:checked) { border-color: var(--accent); color: var(--accent-text); background: var(--accent-wash); }
+.remove-cards .trash-choice:has(:checked) { color: var(--negative); background: var(--negative-wash); border-color: var(--negative); }
+.remove-cards input[type="radio"] { width: 15px; height: 15px; padding: 0; margin: 1px 0 0; accent-color: var(--accent); cursor: pointer; }
+.remove-cards .trash-choice input[type="radio"] { accent-color: var(--negative); }
+.remove-cards small, .remove-cards p { display: block; color: var(--muted); font-size: 12px; font-weight: 450; line-height: 1.5; }
+.remove-cards small { margin-top: 3px; }
+.remove-cards .remove-warning { margin: 12px 0 0; color: var(--negative); }

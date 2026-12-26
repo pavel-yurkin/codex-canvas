@@ -9,7 +9,7 @@
   border: 1px solid var(--line-strong);
   border-radius: 9px;
   background: var(--panel);
-  box-shadow: 0 10px 24px #0009;
+  box-shadow: var(--shadow-lg);
 }
 
 .canvas-context-menu-group + .canvas-context-menu-group {
@@ -52,5 +52,28 @@
   background: var(--accent-wash);
   color: var(--accent-text);
 }
-.canvas-context-menu-item.folder-trash-item,
-.canvas-context-menu-item.folder-trash-item svg { color: var(--negative); }
+.canvas-context-menu-item[data-trash],
+.canvas-context-menu-item[data-trash] svg,
+.inspect-removal .button[data-trash] { color: var(--negative); }
+.canvas-context-menu-item[data-trash]:is(:hover, :focus-visible),
+.inspect-removal .button[data-trash]:is(:hover, :focus-visible) {
+  background: var(--negative-wash);
+  border-color: var(--negative);
+}
+.inspect-removal {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 12px 16px 0;
+  gap: 6px;
+}
+.inspect-removal .button {
+  flex: 1;
+  gap: 5px;
+  padding: 6px 7px;
+  font-size: 11.5px;
+}
+.tree-row[data-hidden="true"] .tree-entry {
+  color: var(--quiet);
+  font-style: italic;
+}
+.tree-row[data-hidden="true"] .tree-entry:is(:hover, :focus-visible) { color: var(--accent-text); }

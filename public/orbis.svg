@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="844" height="844" viewBox="-422 -422 844 844">
+  <defs>
+    <linearGradient id="black" x1=".13" y1=".05" x2=".85" y2=".97">
+      <stop stop-color="#1b1b1b"/><stop offset="1" stop-color="#000000"/>
+    </linearGradient>
+    <mask id="cut" maskUnits="userSpaceOnUse" x="-422" y="-422" width="844" height="844">
+      <rect x="-422" y="-422" width="844" height="844" fill="white"/>
+      <path d="M-340 0a340 104 0 0 0 680 0" transform="translate(0 -74) rotate(-19)" fill="none" stroke="black" stroke-width="95"/>
+      <path fill="black" d="M183 55C200 96 186 136 151 155C143 160 136 153 142 144C164 116 171 95 170 57C170 48 179 46 183 55Z"/>
+    </mask>
+  </defs>
+  <circle r="422" fill="url(#black)"/>
+  <circle r="417" fill="none" stroke="white" stroke-opacity=".22" stroke-width="9"/>
+  <g fill="white">
+    <ellipse rx="340" ry="104" transform="translate(0 -74) rotate(-19)" stroke="white" stroke-width="40" fill="none"/>
+    <g mask="url(#cut)">
+      <path transform="rotate(7)" d="M0-202C127-202 229-100 241 55C255 227 91 286 15 195C-26 146-15 93 23 48C-30 75-62 153-21 213C-117 277-257 202-241 55C-225-99-127-202 0-202Z"/>
+    </g>
+    <path transform="translate(47 -306)" d="M0-57Q8-8 57 0Q8 8 0 57Q-8 8-57 0Q-8-8 0-57Z"/>
+  </g>
+</svg>

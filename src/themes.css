@@ -1,0 +1,362 @@
+/* Shared tokens are computed at the root so dialogs and portals follow the theme. */
+:root {
+  --canvas-sky: radial-gradient(ellipse at 42% 28%, #101e16, transparent 70%);
+  --shadow-color: #0007;
+  --shadow-sm: 0 4px 11px var(--shadow-color), 0 1px 2px var(--shadow-color);
+  --shadow-lg: 0 10px 28px var(--shadow-color);
+  --secondary: #8de7df;
+  --secondary-text: var(--secondary);
+  --secondary-wash: color-mix(in srgb, var(--secondary) 12%, transparent);
+  --example-ink: #cabbf0;
+  --composer: #19231e;
+  --composer-line: #40574a;
+}
+
+:root[data-theme="cat"] {
+  --base: #151122;
+  --canvas: #171328;
+  --canvas-grid: #bb9cff38;
+  --canvas-edge: #ff84c6;
+  --panel: #211a35;
+  --card: #2e2448;
+  --raised: #392d56;
+  --hover: #473567;
+  --ink: #fff9f5;
+  --content: #eee6ff;
+  --muted: #cfc0e7;
+  --quiet: #b19dce;
+  --line: #47375e;
+  --line-soft: #372b4c;
+  --line-strong: #665485;
+  --line-active: #c486f8;
+  --accent: #ffe359;
+  --accent-hover: #fff3a2;
+  --accent-text: #ffea81;
+  --accent-ink: #21152b;
+  --accent-wash: #524037;
+  --secondary: #ff89cd;
+  --positive: #6ef1d4;
+  --shadow-color: #100b20;
+  --shadow-sm: 3px 4px 0 var(--shadow-color);
+  --shadow-lg: 5px 6px 0 var(--shadow-color);
+  --canvas-sky: radial-gradient(ellipse at 92% 9%, #6339ae 0%, transparent 44%),
+    radial-gradient(ellipse at 2% 83%, #5f2966, transparent 39%),
+    linear-gradient(135deg, #261c49, #19132d 60%, #29204a);
+}
+
+:root[data-theme="aurora"] {
+  --base: #0c1124;
+  --canvas: #080e22;
+  --canvas-grid: #84beff42;
+  --canvas-edge: #64dcd8;
+  --panel: #101932;
+  --card: #182443;
+  --raised: #1e2d50;
+  --hover: #27395c;
+  --ink: #f0f7ff;
+  --content: #dbe8ff;
+  --muted: #b4c6ea;
+  --quiet: #95a9d2;
+  --line: #29385e;
+  --line-soft: #202e50;
+  --line-strong: #3a5079;
+  --line-active: #408f9f;
+  --accent: #6cf8e3;
+  --accent-hover: #98fff0;
+  --accent-text: #8ef7ed;
+  --accent-ink: #081b32;
+  --accent-wash: #163d50;
+  --secondary: #bda9ff;
+  --shadow-color: #02051b77;
+  --shadow-sm: 0 5px 24px #0206285e, inset 0 1px 0 #afecff11;
+  --canvas-sky: radial-gradient(ellipse at 72% 60%, #21447a, transparent 63%),
+    radial-gradient(ellipse at 15% 70%, #44277a, transparent 57%),
+    linear-gradient(#060d24, #101c46 60%, #256e8b 90%);
+}
+
+:root[data-theme="synth"] {
+  --base: #130b24;
+  --canvas: #120924;
+  --canvas-grid: #eac0ff2b;
+  --canvas-edge: #ff78df;
+  --panel: #1b102d;
+  --card: #29163e;
+  --raised: #321c4b;
+  --hover: #452763;
+  --ink: #ffeffe;
+  --content: #f7e3ff;
+  --muted: #d5b9eb;
+  --quiet: #b195ce;
+  --line: #49235f;
+  --line-soft: #361c51;
+  --line-strong: #684083;
+  --line-active: #c459af;
+  --accent: #ff70cf;
+  --accent-hover: #ffa9de;
+  --accent-text: #ff9be1;
+  --accent-ink: #290629;
+  --accent-wash: #521943;
+  --secondary: #64efff;
+  --positive: #6beaf5;
+  --shadow-color: #14012399;
+  --shadow-sm: 0 5px 16px #0f042e94, 0 0 14px #b335fc1c;
+  --canvas-sky: radial-gradient(ellipse at 75% 53%, #fc51956b, transparent 45%),
+    linear-gradient(#130632, #350f65 30%, #862a83 54%, #cc467b 68%, #270e49 69%);
+}
+
+:root[data-theme="matrix"] {
+  --base: #040904;
+  --canvas: #020703;
+  --canvas-grid: #74ff6c24;
+  --canvas-edge: #77f349;
+  --panel: #071007;
+  --card: #0d1b0c;
+  --raised: #122511;
+  --hover: #193716;
+  --ink: #e3ffdf;
+  --content: #d2f7cb;
+  --muted: #9dca92;
+  --quiet: #7eac75;
+  --line: #264923;
+  --line-soft: #192d15;
+  --line-strong: #37652e;
+  --line-active: #63ad42;
+  --accent: #95ff53;
+  --accent-hover: #c3ff8f;
+  --accent-text: #abff86;
+  --accent-ink: #071202;
+  --accent-wash: #1d4014;
+  --secondary: #63ffc4;
+  --canvas-sky: radial-gradient(ellipse at 55% 0%, #0c2511, transparent 78%);
+  --shadow-sm: 0 0 15px #8aff4010;
+}
+
+:root[data-theme="black"] {
+  --base: #000;
+  --canvas: #000;
+  --canvas-sky: none;
+  --canvas-grid: #292929;
+  --canvas-edge: #a7a7a7;
+  --panel: #0a0a0a;
+  --card: #141414;
+  --raised: #1c1c1c;
+  --hover: #292929;
+  --ink: #fafafa;
+  --content: #e2e2e2;
+  --muted: #bcbcbc;
+  --quiet: #989898;
+  --line: #272727;
+  --line-soft: #1f1f1f;
+  --line-strong: #3b3b3b;
+  --line-active: #767676;
+  --accent: #f5f5f5;
+  --accent-hover: #dedede;
+  --accent-text: #fff;
+  --accent-ink: #080808;
+  --accent-wash: #303030;
+  --secondary: #c9c9c9;
+  --positive: #dcdcdc;
+  --shadow-color: #000a;
+  --shadow-sm: 0 3px 8px #0009, inset 0 1px 0 #ffffff08;
+  --shadow-lg: 0 12px 32px #000c, inset 0 1px 0 #ffffff0f;
+}
+
+:root[data-theme]:not([data-theme="taiga"]) {
+  --accent-glow: color-mix(in srgb, var(--accent) 18%, transparent);
+  --example-ink: var(--secondary-text);
+  --composer: var(--card);
+  --composer-line: var(--line-strong);
+}
+:root:not([data-theme="taiga"]) .frame {
+  --frame-line: var(--line-active);
+  --frame-fill: color-mix(in srgb, var(--panel) 70%, transparent);
+  --frame-ink: var(--content);
+  --frame-chip: var(--hover);
+}
+:root:not([data-theme="taiga"]) .frame-tone-1 {
+  --frame-line: color-mix(in srgb, var(--secondary) 52%, var(--panel));
+  --frame-fill: color-mix(in srgb, var(--secondary-wash), var(--panel) 50%);
+  --frame-ink: var(--secondary-text);
+  --frame-chip: var(--secondary-wash);
+}
+:root:not([data-theme="taiga"]) .frame-tone-2 {
+  --frame-fill: color-mix(in srgb, var(--accent-wash) 61%, transparent);
+  --frame-ink: var(--accent-text);
+  --frame-chip: var(--accent-glow);
+}
+
+/* Onyx keeps the drawing surface black and reserves silver for controls. */
+[data-theme="black"] .brand-mark { box-shadow: 0 0 0 1px var(--line-strong); }
+[data-theme="black"] :is(.start-panel, .canvas-empty, .tool-dock, .zoom-controls, .chat-tab .message-editor) {
+  background: linear-gradient(165deg, #ffffff0b, transparent 46%), var(--panel);
+}
+[data-theme="black"] :is(.theme-choice[aria-checked="true"], .tool-dock button[aria-pressed="true"], .root-folder-icon) {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+[data-theme="black"] .tool-dock button[aria-pressed="true"]:focus-visible { outline-color: var(--accent-ink); }
+[data-theme="black"] .chat-tab { background: var(--base); }
+[data-theme="black"] .modal-backdrop { background: #000b; }
+[data-theme="black"] .chat-tab-heading { background: var(--panel); }
+[data-theme="black"] .tree-row.current { box-shadow: inset 2px 0 var(--accent); }
+[data-theme="black"] .react-flow__node:not(.canvas-colored) .media-node-sticky {
+  --sticker-ink: var(--secondary);
+  background: var(--raised);
+}
+[data-theme="black"] .react-flow__node:not(.canvas-colored) .media-node-folder .media-node-heading > svg {
+  color: var(--secondary);
+}
+[data-theme="black"] .relationship-node:is([data-kind="sticky"], [data-kind="image"], [data-kind="folder"]) {
+  --relationship-color: var(--secondary);
+}
+
+/* Match the cut-out stars, thick outlines and offset ink in the cat scene. */
+[data-theme="cat"] .brand strong {
+  font-weight: 900;
+  color: var(--accent);
+  transform: rotate(-5deg);
+  text-shadow: 1px 2px var(--shadow-color), 2px 3px #fa4a98;
+}
+[data-theme="cat"] :is(.theme-choice[aria-checked="true"], .tool-dock button[aria-pressed="true"], .root-folder-icon) {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--shadow-color);
+  box-shadow: 2px 2px 0 var(--shadow-color);
+  font-weight: 800;
+}
+[data-theme="cat"] .theme-choice[aria-checked="true"] { position: relative; }
+[data-theme="cat"] .theme-choice[aria-checked="true"]::before {
+  content: '';
+  position: absolute;
+  top: -8px;
+  inset-inline: 3px;
+  height: 10px;
+  background: var(--accent);
+  clip-path: polygon(0 100%, 3% 0, 40% 100%, 60% 100%, 97% 0, 100% 100%);
+}
+[data-theme="cat"] .workspace-tab[data-active="true"]::after {
+  height: 3px;
+  background: linear-gradient(90deg, #ff6eb5 25%, #ffad39 25% 50%, #ffe359 50% 75%, #6ef1d4 75%);
+}
+[data-theme="cat"] :is(.frame-heading, .canvas-empty h1, .chat-tab-heading h2, .chat-card-heading strong, .media-node-heading strong) {
+  font-weight: 820;
+  letter-spacing: -.025em;
+}
+[data-theme="cat"] :is(.tool-dock, .zoom-controls, .canvas-empty, .chat-tab .message-editor) {
+  border-color: #bc9ff3;
+  box-shadow: 0 0 0 2px var(--shadow-color), 3px 4px 0 1px var(--secondary), 5px 6px 0 2px var(--shadow-color);
+}
+[data-theme="cat"] .chat-tab .message-editor:focus-within { border-color: var(--accent); }
+[data-theme="cat"] :is(.tool-dock button[data-chat-preset] svg, .media-node-markdown .media-node-heading > svg,
+  .tree-entry > svg, .chat-tab-heading > svg) { color: var(--secondary); }
+[data-theme="cat"] .tool-dock button[aria-pressed="true"] svg { color: inherit; }
+[data-theme="cat"] .tool-key { color: var(--accent-text); }
+[data-theme="cat"] .chat-tab .chat-content {
+  background: radial-gradient(ellipse at 0% 95%, #ff68a810, transparent 54%),
+    radial-gradient(ellipse at 98% 5%, #a478ff1c, transparent 45%);
+}
+[data-theme="cat"] :is(.empty-emblem, .empty-chat-mark) {
+  background: url('./cat.svg') center / contain no-repeat;
+  transform: rotate(-9deg);
+}
+[data-theme="cat"] :is(.empty-emblem, .empty-chat-mark) > * { display: none; }
+
+/* Aurora has rounded surfaces and cool translucent edges. */
+[data-theme="aurora"] :is(.tool-dock, .zoom-controls, .canvas-empty, .canvas-status) {
+  background: #101932eb;
+  border-color: #95e9ff47;
+  backdrop-filter: blur(16px);
+  border-radius: 18px;
+}
+[data-theme="aurora"] :is(.chat-tab, .chat-expanded) .chat-content {
+  background: radial-gradient(ellipse at 95% 100%, #2b326a6b, transparent 55%);
+}
+[data-theme="aurora"] :is(.media-node, .frame, .message-editor) { border-radius: 16px; }
+[data-theme="aurora"] :is(.root-folder-icon, .chat-card-icon) {
+  background: linear-gradient(135deg, #24cfd03d, #926cff4a);
+}
+
+/* Synthwave pairs warm highlights with icy controls and a glowing horizon. */
+[data-theme="synth"] :is(.tool-dock, .zoom-controls, .canvas-empty) {
+  border-color: #ca59e498;
+  box-shadow: 0 0 20px #de23ff30, inset 0 0 12px #7821ba35, var(--shadow-lg);
+}
+[data-theme="synth"] :is(.chat-card-icon, .media-node-markdown .media-node-heading > svg, .tool-key, .workspace-tab[data-active="true"] svg) {
+  color: var(--secondary);
+}
+[data-theme="synth"] :is(.brand, .frame-heading, .canvas-empty h1) {
+  font-style: italic;
+  text-shadow: 2px 2px 0 #ee43b255;
+}
+[data-theme="synth"] .chat-tab .chat-content { background: linear-gradient(155deg, #201342, transparent 52%, #361334); }
+[data-theme="synth"] .workspace-tab[data-active="true"]::after {
+  background: linear-gradient(90deg, var(--secondary), var(--accent));
+  box-shadow: 0 -2px 10px #fe48e581;
+}
+[data-theme="synth"] .editor-send:not(.editor-stop) { background: linear-gradient(160deg, #ffe57d, #ff8191 47%, #ff43df 95%); }
+
+/* Terminal typography stays out of long-form messages and editable text. */
+[data-theme="matrix"] :is(.brand, .chat-card-heading, .media-node-heading, .tree-entry, .canvas-empty h1,
+  .frame-heading, .workspace-tab, .chat-tab-heading, .workspace-switcher-trigger, .message-author) {
+  font-family: var(--mono);
+  letter-spacing: -.025em;
+}
+[data-theme="matrix"] :is(.button, .tool-dock, .tool-dock button, .chat-card, .chat-card-heading, .chat-card-icon, .workspace-tab,
+  .media-node, .frame, .canvas-empty, .root-folder, .tree-row, .zoom-controls, .workspace-switcher-trigger, .message-editor, .editor-send) {
+  border-radius: 2px;
+}
+[data-theme="matrix"] .workspace-tab[data-active="true"]::after { box-shadow: 0 -2px 9px var(--accent); }
+[data-theme="matrix"] :is(.canvas-empty h1, .frame-heading)::before { content: '> '; color: var(--accent); }
+[data-theme="matrix"] :is(.brand, .tool-dock button[aria-pressed="true"]) { color: var(--accent); text-shadow: 0 0 8px #95ff5340; }
+[data-theme="matrix"] :is(.tool-dock, .canvas-empty, .chat-selected, .media-node-selected) { border-color: var(--accent); }
+
+:root[data-theme="anime"] {
+  --base: #171028;
+  --canvas: #201339;
+  --canvas-sky: radial-gradient(ellipse at 85% 20%, #5a2385, transparent 53%),
+    radial-gradient(ellipse at 10% 80%, #173c70, transparent 56%);
+  --canvas-grid: #dfabff50;
+  --canvas-edge: #60f7ff;
+  --panel: #221636;
+  --card: #302046;
+  --raised: #3e275d;
+  --hover: #513477;
+  --ink: #fffaff;
+  --content: #f3e7ff;
+  --muted: #dec8ee;
+  --quiet: #b7a5d6;
+  --line: #473461;
+  --line-soft: #3b294f;
+  --line-strong: #674980;
+  --line-active: #dd84eb;
+  --accent: #ff80bd;
+  --accent-hover: #ffabd4;
+  --accent-text: #ffabd7;
+  --accent-ink: #260e28;
+  --accent-wash: #582450;
+  --secondary: #69faee;
+  --positive: #5af5d6;
+  --shadow-color: #12051e8c;
+}
+
+[data-theme="anime"] .app-header {
+  background: linear-gradient(110deg, #261846, #231332 50%, #311443);
+}
+[data-theme="anime"] .brand strong {
+  font-weight: 900;
+  font-style: italic;
+  text-shadow: -2px 2px #dd3d97, 2px -1px #0e8892;
+}
+[data-theme="anime"] :is(.theme-choice[aria-checked="true"], .button.primary) {
+  color: #301735;
+  background: linear-gradient(115deg, #ff90cb, #ffe380);
+  border-color: #fff3f9;
+  box-shadow: 0 2px 0 #f349a9;
+}
+[data-theme="anime"] .theme-motion:enabled {
+  background: var(--secondary);
+  border-radius: 50%;
+  color: #2a143f;
+}
+[data-theme="anime"] .theme-motion:enabled:hover { background: white; }

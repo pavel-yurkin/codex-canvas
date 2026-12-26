@@ -136,9 +136,9 @@ export default function ChatTab({ data, focused, onLocate, scrollPositions }) {
         <MessageSquare size={17} aria-hidden="true" />
         <h2 title={node.title}>{node.title}</h2>
         <div className="chat-header-actions">
-          <button type="button" className="button outline chat-locate" title="Показать карточку на канвасе"
-            aria-label="Показать карточку на канвасе" onClick={() => onLocate(node.id)}>
-            <LocateFixed size={15} /><span>На канвас</span>
+          <button type="button" className="button outline chat-locate" title={node.hidden ? 'Вернуть на канвас' : 'Показать карточку на канвасе'}
+            aria-label={node.hidden ? 'Вернуть на канвас' : 'Показать карточку на канвасе'} onClick={() => onLocate(node.id)}>
+            <LocateFixed size={15} /><span>{node.hidden ? 'Вернуть на канвас' : 'На канвас'}</span>
           </button>
           <ChatRunActions data={data} />
         </div>
