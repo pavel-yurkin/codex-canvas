@@ -1,44 +1,70 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { dancePose } from '../src/anime-dance.js'
+import { setImmediate } from 'node:timers/promises'
+import { playDance } from '../src/anime-dance.js'
 
-const cos = angle => Math.cos(angle * Math.PI / 180)
-const sin = angle => Math.sin(angle * Math.PI / 180)
-
-test('Each dancer keeps a foot planted between jumps throughout the loop', () => {
-  for (const variant of ['aqua', 'pink', 'gold']) {
-    let jumps = 0
-    for (let frame = 0; frame < 384; frame++) {
-      const { sway, bounce, jump, sides } = dancePose(frame / 30, variant)
-      const feet = sides.map(({ thigh, knee }, index) => {
-        const side = index ? 1 : -1
-        const x = sway + side * (20 - 100 * (sin(thigh) + sin(thigh + knee)))
-        const y = 188 + bounce + 100 * (cos(thigh) + cos(thigh + knee))
-        assert.ok(y <= 375.001)
-        return Math.abs(x - side * 56) < .001 && Math.abs(y - 375) < .001
-      })
-      if (jump > .01) {
-        jumps++
-        assert.ok(feet.every(planted => !planted))
-      } else {
-        assert.ok(feet.some(Boolean))
-      }
-    }
-    assert.ok(jumps > 0)
+function stage(t) {
+  const page = new EventTarget()
+  const video = {
+    ownerDocument: page,
+    src: '',
+    paused: true,
+    play() { this.paused = false },
+    pause() { this.paused = true },
   }
+  t.after(() => URL.revokeObjectURL(video.src))
+  function hide(hidden) {
+    page.hidden = hidden
+    page.dispatchEvent(new Event('visibilitychange'))
+  }
+  return { video, hide }
+}
+
+test('Dance playback waits for visibility and reuses the same clip after a pause', async t => {
+  const { video, hide } = stage(t)
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response('clip'))
+  hide(true)
+  const pause = playDance(video, 'stage.mp4')
+  assert.equal(request.mock.callCount(), 0)
+  hide(false)
+  hide(true)
+  hide(false)
+  await setImmediate()
+  assert.equal(video.paused, false)
+  const url = video.src
+  assert.match(url, /^blob:/)
+  hide(true)
+  assert.equal(video.paused, true)
+  hide(false)
+  assert.equal(video.paused, false)
+  pause()
+  hide(true)
+  hide(false)
+  assert.equal(video.paused, true)
+  const stop = playDance(video, 'stage.mp4')
+  assert.equal(video.paused, false)
+  assert.equal(video.src, url)
+  assert.equal(request.mock.callCount(), 1)
+  stop()
 })
 
-test('All three routines loop smoothly after 32 beats', () => {
-  for (const variant of ['aqua', 'pink', 'gold']) {
-    const start = dancePose(0, variant)
-    const end = dancePose(12.8 - .000001, variant)
-    for (const key of ['sway', 'lean', 'bounce', 'nod', 'flare']) {
-      assert.ok(Math.abs(start[key] - end[key]) < .001)
-    }
-    start.sides.forEach((side, i) => {
-      for (const key of ['shoulder', 'elbow', 'wrist', 'thigh', 'knee', 'ankle', 'lock']) {
-        assert.ok(Math.abs(side[key] - end.sides[i][key]) < .01)
-      }
-    })
-  }
+test('Pausing during a load prevents late playback and cancels the request', async t => {
+  const { video } = stage(t)
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response('clip'))
+  const pause = playDance(video, 'stage.mp4')
+  pause()
+  await setImmediate()
+  assert.equal(request.mock.calls[0].arguments[1].signal.aborted, true)
+  assert.equal(video.src, '')
+  assert.equal(video.paused, true)
+})
+
+test('An unavailable clip leaves the poster in place', async t => {
+  const { video } = stage(t)
+  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 404 }))
+  const stop = playDance(video, 'stage.mp4')
+  await setImmediate()
+  assert.equal(video.src, '')
+  assert.equal(video.paused, true)
+  stop()
 })

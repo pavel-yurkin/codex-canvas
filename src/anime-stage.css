@@ -1,66 +1,52 @@
 .anime-stage {
-  inset: 0 0 16px;
+  inset: 0;
   container-type: size;
+  overflow: hidden;
+}
+.anime-stage video {
+  --sides: transparent, black 8% 92%, transparent;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  aspect-ratio: 2;
+  height: min(100cqh, 57cqw);
+  width: auto;
+  max-width: none;
+  opacity: .84;
+  mask-image: linear-gradient(90deg, var(--sides)),
+    linear-gradient(transparent, black 7% 94%, transparent);
+  mask-composite: intersect;
 }
 
-/* Scale to the visible pane above the dock, independently of board zoom. */
-.anime-trio {
-  position: absolute;
-  bottom: 0;
-  right: min(2cqw, 24px);
-  height: min(32cqh, clamp(22cqw, 132px, 29cqw), 230px);
-  aspect-ratio: 1.8;
-  opacity: .64;
+/* Place the two outer performers beside the folder picker and welcome card. */
+:is(.workspace-start, .canvas-panel:has(> .canvas-empty)) .anime-stage video {
+  opacity: .97;
+  --sides: transparent, black 8% 31%, transparent 39% 61%, black 69% 92%, transparent;
 }
-/* Fit beside the centered folder picker or empty-board prompt. */
-.workspace-start .anime-trio,
-.canvas-panel:has(> .canvas-empty) .anime-trio {
-  max-height: max(110px, (48cqw - 224px) / 1.8);
-}
-@container canvas (max-width: 720px) {
-  .canvas-panel:not(:has(.react-flow__minimap)) .anime-trio {
-    top: 0;
-    bottom: auto;
-    height: min(27cqh, 25cqw, 124px);
+
+/* Narrow windows have no room left beside the centered panel. */
+@media (max-width: 760px) {
+  [data-theme="anime"] .start-scroll {
+    padding-block: min(55vw, 38dvh - 24px) 16px;
   }
 }
-.anime-dancer {
-  --skin: #ffdfcf;
-  --blush: #ef7688;
-  --shade: #e69290;
-  --cloth: #392656;
-  position: absolute;
-  height: 91%;
-  width: auto;
-  aspect-ratio: 416 / 558;
-  bottom: 6%;
-  overflow: visible;
-  transform: translateX(-50%);
-  background: radial-gradient(ellipse 50% 42% at 50% 58%, color-mix(in srgb, var(--hair) 21%, transparent), transparent);
+@container (max-width: 760px) {
+  :is(.workspace-start, .canvas-panel:has(> .canvas-empty)) .anime-stage video {
+    top: 0;
+    transform: translateX(-50%);
+    height: min(55cqw, 38cqh);
+    --sides: transparent, black 8% 92%, transparent;
+  }
+  .canvas-panel:has(> .canvas-empty) .anime-stage video {
+    height: min(55cqw, max(125px, 46cqh - 78px));
+  }
 }
-.dancer-aqua {
-  --hair: #38ead8;
-  --hair-light: #cbfff2;
-  --hair-dark: #2374bc;
-  --theme-pop: #ff5dab;
-  left: 18%;
-}
-.dancer-pink {
-  --hair: #ff74b1;
-  --hair-light: #ffd8ee;
-  --hair-dark: #be3987;
-  --theme-pop: #72ffe5;
-  height: 100%;
-  bottom: 0;
-  left: 50%;
-}
-.dancer-gold {
-  --hair: #ffb338;
-  --hair-light: #fff4ad;
-  --hair-dark: #ed5b4b;
-  --theme-pop: #b690ff;
-  --cloth: #58358b;
-  --skin: #f9bc96;
-  --shade: #d57067;
-  left: 82%;
+
+/* In a tall split pane, frame the soloist at full height. */
+@container (aspect-ratio < 1 / 1) {
+  .canvas-panel:not(:has(> .canvas-empty)) .anime-stage video {
+    height: min(100cqh, 143cqw);
+    --sides: transparent 32%, black 39% 61%, transparent 68%;
+  }
 }

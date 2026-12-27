@@ -1,70 +1,36 @@
-// One 32-count routine at 150 BPM. Angles are measured outwards from vertical,
-// in each side's local coordinates, so the two backing dancers can mirror it.
-const reach = [135, 157];
-const point = [92, 102];
-const cheer = [74, 175];
-const flex = [42, 166];
-const low = [24, 6];
-const wing = [63, 23];
-const hip = [39, -51];
-const heart = [7, -119];
-const arms = [
-  [reach, hip], [flex, hip], [reach, low], [cheer, flex],
-  [hip, reach], [hip, flex], [low, reach], [cheer, cheer],
-  [point, point], [wing, wing], [point, cheer], [flex, flex],
-  [cheer, point], [low, point], [hip, hip], [low, low],
-  [reach, reach], [flex, flex], [reach, reach], [wing, wing],
-  [point, hip], [hip, point], [heart, heart], [hip, hip],
-  [flex, cheer], [cheer, flex], [flex, cheer], [cheer, flex],
-  [reach, point], [point, reach], [low, low], [reach, reach],
-];
+// A manual pause keeps the current frame and URL until the stage unmounts.
+export function playDance(video, movie) {
+  const page = video.ownerDocument;
+  const controller = new AbortController();
+  const { signal } = controller;
+  let loading = false;
 
-const radians = Math.PI / 180;
-const swing = beats => Math.sin(beats * Math.PI);
-const mix = (a, b, weight) => a + (b - a) * weight;
+  async function sync() {
+    if (page.hidden) return video.pause();
+    if (loading) return;
+    try {
+      if (!video.src) {
+        loading = true;
+        // The local server sends whole files. Using a typed blob allows
+        // WebKit to seek and loop without requesting HTTP byte ranges.
+        const response = await fetch(movie, { signal });
+        if (!response.ok) return;
+        const clip = await response.blob();
+        if (signal.aborted) return;
+        video.src = URL.createObjectURL(clip.slice(0, clip.size, 'video/mp4'));
+      }
+      if (!page.hidden) await video.play();
+    } catch {
+      // Aborted loads and blocked playback leave the still frame visible.
+    } finally {
+      loading = false;
+    }
+  }
 
-function arm(count, side, mirror) {
-  const index = side * mirror < 0 ? 0 : 1;
-  const from = arms[Math.floor(count)][index];
-  const to = arms[(Math.floor(count) + 1) % arms.length][index];
-  const weight = (1 - Math.cos((count % 1) * Math.PI)) / 2;
-  const upper = mix(from[0], to[0], weight) + swing(count * 2) * 7;
-  const forearm = mix(from[1], to[1], weight) + swing(count * 2 - .25) * 10;
-  return { shoulder: -upper, elbow: upper - forearm, wrist: swing(count * 2 + side * .25) * 13 };
-}
-
-// Solve both 100-unit leg segments from the planted foot back to the hip.
-function leg(count, side, mirror, sway, bounce, jump) {
-  const kicking = Math.max(0, -side * mirror * swing(count));
-  const step = kicking ** 2;
-  const kick = step * (count >= 8 && count < 16 ? 1 : .22);
-  const x = 56 + kick * 74 + jump * 18;
-  const y = 375 - step * 25 - kick * 34 - jump * 62;
-  const dx = x - 20 - side * sway;
-  const dy = y - 188 - bounce;
-  const axis = -Math.atan2(dx, dy) / radians;
-  const bend = Math.acos(Math.min(1, Math.hypot(dx, dy) / 200)) / radians;
-  return { thigh: axis - bend, knee: 2 * bend, ankle: kick * -27 + jump * 22 - axis - bend };
-}
-
-export function dancePose(seconds, dancer) {
-  const lead = dancer === 'pink';
-  const mirror = dancer === 'aqua' ? -1 : 1;
-  const count = (seconds * 2.5 + (lead ? 0 : .18)) % arms.length;
-  const pulse = Math.cos(count * 2 * Math.PI);
-  const sway = mirror * 24 * swing(count);
-  const jump = count % 8 >= 7 ? swing(count % 1) : 0;
-  const bounce = -6 + pulse * 2.5 - jump * 41;
-  const lean = mirror * (7 * swing(count - .16) + 4 * swing(count * .5));
-  const nod = -lean * .84 + mirror * 8 * swing(count - .48);
-  const hair = mirror * 10 * swing(count - .67);
-  const blink = (count + (dancer === 'gold' ? 1.5 : 0)) % 6 < .22 && count > 1;
-  const wink = count > 5 && count < 5.85 || count > 21.6 && count < 22.7;
-  const sides = [-1, 1].map(side => ({
-    ...leg(count, side, mirror, sway, bounce, jump),
-    ...arm(count, side, mirror),
-    lock: (hair + side * (pulse * 4 + jump * 13)) * (dancer === 'gold' ? .28 : 1),
-    closed: blink || (wink && side === mirror),
-  }));
-  return { sway, bounce, jump, lean, nod, sides, flare: -lean * .65 + hair * .25 };
+  page.addEventListener('visibilitychange', sync, { signal });
+  sync();
+  return () => {
+    controller.abort();
+    video.pause();
+  };
 }
