@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import WorkspaceView from './WorkspaceView.jsx';
 import { CANVAS_TAB_ID } from './workspace-tabs.js';
 
@@ -8,7 +8,7 @@ export default function WorkspacePanes({ workspace, dispatch, title, items, edit
   renderChat, onPick, disabled }) {
   const { focusedPane, panes, ratio, closed, pinned } = workspace;
   const { requestClose, renderDocument, isDirty, isSaving } = editor;
-  const byId = new Map(items.map(item => [item.id, item]));
+  const byId = useMemo(() => new Map(items.map(item => [item.id, item])), [items]);
 
   useEffect(() => {
     if (disabled) return;

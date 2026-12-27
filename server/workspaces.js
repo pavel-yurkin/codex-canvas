@@ -230,7 +230,7 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
     }
   }
 
-  function open(id, { createLegacy = true } = {}) {
+  function lookup(id, createLegacy) {
     let workspace = boards.get(id)
     if (!workspace && id === legacy.id && createLegacy) {
       if (!legacy.info) {
@@ -245,6 +245,11 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
     if (!workspace) throw problem(404, 'Папка не найдена.')
     checkIdentity(workspace.root, workspace.info)
     if (workspace.registration) checkIdentity(workspace.registration, workspace.registrationInfo)
+    return workspace
+  }
+
+  function open(id, { createLegacy = true } = {}) {
+    const workspace = lookup(id, createLegacy)
     workspace.board ??= openFolderBoard(workspace)
     if (workspace === legacy) boards.set(id, workspace)
     return workspace
@@ -430,6 +435,7 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
 
   return {
     legacyRoot: root,
+    rootFor: id => lookup(id, false).root,
     list: () => Array.from(boards.values(), info), create, open, attach, trash, trashFile, addWorkspaceLink, privateRoots,
   }
 }

@@ -1,3 +1,4 @@
+import { createContext, useContext } from 'react';
 import Markdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import ChatImage, { canvasImagePath, canvasImageUrl } from './ChatImage.jsx';
@@ -6,6 +7,15 @@ import { isMarkdownFileLink, parseWikiLink } from './note-links.js';
 const localImageExtension = /\.(?:png|jpe?g|gif|webp|avif|bmp)(?:[?#].*)?$/i;
 const wikiLinks = /\[\[[^\[\]\r\n]+\]\]/gu;
 const linkContainers = new Set(['link', 'linkReference']);
+
+// Files can appear or change while the Markdown stays the same. Refresh only
+// the embedded images, even when the preview or message is memoized.
+export const MarkdownImageRevision = createContext(0);
+
+function MarkdownImage(props) {
+  const revision = useContext(MarkdownImageRevision);
+  return <ChatImage key={revision} {...props} />;
+}
 
 function isEscaped(text, position) {
   let start = position;
@@ -74,10 +84,10 @@ export default function BoardMarkdown({ children, chatId, markdownId, onOpenNote
       if (key === 'src' || localImageExtension.test(url)) return canvasImageUrl(collection, imageId, url);
       return defaultUrlTransform(url);
     }} components={{
-      img: ({ src, alt }) => <ChatImage src={src} alt={alt} linked={false} />,
+      img: ({ src, alt }) => <MarkdownImage src={src} alt={alt} linked={false} />,
       a: ({ node, href, children: label, ...props }) => {
         if (href?.startsWith(localImagePrefix)) {
-          return <ChatImage src={href} alt={typeof label === 'string' ? label : undefined} />;
+          return <MarkdownImage src={href} alt={typeof label === 'string' ? label : undefined} />;
         }
         const wikiReference = node?.properties?.dataCanvasNoteReference;
         const reference = onOpenNote && (wikiReference ?? (href && isMarkdownFileLink(href) ? href : null));

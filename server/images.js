@@ -41,6 +41,47 @@ function rasterType(data) {
   return null
 }
 
+// A cached result may contain a full base64 image. Release it after the
+// existing freshness window even if the user never opens another chat.
+export function createGeneratedImageCache(codex) {
+  const entries = new Map()
+  const ttl = 20_000
+
+  function remove(key) {
+    clearTimeout(entries.get(key)?.timer)
+    entries.delete(key)
+  }
+
+  async function get(workspaceId, threadId) {
+    if (!threadId) return []
+    const key = `${workspaceId}:${threadId}`
+    const previous = entries.get(key)
+    if (previous?.expires > Date.now()) return previous.items
+    if (previous) remove(key)
+    const items = codex.listGeneratedImages(threadId).then(results => {
+      let remaining = maxGeneratedResultLength
+      return results.flatMap(({ id, savedPath, result }) => {
+        const source = typeof savedPath === 'string' ? savedPath : null
+        const material = typeof result === 'string' && result.length <= remaining ? result : null
+        remaining -= material?.length ?? 0
+        return source || material ? [{ id, savedPath: source, result: material }] : []
+      })
+    })
+    const timer = setTimeout(() => entries.delete(key), ttl)
+    timer.unref()
+    entries.set(key, { expires: Date.now() + ttl, items, timer })
+    if (entries.size > 3) remove(entries.keys().next().value)
+    try {
+      return await items
+    } catch (error) {
+      if (entries.get(key)?.items === items) remove(key)
+      throw error
+    }
+  }
+
+  return { get, delete: (workspaceId, threadId) => remove(`${workspaceId}:${threadId}`) }
+}
+
 export function decodeGeneratedRaster(result) {
   if (typeof result !== 'string' || !result || result.length > maxGeneratedResultLength || result.length % 4) {
     return null

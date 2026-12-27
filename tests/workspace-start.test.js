@@ -16,8 +16,7 @@ async function fixture(t) {
   return { temp, vault: join(temp, 'vault'), storage: join(temp, 'boards') }
 }
 
-test('health and folder selection do not initialize the legacy board', async t => {
-  const { temp, vault, storage } = await fixture(t)
+async function start(t, { temp, vault, storage }) {
   const server = spawn(process.execPath, [fileURLToPath(new URL('../server/index.js', import.meta.url))], {
     env: { ...process.env, PORT: '0', CANVAS_VAULT_DIR: vault, CANVAS_WORKSPACES_DIR: storage,
       CODEX_HOME: temp, CANVAS_CODEX_BIN: join(temp, 'no-codex') },
@@ -35,6 +34,28 @@ test('health and folder selection do not initialize the legacy board', async t =
     return response.json()
   }
 
+  return request
+}
+
+test('scoped health checks verify the directory without creating its board', async t => {
+  const paths = await fixture(t)
+  const id = 'a5995642-145e-4369-b046-6f7a195a0d52'
+  const folder = join(paths.storage, 'New')
+  const marker = '.codex-canvas-workspace.json'
+  await mkdir(folder, { recursive: true })
+  await writeFile(join(folder, marker), JSON.stringify({ id, version: 1 }))
+  const request = await start(t, paths)
+  await request('workspaces/default/health', undefined, 404)
+  await request('workspaces/missing/health', undefined, 404)
+  assert.deepEqual(await request(`workspaces/${id}/health`), { app: 'codex-canvas', root: await realpath(folder) })
+  assert.deepEqual(await readdir(folder), [marker])
+  assert.deepEqual((await request(`workspaces/${id}/board`)).nodes, [])
+  assert.deepEqual((await readdir(folder)).sort(), [marker, stateFileName])
+})
+
+test('health and folder selection do not initialize the legacy board', async t => {
+  const { temp, vault, storage } = await fixture(t)
+  const request = await start(t, { temp, vault, storage })
   const root = join(await realpath(temp), 'vault')
   assert.deepEqual(await request('health'), { app: 'codex-canvas', root })
   assert.deepEqual(await request('workspaces'), { workspaces: [] })

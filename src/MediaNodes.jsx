@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Handle, Position, useStore } from '@xyflow/react';
 import { ArrowUpRight, Check, File, FileText, Folder, Image, LayoutDashboard, Palette, Pencil, StickyNote, Unlink2 } from 'lucide-react';
 import { NoteOverview, useArtifact } from './ArtifactPreview.jsx';
+import { MarkdownImageRevision } from './BoardMarkdown.jsx';
 import ChatImage, { canvasImagePath } from './ChatImage.jsx';
 import { colorLabel } from './CanvasColorPalette.jsx';
 import { notePreview } from './note-preview.js';
@@ -326,7 +327,7 @@ export function MarkdownNode({ data, selected }) {
     return inViewport ? 'preview' : 'card';
   });
   const showPreview = detail === 'preview';
-  const { artifact, error } = useArtifact(node.id, true, node.path + ':' + markdownRevision, showPreview);
+  const { artifact, error, imageRevision } = useArtifact(node.id, true, node.path + ':' + markdownRevision, showPreview);
   const { heading: previewHeading, markdown } = useMemo(() => notePreview(artifact?.markdown ?? null), [artifact?.markdown]);
   const heading = showPreview && artifact ? previewHeading : overviewHeading ?? previewHeading;
   const title = heading || node.title;
@@ -343,7 +344,11 @@ export function MarkdownNode({ data, selected }) {
       className={detail === 'title' ? 'note-title-only' : undefined}
       label={label}
       headingTitle={<strong title={heading && heading !== node.title ? heading + '\n' + node.title : node.title}>{title}</strong>}>
-      {showPreview && <NoteOverview id={node.id} markdown={markdown} error={error} heading={heading} openNote={openNote} />}
+      {showPreview && (
+        <MarkdownImageRevision.Provider value={imageRevision}>
+          <NoteOverview id={node.id} markdown={markdown} error={error} heading={heading} openNote={openNote} />
+        </MarkdownImageRevision.Provider>
+      )}
     </MediaCard>
   );
 }

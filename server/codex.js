@@ -512,6 +512,7 @@ export function createCodexBridge({ binary = process.env.CANVAS_CODEX_BIN || 'co
   let server
   const active = new Set()
   const planThreads = new Set()
+  const pendingForks = new Map()
   function connectionForRequest() {
     if (!server || server.closed) server = openServer(binary)
     return server
@@ -536,6 +537,50 @@ export function createCodexBridge({ binary = process.env.CANVAS_CODEX_BIN || 'co
       await connection.ready
       const { thread } = await connection.request('thread/read', { threadId })
       return thread
+    },
+    async forkThread({ threadId, folder, title, hasThread }) {
+      if (!threadId) throw new Error('В чате пока нет переписки Codex.')
+      if (active.has(threadId)) throw Object.assign(new Error('В этом чате уже выполняется запрос.'), { status: 409 })
+      active.add(threadId)
+      try {
+        const connection = connectionForRequest()
+        await connection.ready
+        const { thread: source } = await connection.request('thread/read', { threadId })
+        if (source?.id !== threadId) throw new Error('Не удалось найти исходный чат Codex.')
+        if (source.status?.type === 'active') {
+          throw Object.assign(new Error('Codex уже выполняет запрос в этом чате.'), { status: 409 })
+        }
+        // Keep the entire persisted history in Codex. The board already has
+        // the transcript, and a fork must wait for the user's next message.
+        const { thread } = await connection.request('thread/fork', {
+          threadId, cwd: folder, developerInstructions: instructions,
+          approvalPolicy: 'never', sandbox: 'read-only',
+          ephemeral: false, excludeTurns: true, deferGoalContinuation: true,
+        })
+        if (typeof thread?.id !== 'string' || !thread.id.trim() || thread.id === threadId || thread.ephemeral
+          || pendingForks.has(thread.id) || hasThread?.(thread.id)) {
+          throw new Error('Codex не создал отдельную ветку чата.')
+        }
+        const id = thread.id
+        if (title) await connection.request('thread/name/set', { threadId: id, name: title }).catch(() => {})
+        pendingForks.set(id, connection)
+        return id
+      } finally {
+        active.delete(threadId)
+      }
+    },
+    commitFork(threadId) {
+      const connection = pendingForks.get(threadId)
+      pendingForks.delete(threadId)
+      // Avoid racing an unload with thread/archive if the board write fails.
+      connection?.request('thread/unsubscribe', { threadId }).catch(() => {})
+    },
+    async discardFork(threadId) {
+      // Only a new, uncommitted fork may be archived on a failed board write.
+      if (!pendingForks.delete(threadId)) return
+      const connection = connectionForRequest()
+      await connection.ready
+      await connection.request('thread/archive', { threadId })
     },
     async readThreadMessages(thread) {
       const connection = connectionForRequest()

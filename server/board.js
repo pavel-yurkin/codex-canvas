@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   appendFileSync,
   closeSync,
+  constants,
+  copyFileSync,
   fstatSync,
   ftruncateSync,
   linkSync,
@@ -22,7 +24,7 @@ import { workspacePageURL } from '../src/workspace-api.js';
 import {
   decodeMarkdown, isProjectSegment, maxMarkdownBytes, readMarkdownFile, vaultMarkdownPath, vaultMarkdownPrefix, vaultPathKey, workspaceIdPattern,
 } from './canvas-items.js';
-import { containingFolder, fitFolderFrame, folderEntries, inside, overlaps, pathKey, placeFolderEntries } from './folder-layout.js';
+import { chatForkPosition, containingFolder, fitFolderFrame, folderEntries, inside, overlaps, pathKey, placeFolderEntries } from './folder-layout.js';
 
 export const stateFileName = '.codex-canvas.json';
 const geometryKeys = ['x', 'y', 'width', 'height'];
@@ -131,8 +133,13 @@ function markdownImage({ name, path: relativePath }) {
   return `![${alt}](${link})`;
 }
 
+function transcriptEntry({ role, text, images = [] }) {
+  const content = [text, ...images.map(markdownImage)].filter(Boolean).join('\n\n');
+  return `\n## ${role === 'user' ? 'Вы' : 'Codex'}\n\n${content}\n`;
+}
+
 function threadTranscript(messages) {
-  return '# Переписка\n' + messages.map(({ role, text }) => `\n## ${role === 'user' ? 'Вы' : 'Codex'}\n\n${text}\n`).join('');
+  return '# Переписка\n' + messages.map(transcriptEntry).join('');
 }
 
 function parseCanvasState(content) {
@@ -174,8 +181,17 @@ export function createBoard(directory, { initialState, createDirectory = true } 
   }
   let state = parseCanvasState(readFileSync(statePath, 'utf8'));
 
-  function get() {
-    return { root, ...structuredClone(state) };
+  function get({ includeMessages = true } = {}) {
+    // Drop transcripts before cloning for readers that only need the graph and files.
+    const snapshot = includeMessages ? state : {
+      ...state,
+      nodes: state.nodes.map(node => {
+        if (node.kind !== 'chat') return node;
+        const { messages, ...metadata } = node;
+        return metadata;
+      }),
+    };
+    return { root, ...structuredClone(snapshot) };
   }
 
   function commit(next) {
@@ -550,16 +566,20 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     return forgetNodes(removed);
   }
 
+  function newTranscriptPath(node) {
+    const folder = chatFolder(node);
+    expectPath(folder, true);
+    const reservedPaths = new Set(state.nodes.flatMap(item => [pathKey(root, item.path), pathKey(root, item.artifactPath)]));
+    return availablePath(folder, node.title, 'chat', undefined, '', undefined, reservedPaths);
+  }
+
   function hydrateThread(id, messages) {
     const node = requireChat(id);
     if (!node.deferredHistory) return structuredClone(node);
     if (!Array.isArray(messages)) throw problem(400, 'Не удалось прочитать историю чата.');
     const history = messages.filter(message => ['user', 'assistant'].includes(message?.role) && typeof message.text === 'string')
       .map(({ role, text }) => ({ role, text }));
-    const folder = chatFolder(node);
-    expectPath(folder, true);
-    const reservedPaths = new Set(state.nodes.flatMap(item => [pathKey(root, item.path), pathKey(root, item.artifactPath)]));
-    const relativePath = availablePath(folder, node.title, 'chat', undefined, '', undefined, reservedPaths);
+    const relativePath = newTranscriptPath(node);
     const destination = absolute(relativePath);
     const updated = { ...node, path: relativePath, messages: history };
     delete updated.deferredHistory;
@@ -576,6 +596,98 @@ export function createBoard(directory, { initialState, createDirectory = true } 
 
   function chatFolder(node) {
     return node.workingDirectory ?? parentFolder(node.parentId);
+  }
+
+  function forkSource(id) {
+    const source = requireChat(id);
+    if (source.archived) throw problem(409, 'Сначала верни чат из архива.');
+    if (source.deferredHistory) throw problem(409, 'Сначала открой историю чата.');
+    if (!source.threadId && source.messages.length) throw problem(409, 'У чата нет связанной сессии Codex.');
+    expectPath(chatFolder(source), true);
+    expectPath(source.path, false);
+    for (const message of source.messages) {
+      if (message.images) readChatImages(source, message.images);
+    }
+    return source;
+  }
+
+  function checkChatFork(id) {
+    const source = forkSource(id);
+    const titles = new Set(state.nodes.filter(node => node.parentId === source.parentId).map(node => node.title));
+    const base = Array.from(source.title);
+    for (let i = 1; ; i++) {
+      const suffix = i === 1 ? ' · копия' : ' · копия ' + i;
+      const title = base.slice(0, 100 - suffix.length).join('').trimEnd() + suffix;
+      if (!titles.has(title)) return title;
+    }
+  }
+
+  function forkChat(id, { threadId, title }) {
+    // The source folder or an attachment may have changed while Codex was forking.
+    const source = forkSource(id);
+    if (source.threadId || threadId !== undefined) {
+      if (typeof threadId !== 'string' || !threadId.trim() || state.nodes.some(item => item.threadId === threadId)) {
+        throw problem(409, 'Не удалось получить отдельную сессию Codex для нового чата.');
+      }
+    }
+    const position = chatForkPosition(source, state.nodes);
+    const node = { ...structuredClone(source), id: randomUUID(), title: readTitle(title), ...readGeometry(position, source) };
+    if (threadId) node.threadId = threadId;
+    delete node.hidden;
+    clearArtifactMetadata(node);
+    node.path = newTranscriptPath(node);
+
+    const nodes = [...state.nodes, node];
+    const frames = [];
+    for (let child = node; child.parentId;) {
+      const index = nodes.findIndex(item => item.id === child.parentId);
+      const parent = nodes[index];
+      if (parent?.kind !== 'frame' || frames.some(item => item.id === parent.id)) break;
+      child = fitFolderFrame(parent, [child]);
+      if (child === parent) break;
+      nodes[index] = child;
+      frames.push(child);
+    }
+    const edges = [];
+    for (const edge of state.edges) {
+      if (edge.target === id && edge.source !== id) edges.push({ ...edge, id: randomUUID(), target: node.id });
+    }
+
+    const createdFiles = new Set();
+    const createdFolders = [];
+    try {
+      const folder = absolute(imageFolder(node));
+      for (const message of node.messages) {
+        for (const image of message.images ?? []) {
+          if (!createdFolders.length) {
+            mkdirSync(folder, { mode: 0o700 });
+            createdFolders.push(folder);
+          }
+          const filename = path.basename(image.path);
+          const destination = path.join(folder, filename);
+          if (!createdFiles.has(destination)) {
+            const original = absolute(path.join(imageFolder(source), filename));
+            copyFileSync(original, destination, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+            createdFiles.add(destination);
+          }
+          image.path = `${path.basename(folder)}/${filename}`;
+        }
+      }
+      const destination = absolute(node.path);
+      const transcript = openSync(destination, 'wx', 0o600);
+      createdFiles.add(destination);
+      try {
+        writeFileSync(transcript, threadTranscript(node.messages));
+      } finally {
+        closeSync(transcript);
+      }
+      commit({ ...state, nodes, edges: [...state.edges, ...edges] });
+    } catch (error) {
+      for (const file of createdFiles) unlinkSync(file);
+      cleanFolders(createdFolders);
+      throw error;
+    }
+    return structuredClone({ node, edges, frames });
   }
 
   function findArtifact(node) {
@@ -604,7 +716,7 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     return archive;
   }
 
-  function cleanArchiveFolders(created) {
+  function cleanFolders(created) {
     for (const folder of created.reverse()) {
       try {
         rmdirSync(folder);
@@ -693,7 +805,7 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     } catch (error) {
       if (summaryWritten) unlinkSync(summary);
       undoMoves(completed);
-      cleanArchiveFolders(created);
+      cleanFolders(created);
       throw error;
     } finally {
       if (temporaryFile && statIfExists(temporaryFile)) unlinkSync(temporaryFile);
@@ -823,7 +935,7 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     } catch (error) {
       if (textFile) replaceFile(textFile, previousText);
       undoMoves(completed);
-      cleanArchiveFolders(created);
+      cleanFolders(created);
       throw error;
     }
     return structuredClone(updated);
@@ -844,13 +956,11 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     if (attachments.length) entry.images = attachments;
     const updated = { ...node, messages: [...node.messages, entry] };
     const nodes = state.nodes.map((item) => item.id === id ? updated : item);
-    const content = [text, ...attachments.map(markdownImage)].filter(Boolean).join('\n\n');
     const note = openSync(expectPath(node.path, false), 'a');
     try {
       const { size } = fstatSync(note);
       try {
-        const author = role === 'user' ? 'Вы' : 'Codex';
-        appendFileSync(note, `\n## ${author}\n\n${content}\n`, 'utf8');
+        appendFileSync(note, transcriptEntry(entry), 'utf8');
         commit({ ...state, nodes });
       } catch (error) {
         ftruncateSync(note, size);
@@ -976,10 +1086,11 @@ export function createBoard(directory, { initialState, createDirectory = true } 
   }
 
   return {
-    get, create, syncFolder, hydrateThread, update, setNodeColors, setNodeVisibility, setEdges, appendMessage, archiveChat, getArtifact,
+    get, create, syncFolder, hydrateThread, checkChatFork, forkChat, update, setNodeColors, setNodeVisibility, setEdges, appendMessage, archiveChat, getArtifact,
     exportCanvas, getChatImageFolder, getCanvasFile, getReferencePath, getFolderPath, forgetFolder, getTrashFilePath, forgetFile, removeWorkspaceLink,
     getMarkdown, saveMarkdown, getMarkdownFile: getEditableMarkdownFile,
     getNode: (id) => structuredClone(requireNode(id)),
+    hasThread: (threadId) => state.nodes.some(node => node.kind === 'chat' && node.threadId === threadId),
     getChatFolder: (id) => expectPath(chatFolder(requireChat(id)), true),
     getChatTranscriptFolder: (id) => {
       const node = requireChat(id);

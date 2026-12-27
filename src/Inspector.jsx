@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { ArchiveRestore, ArrowUpRight, ChevronRight, EyeOff, File, FileText, Folder,
   FolderOpen, Image, LayoutDashboard, MessageSquare, Pencil, Plus, RefreshCw, StickyNote, X } from 'lucide-react';
 import { CardRemovalActions, isContextMenuKey } from './CanvasContextMenu.jsx';
@@ -215,7 +215,7 @@ function FolderNavigator({ board, notes, history, openChat, refresh, ...tree }) 
   );
 }
 
-export default function Inspector({ board, title, node, run, visible, close, closeNavigator, open,
+export default memo(function Inspector({ board, title, node, run, visible, close, closeNavigator, open,
   onOpenMarkdown, onContextMenu, onOpenFolder, onVisibility, onTrashFile, onRemove, create, reveal, rename, reopen, folder }) {
   const [collapsed, setCollapsed] = useState(() => readCollapsedFolders(board.root));
   const childrenByParent = useMemo(() => {
@@ -337,4 +337,4 @@ export default function Inspector({ board, title, node, run, visible, close, clo
       )}
     </aside>
   );
-}
+});

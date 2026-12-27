@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { Bold, Check, ChevronRight, Code, FileText, Heading2, Italic, Link2, List,
-  LoaderCircle, Quote, Save } from 'lucide-react';
+  LoaderCircle, Quote, Save, Table2 } from 'lucide-react';
 import { formatSelection } from './MessageEditor.jsx';
 import { api } from './board.js';
 import { createMarkdownAutosave, hasChanges } from './markdown-autosave.js';
@@ -142,6 +142,11 @@ function MarkdownDocument({ document, entry, noteLinks, backlinks, backlinksStat
               <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
             </button>
           ))}
+          <button type="button" className="md-editor-tool" title="Вставить таблицу" aria-label="Вставить таблицу"
+            disabled={!ready || entry.loading} onMouseDown={event => event.preventDefault()}
+            onClick={() => editor.current?.insertTable()}>
+            <Table2 size={16} strokeWidth={1.8} aria-hidden="true" />
+          </button>
         </div>
         <button type="button" className="button outline md-editor-markup" aria-label="Разметка" aria-pressed={raw}
           title={raw ? 'Показать живое форматирование' : 'Показать всю разметку'}

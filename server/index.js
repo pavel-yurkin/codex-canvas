@@ -14,7 +14,7 @@ import { collectLinkedContext } from './chat-context.js'
 import { collectMarkdownLinks } from './markdown-links.js'
 import { createWorkspaceRegistry } from './workspaces.js'
 import {
-  decodeGeneratedRaster, imageRequestAllowance, maxGeneratedResultLength,
+  createGeneratedImageCache, decodeGeneratedRaster, imageRequestAllowance,
   parseImageUploads, readLocalImage, removeImageUploads, saveImageUploads,
 } from './images.js'
 
@@ -24,10 +24,9 @@ const buildRoot = fileURLToPath(new URL('../dist', import.meta.url))
 const workspaces = createWorkspaceRegistry(vaultRoot, resolve(process.env.CANVAS_WORKSPACES_DIR ?? `${vaultRoot}-boards`))
 const codex = createCodexBridge()
 const hydratingChats = new WeakMap()
+const catalogWrites = new WeakMap()
 const codexHome = resolve(process.env.CODEX_HOME ?? resolve(homedir(), '.codex'))
-const generatedCache = new Map()
-const generatedCacheTTL = 20_000
-const generatedCacheLimit = 3
+const generatedCache = createGeneratedImageCache(codex)
 const openFinder = promisify(execFile)
 const maxBodySize = 512 * 1024
 const maxMarkdownBodySize = maxBodySize + 6 * maxMarkdownBytes
@@ -148,7 +147,8 @@ function updateNode({ board, running }, id, input) {
   return board.update(id, patch)
 }
 
-async function sendChat(req, res, id, { board, running, id: workspaceId }) {
+async function sendChat(req, res, id, workspace) {
+  const { board, root, running, id: workspaceId } = workspace
   const { text = '', images = [], model, effort, serviceTier, approvalPolicy = 'never', mode = 'default' } = await readJson(
     req, maxBodySize + imageRequestAllowance,
   )
@@ -201,11 +201,10 @@ async function sendChat(req, res, id, { board, running, id: workspaceId }) {
       }
       turnModel = selected.model || selected.id
     }
-    await hydrateProjectChat(board, id)
+    await hydrateProjectChat(workspace, id)
     const folder = board.getChatFolder(id)
     const context = await collectLinkedContext(board, id, folder, uploads, async node => {
       const thread = await codex.readThread(node.threadId)
-      const root = board.get().root
       const chat = await projectChat(root, thread, workspaces.privateRoots(root))
       if (!chat || chat.folder !== node.workingDirectory) throw new HttpError(404, 'Связанный чат недоступен.')
       return codex.readThreadMessages(thread)
@@ -260,7 +259,7 @@ async function sendChat(req, res, id, { board, running, id: workspaceId }) {
     }
   } finally {
     if (!saved) await removeImageUploads(attachments)
-    if (threadId) generatedCache.delete(`${workspaceId}:${threadId}`)
+    if (threadId) generatedCache.delete(workspaceId, threadId)
     running.delete(id)
     if (res.headersSent && !res.destroyed) {
       res.end()
@@ -280,35 +279,8 @@ function sendImage(res, { bytes, type }) {
   res.end(bytes)
 }
 
-async function generatedItems(workspaceId, threadId) {
-  if (!threadId) return []
-  const key = `${workspaceId}:${threadId}`
-  const previous = generatedCache.get(key)
-  if (previous?.expires > Date.now()) return previous.items
-  const items = codex.listGeneratedImages(threadId).then(results => {
-    let remaining = maxGeneratedResultLength
-    return results.flatMap(({ id, savedPath, result }) => {
-      const source = typeof savedPath === 'string' ? savedPath : null
-      const material = typeof result === 'string' && result.length <= remaining ? result : null
-      remaining -= material?.length ?? 0
-      return source || material ? [{ id, savedPath: source, result: material }] : []
-    })
-  })
-  generatedCache.delete(key)
-  generatedCache.set(key, { expires: Date.now() + generatedCacheTTL, items })
-  if (generatedCache.size > generatedCacheLimit) {
-    generatedCache.delete(generatedCache.keys().next().value)
-  }
-  try {
-    return await items
-  } catch (error) {
-    if (generatedCache.get(key)?.items === items) generatedCache.delete(key)
-    throw error
-  }
-}
-
 async function sendGeneratedImage(res, workspaceId, threadId, id) {
-  const image = (await generatedItems(workspaceId, threadId)).find(item => item.id === id)
+  const image = (await generatedCache.get(workspaceId, threadId)).find(item => item.id === id)
   if (!image) throw new HttpError(404, 'Изображение Codex не найдено.')
   const file = image.savedPath && await realpath(codexHome)
     .then(async home => {
@@ -341,13 +313,59 @@ function validateQuestionAnswers(answers) {
   return result
 }
 
-async function convertChat(req, res, id, { board, running }) {
+// A persistent fork can appear in thread/list before its Orbis card is
+// committed. Don't let a folder refresh import a second card in that gap.
+async function withThreadCatalog(board, operation) {
+  const previous = catalogWrites.get(board) ?? Promise.resolve()
+  const task = previous.then(operation)
+  const settled = task.catch(() => {})
+  catalogWrites.set(board, settled)
+  try {
+    return await task
+  } finally {
+    if (catalogWrites.get(board) === settled) catalogWrites.delete(board)
+  }
+}
+
+async function forkChat(req, res, id, workspace) {
+  const { board, running } = workspace
+  await readJson(req)
+  const original = getChat(board, id)
+  if (original.archived) throw new HttpError(409, 'Сначала верни чат в работу.')
+  requireIdleChat(running, id)
+  running.add(id)
+  try {
+    const result = await withThreadCatalog(board, async () => {
+      const source = await hydrateProjectChat(workspace, id)
+      const title = board.checkChatFork(id)
+      const threadId = source.threadId
+        ? await codex.forkThread({ threadId: source.threadId, folder: board.getChatFolder(id), title, hasThread: board.hasThread })
+        : undefined
+      let fork
+      try {
+        fork = board.forkChat(id, { title, threadId })
+      } catch (error) {
+        if (threadId) await codex.discardFork(threadId)
+        throw error
+      }
+      if (threadId) codex.commitFork(threadId)
+      if (original.deferredHistory) fork.source = board.getNode(id)
+      return fork
+    })
+    if (!res.destroyed) sendJson(res, 201, result)
+  } finally {
+    running.delete(id)
+  }
+}
+
+async function convertChat(req, res, id, workspace) {
+  const { board, running } = workspace
   await readJson(req)
   getChat(board, id)
   requireIdleChat(running, id)
   running.add(id)
   try {
-    const chat = await hydrateProjectChat(board, id)
+    const chat = await hydrateProjectChat(workspace, id)
     if (chat.messages.length === 0) {
       throw new HttpError(400, 'Отправь хотя бы одно сообщение, чтобы создать Markdown-заметку.')
     }
@@ -429,13 +447,17 @@ function pathWithin(root, path) {
   return !isAbsolute(inside) && inside !== '..' && !inside.startsWith(`..${sep}`)
 }
 
-async function projectChat(root, thread, excludedRoots) {
+async function projectChat(root, thread, excludedRoots, directories) {
   if (typeof thread.id !== 'string' || !/^[\w-]{1,128}$/u.test(thread.id)
     || typeof thread.cwd !== 'string' || !isAbsolute(thread.cwd)) return null
-  const actual = await finderPath(root, thread.cwd).catch(error => {
-    if ([403, 404].includes(error.status) || ['EACCES', 'EPERM', 'ELOOP'].includes(error.code)) return null
-    throw error
-  })
+  let actual = directories?.get(thread.cwd)
+  if (actual === undefined) {
+    actual = await finderPath(root, thread.cwd).catch(error => {
+      if ([403, 404].includes(error.status) || ['EACCES', 'EPERM', 'ELOOP'].includes(error.code)) return null
+      throw error
+    })
+    directories?.set(thread.cwd, actual)
+  }
   if (!actual || excludedRoots.some(path => pathWithin(path, actual))) return null
   const folder = relative(root, actual)
   if (folder && !folder.split(sep).every(isProjectSegment)) return null
@@ -449,7 +471,7 @@ async function projectChat(root, thread, excludedRoots) {
 
 // Folder cards require only thread metadata. Read and persist the full history
 // once a chat is opened, used or converted, sharing concurrent load requests.
-async function hydrateProjectChat(board, id) {
+async function hydrateProjectChat({ board, root }, id) {
   const node = getChat(board, id)
   if (!node.deferredHistory) return node
   let requests = hydratingChats.get(board)
@@ -460,7 +482,6 @@ async function hydrateProjectChat(board, id) {
   if (!requests.has(id)) {
     const request = (async () => {
       const thread = await codex.readThread(node.threadId)
-      const root = board.get().root
       const chat = await projectChat(root, thread, workspaces.privateRoots(root))
       if (!chat || chat.folder !== node.workingDirectory) {
         throw new HttpError(404, 'Этот чат больше не относится к выбранной папке.')
@@ -511,7 +532,7 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
   const linkMatch = path.match(/^\/api\/workspace-links\/([\w-]+)$/)
   const [, markdownId] = path.match(/^\/api\/markdown\/([\w-]+)$/) ?? []
   const [, itemId, itemAction] = path.match(/^\/api\/nodes\/([\w-]+)\/(markdown|image|file)$/) ?? []
-  const [, chatId, chatAction] = path.match(/^\/api\/chat\/([\w-]+)\/(send|stop|approval|questions|convert|artifact|activity|history|image|generated-images|generated-image)$/) ?? []
+  const [, chatId, chatAction] = path.match(/^\/api\/chat\/([\w-]+)\/(send|stop|approval|questions|convert|fork|artifact|activity|history|image|generated-images|generated-image)$/) ?? []
 
   if (method === 'GET' && path === '/api/board') {
     sendJson(res, 200, board.syncFolder({ excludedRoots: workspaces.privateRoots(boardRoot) }))
@@ -524,8 +545,11 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
   } else if (path === '/api/project/chats' && method === 'GET') {
     const excluded = workspaces.privateRoots(boardRoot)
     const chats = new Map()
+    // One listing can contain many threads in the same working directory.
+    // Recheck the path on every refresh and before reading any history.
+    const directories = new Map()
     for await (const thread of codex.listThreads()) {
-      const chat = await projectChat(boardRoot, thread, excluded)
+      const chat = await projectChat(boardRoot, thread, excluded, directories)
       if (chat && !chats.has(chat.id)) chats.set(chat.id, chat)
     }
     const catalog = [...chats.values()]
@@ -538,8 +562,8 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
   } else if (path === '/api/project/chats' && method === 'POST') {
     const { id } = await readJson(req)
     if (typeof id !== 'string' || !/^[\w-]{1,128}$/u.test(id)) throw new HttpError(400, 'Неверный идентификатор чата.')
-    const existing = board.get().nodes.find(node => node.kind === 'chat' && node.threadId === id)
-    if (existing) return sendJson(res, 200, await hydrateProjectChat(board, existing.id))
+    const existing = board.get({ includeMessages: false }).nodes.find(node => node.kind === 'chat' && node.threadId === id)
+    if (existing) return sendJson(res, 200, await hydrateProjectChat(workspace, existing.id))
     const thread = await codex.readThread(id)
     const excludedRoots = workspaces.privateRoots(boardRoot)
     const chat = await projectChat(boardRoot, thread, excludedRoots)
@@ -616,9 +640,11 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
     sendJson(res, 200, board.setEdges(edges))
   } else if (method === 'POST' && chatAction === 'send') {
     await sendChat(req, res, chatId, workspace)
+  } else if (method === 'POST' && chatAction === 'fork') {
+    await forkChat(req, res, chatId, workspace)
   } else if (method === 'POST' && chatAction === 'history') {
     await readJson(req)
-    sendJson(res, 200, await hydrateProjectChat(board, chatId))
+    sendJson(res, 200, await hydrateProjectChat(workspace, chatId))
   } else if (method === 'POST' && chatAction === 'stop') {
     await readJson(req)
     const { threadId } = getChat(board, chatId)
@@ -666,7 +692,7 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
     })
     sendImage(res, raster)
   } else if (method === 'GET' && chatAction === 'generated-images') {
-    const images = await generatedItems(workspace.id, getChat(board, chatId).threadId)
+    const images = await generatedCache.get(workspace.id, getChat(board, chatId).threadId)
     sendJson(res, 200, {
       images: images.map(({ id }, index) => ({
         id,
@@ -714,16 +740,19 @@ async function routeApi(req, res, { pathname, searchParams }) {
   const scope = pathname.match(/^\/api\/workspaces\/([\w-]+)(\/.*)$/)
   if (!scope && pathname.startsWith('/api/workspaces/')) throw new HttpError(404, 'Запрос не найден.')
   const path = scope ? '/api' + scope[2] : pathname
-  const scoped = scope && workspaces.open(scope[1], { createLegacy: false })
   if (req.method === 'GET' && path === '/api/health') {
-    return sendJson(res, 200, { app: 'codex-canvas', root: scoped?.root ?? workspaces.legacyRoot })
+    const root = scope ? workspaces.rootFor(scope[1]) : workspaces.legacyRoot
+    return sendJson(res, 200, { app: 'codex-canvas', root })
   }
+  const scoped = scope && workspaces.open(scope[1], { createLegacy: false })
   if (req.method === 'GET' && path === '/api/models') {
     return sendJson(res, 200, { models: await codex.listModels() })
   }
   const workspace = scoped ?? workspaces.open('default', { createLegacy: legacyEntryPoints.has(`${req.method} ${path}`) })
   const apiBase = scope ? `/api/workspaces/${workspace.id}` : '/api'
-  await findApi(req, res, { path, searchParams, apiBase, workspace })
+  const handle = () => findApi(req, res, { path, searchParams, apiBase, workspace })
+  if (path === '/api/project/chats') return withThreadCatalog(workspace.board, handle)
+  await handle()
 }
 
 async function serveBuild(req, res, pathname) {
@@ -742,7 +771,7 @@ async function serveBuild(req, res, pathname) {
   } catch (error) {
     if (['ENOENT', 'EISDIR', 'ENOTDIR'].includes(error.code)) {
       if (pathname === '/') {
-        throw new HttpError(404, 'Сначала собери интерфейс командой npm run build.')
+        throw new HttpError(404, 'Сначала собери интерфейс командой pnpm build.')
       }
       throw new HttpError(404, 'Файл не найден.')
     }

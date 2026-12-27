@@ -3,6 +3,7 @@ import { GFM, parser } from '@lezer/markdown';
 const markdownExtension = /\.(?:md|markdown)$/iu;
 const externalReference = /^(?:[a-z][a-z\d+.-]*:|[/\\]{2})/iu;
 const parsedMarkdown = parser.configure(GFM);
+const maxSuggestions = 40;
 const ignoredMarkdown = new Set(['InlineCode', 'FencedCode', 'CodeBlock', 'HTMLBlock', 'CommentBlock',
   'HTMLTag', 'Comment', 'Image', 'LinkReference']);
 
@@ -53,13 +54,14 @@ export function extractNoteLinks(markdown, tree = parsedMarkdown.parse(markdown)
   const references = new Set();
   const ignored = [];
   tree.iterate({
-    enter({ name, node, from, to }) {
+    enter(cursor) {
+      const { name, from, to } = cursor;
       if (ignoredMarkdown.has(name)) {
         ignored.push({ from, to });
         return false;
       }
       if (name === 'Link') {
-        const url = node.getChild('URL');
+        const url = cursor.node.getChild('URL');
         if (url) {
           const value = unescapeMarkdown(markdown.slice(url.from, url.to)).replace(/^<(.*)>$/u, '$1');
           if (isMarkdownFileLink(value)) references.add(value);
@@ -176,14 +178,22 @@ export function createNoteLinkIndex(documents) {
     return resolveTarget(decoded, sourcePath) ?? (decoded === raw ? null : resolveTarget(raw, sourcePath));
   }
 
+  let completions;
   function suggest(sourcePath, query = '') {
+    // The server also uses this index to resolve edges, but never needs completions.
+    completions ??= indexed.map(item => ({
+      item, folder: parent(item.path), title: fold(item.title), path: fold(item.path),
+    })).sort((a, b) => a.item.title.localeCompare(b.item.title, 'ru'));
     const search = fold(decodePath(query).trim());
     const folder = parent(sourcePath);
-    const suggestions = indexed.filter(item => item.path !== sourcePath &&
-      [item.title, item.path].some(value => fold(value).includes(search)));
-    const rank = item => (parent(item.path) === folder ? 2 : 0) + (fold(item.title).startsWith(search) ? 1 : 0);
-    suggestions.sort((left, right) => rank(right) - rank(left) || left.title.localeCompare(right.title, 'ru'));
-    return suggestions.slice(0, 40).map(item => {
+    const groups = [[], [], [], []];
+    for (const entry of completions) {
+      if (entry.item.path === sourcePath || !(entry.title.includes(search) || entry.path.includes(search))) continue;
+      const priority = (entry.folder === folder ? 0 : 2) + (entry.title.startsWith(search) ? 0 : 1);
+      groups[priority].push(entry.item);
+      if (groups[0].length === maxSuggestions) break;
+    }
+    return groups.flat().slice(0, maxSuggestions).map(item => {
       const stem = withoutExtension(item.path);
       const short = referenceText(filename(stem));
       const fromRoot = referenceText(stem);

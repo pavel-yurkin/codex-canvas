@@ -91,7 +91,21 @@ function placeTab(workspace, target, tabId, index) {
   return { ...workspace, panes, focusedPane: target.id, closed };
 }
 
-export function updateWorkspace(workspace, { type, tabId, paneId, index, value, saved, validIds }) {
+export function openForkBeside(workspace, sourceId, forkId) {
+  if (!forkId || forkId === sourceId || forkId === CANVAS_TAB_ID || sourceId === CANVAS_TAB_ID) return workspace;
+  const source = workspace.panes.find(pane => pane.tabs.includes(sourceId));
+  // The source may have been closed while Codex was creating the new thread.
+  if (!source) return updateWorkspace(workspace, { type: 'open', tabId: forkId });
+
+  const current = activate(workspace, source, sourceId);
+  const other = current.panes.find(pane => pane.id !== source.id);
+  if (other) return placeTab(current, other, forkId);
+
+  const right = { id: 'right', tabs: [], activeId: null };
+  return placeTab({ ...current, panes: [...current.panes, right] }, right, forkId);
+}
+
+export function updateWorkspace(workspace, { type, tabId, sourceId, paneId, index, value, saved, validIds }) {
   const { panes, focusedPane, pinned = [], closed = [] } = workspace;
   const source = panes.find(pane => pane.tabs.includes(tabId));
   const target = panes.find(pane => pane.id === paneId);
@@ -109,6 +123,8 @@ export function updateWorkspace(workspace, { type, tabId, paneId, index, value, 
     case 'pin':
       if (!source || tabId === CANVAS_TAB_ID) return workspace;
       return { ...workspace, pinned: pinned.includes(tabId) ? pinned.filter(id => id !== tabId) : [...pinned, tabId] };
+    case 'fork':
+      return openForkBeside(workspace, sourceId, tabId);
     case 'open': {
       if (!tabId) return workspace;
       if (source && (!target || target === source)) return activate(workspace, source, tabId);

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Background, BaseEdge, Handle, Position, ReactFlow, useReactFlow, useStoreApi } from '@xyflow/react';
 import { Folder, FolderTree, RotateCcw } from 'lucide-react';
 import { canvasTint } from './canvas-colors.js';
@@ -95,7 +95,7 @@ function customPosition(layout, id, parentId, fallback) {
     : fallback;
 }
 
-export default function GraphView({ boardKey, nodes, edges, onOpen }) {
+export default memo(function GraphView({ boardKey, nodes, edges, onOpen }) {
   const { fitView } = useReactFlow();
   const graphStore = useStoreApi();
   const storageKey = 'codex-canvas-graph-layout:' + boardKey;
@@ -327,4 +327,4 @@ export default function GraphView({ boardKey, nodes, edges, onOpen }) {
       {!cardNodes.length && <p className="relationship-graph-empty">На доске пока нет карточек</p>}
     </section>
   );
-}
+});

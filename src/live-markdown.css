@@ -30,15 +30,12 @@
   color: var(--muted);
 }
 .cm-editor .cm-live-link {
-  color: var(--accent-text);
+  color: var(--link-text);
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, currentColor 50%, transparent);
   text-underline-offset: .17em;
 }
-.cm-editor .cm-live-note-link {
-  color: var(--secondary-text);
-  text-decoration-color: color-mix(in srgb, currentColor 50%, transparent);
-}
+.cm-editor .cm-live-link .cm-live-inline-code { color: inherit; }
 .cm-editor .cm-live-list-mark, .cm-editor .cm-live-bullet { color: var(--accent-text); }
 .cm-editor .cm-live-bullet {
   display: inline-block;
@@ -79,3 +76,63 @@
   object-fit: contain;
 }
 .cm-editor .cm-live-image-error { color: var(--quiet); }
+
+/* Each editable line remains part of CodeMirror's document. */
+.md-editor-input .cm-live-table {
+  margin-inline: clamp(15px, 4cqw, 42px);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-color: var(--line-active) transparent;
+  scrollbar-width: thin;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.md-editor-input .cm-live-table .cm-table-row {
+  display: grid;
+  padding: 0;
+  grid-auto-flow: column;
+  grid-template-columns: var(--table-columns);
+  grid-auto-columns: minmax(130px, 1fr);
+  width: 100%;
+}
+.cm-live-table .cm-table-cell {
+  min-width: 0;
+  min-height: 38px;
+  padding: 8px 11px;
+  border-inline-end: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+  overflow-wrap: anywhere;
+  color: var(--content);
+}
+.cm-live-table .cm-table-cell:first-child { border-inline-start: 1px solid var(--line-strong); }
+.cm-live-table .cm-table-cell[role="columnheader"] {
+  border-top: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--ink);
+  font-weight: 650;
+}
+.cm-live-table .cm-table-row:hover .cm-table-cell { background: color-mix(in srgb, var(--raised) 40%, transparent); }
+.cm-live-table .cm-table-cell.cm-table-active {
+  background: color-mix(in srgb, var(--accent-wash) 45%, transparent);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.cm-live-table .cm-line.cm-table-divider,
+.cm-live-table .cm-table-row > br { display: none; }
+
+/* Native selection follows wrapped text and the table's own scroll position. */
+.md-editor-input .cm-scroller:has(.cm-table-active) :is(.cm-cursor-primary, .cm-selectionLayer) { display: none !important; }
+.md-editor-input .cm-live-table .cm-table-active { caret-color: var(--accent) !important; }
+.md-editor-input .cm-scroller:has(.cm-table-active) .cm-content ::selection {
+  color: var(--ink);
+  background-color: color-mix(in srgb, var(--accent) 25%, var(--base)) !important;
+}
+/* Keep the actual delimiters in the editable DOM. Removing their layout
+   boxes would move the insertion point out of an empty cell. */
+.cm-live-table .cm-table-separator {
+  display: inline-block;
+  width: 0;
+  white-space: pre;
+  letter-spacing: -1em;
+  color: transparent;
+}

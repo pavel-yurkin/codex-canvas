@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -21,6 +21,8 @@ test('opening a folder lays out nested frames, files and Codex chats without dup
     await writeFile(join(sub, 'Notes.md'), '# Nested note\n')
     await writeFile(join(root, '.secret'), 'private')
     await symlink(temporary, join(root, 'outside-link'))
+    const alias = join(temporary, 'chat-alias')
+    await symlink(root, alias)
     const fake = join(temporary, 'fake-codex.mjs')
     const launcher = join(temporary, 'fake-codex')
     await writeFile(launcher, '#!/bin/sh\nexec "$CANVAS_TEST_NODE" "$CANVAS_TEST_FAKE" "$@"\n', { mode: 0o700 })
@@ -30,19 +32,23 @@ const root = process.env.CANVAS_VAULT_DIR;
 const direct = { id: 'thread-root', name: 'Research chat', cwd: root, preview: 'Discuss project scope' };
 const nested = { id: 'thread-nested', name: 'Nested chat', cwd: root + '/Research' };
 const outside = { id: 'thread-outside', name: 'Other project', cwd: root + '/..' };
+const alias = { id: 'thread-alias', name: 'Alias', cwd: process.env.CANVAS_TEST_ALIAS };
+const second = { ...alias, id: 'thread-second', name: 'Second' };
 for await (const line of createInterface({input: process.stdin})) {
  const { id, method, params } = JSON.parse(line);
  if (id === undefined) continue;
  let result = {};
- if (method === 'thread/list') result = { data: [direct, nested, outside], nextCursor: null };
- else if (method === 'thread/read') result = { thread: { ...[direct,nested,outside].find(t => t.id === params.threadId), turns: [{items: [{type:'userMessage',content:[{type:'text',text:'Question'}]},{type:'agentMessage',text:'Answer'}]}] } };
+ if (method === 'thread/list') result = params.cursor
+   ? { data: [second, outside, direct], nextCursor: null }
+   : { data: [direct, nested, outside, alias], nextCursor: 'second' };
+ else if (method === 'thread/read') result = { thread: { ...[direct,nested,outside,alias,second].find(t => t.id === params.threadId), turns: [{items: [{type:'userMessage',content:[{type:'text',text:'Question'}]},{type:'agentMessage',text:'Answer'}]}] } };
  else if (method !== 'initialize') throw Error('Unexpected request: ' + method);
  console.log(JSON.stringify({id,result}));
 }
 `)
     server = spawn(process.execPath, [fileURLToPath(new URL('../server/index.js', import.meta.url))], {
       env: { ...process.env, PORT: '0', CANVAS_VAULT_DIR: root, CANVAS_WORKSPACES_DIR: join(temporary, 'boards'),
-        CANVAS_CODEX_BIN: launcher, CANVAS_TEST_NODE: process.execPath, CANVAS_TEST_FAKE: fake },
+        CANVAS_CODEX_BIN: launcher, CANVAS_TEST_ALIAS: alias, CANVAS_TEST_NODE: process.execPath, CANVAS_TEST_FAKE: fake },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let diagnostics = ''
@@ -73,16 +79,24 @@ for await (const line of createInterface({input: process.stdin})) {
     const plan = initial.nodes.find(n => n.path === 'Plan.md')
     await request(`/api/nodes/${plan.id}`, 'PATCH', { x: 900, y: 120 })
     const catalog = await request('/api/project/chats')
-    assert.deepEqual(catalog.chats.map(c => c.id).sort(), ['thread-nested', 'thread-root'])
+    assert.deepEqual(catalog.chats.map(c => c.id), ['thread-root', 'thread-nested', 'thread-alias', 'thread-second'])
     const chats = catalog.nodes.filter(n => n.kind === 'chat')
-    assert.equal(chats.length, 2)
+    assert.equal(chats.length, 4)
     assert.equal(chats.find(n => n.threadId === 'thread-nested').parentId, frame.id)
     const chat = chats.find(n => n.threadId === 'thread-root')
     assert.equal(chat.threadId, 'thread-root')
     assert.equal(chat.deferredHistory, true)
     assert.equal(chat.path, undefined)
     assert.ok(!(await readdir(root)).includes('Research chat.md'), 'metadata sync must not write a transcript')
+    // A previous scan must not authorize reading a thread after its directory moved.
+    await unlink(alias)
+    await symlink(temporary, alias)
+    const refused = await fetch(base + '/api/chat/' + chats.find(n => n.threadId === 'thread-alias').id + '/history', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    })
+    assert.equal(refused.status, 404)
     const repeated = await request('/api/project/chats')
+    assert.deepEqual(repeated.chats.map(c => c.id), ['thread-root', 'thread-nested'])
     assert.equal(repeated.nodes.find(n => n.threadId === 'thread-root').id, chat.id)
     const hydrated = await request(`/api/chat/${chat.id}/history`, 'POST', {})
     assert.equal(hydrated.id, chat.id)
@@ -90,7 +104,7 @@ for await (const line of createInterface({input: process.stdin})) {
     assert.deepEqual(hydrated.messages.map(m => m.text), ['Question', 'Answer'])
     assert.match(await readFile(join(root, hydrated.path), 'utf8'), /Question[\s\S]*Answer/u)
     const current = await request('/api/board')
-    assert.equal(current.nodes.length, 6)
+    assert.equal(current.nodes.length, 8)
     assert.equal(current.nodes.find(n => n.id === plan.id).x, 900)
     assert.equal(current.nodes.find(n => n.id === plan.id).y, 120)
     await request('/api/canvas')

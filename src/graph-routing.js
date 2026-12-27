@@ -4,6 +4,8 @@ const bendCost = 24;
 const crossingCost = 36;
 const searchLimit = 3600;
 const totalSearchLimit = 72_000;
+const maxCachedCandidates = 32_768;
+const leafSize = 16;
 
 function rectangle(x, y, width, height, padding = 0) {
   return { left: x - padding, top: y - padding, right: x + width + padding, bottom: y + height + padding };
@@ -77,15 +79,35 @@ function axisCoordinates(start, end, lower, upper, obstacles, lowKey, highKey) {
   return [...coordinates].sort((a, b) => a - b);
 }
 
-function axisClearance(obstacles, low, high, from, to) {
+function axisCandidates(obstacles, lines, horizontal) {
   const cache = new Map();
+  let cached = 0;
   return (coordinate, start, end) => {
-    if (!cache.has(coordinate)) {
-      cache.set(coordinate, obstacles.filter(rect => rect[low] < coordinate && rect[high] > coordinate));
+    let entry = cache.get(coordinate);
+    if (!entry) {
+      // A route may run along the edge of a padded obstacle, while lines along
+      // that same edge still contribute to the cost of sharing a corridor.
+      const blocked = horizontal
+        ? obstacles.filter(rect => rect.top < coordinate && rect.bottom > coordinate)
+        : obstacles.filter(rect => rect.left < coordinate && rect.right > coordinate);
+      const crossings = horizontal
+        ? lines.filter(line => line.bounds.top <= coordinate && line.bounds.bottom >= coordinate)
+        : lines.filter(line => line.bounds.left <= coordinate && line.bounds.right >= coordinate);
+      entry = { blocked, crossings };
+      // Very long lines may span most coordinates. Bound retained references
+      // per axis without limiting the number of lines considered for a step.
+      const size = blocked.length + crossings.length;
+      if (cached + size <= maxCachedCandidates) {
+        cache.set(coordinate, entry);
+        cached += size;
+      }
     }
     const min = Math.min(start, end);
     const max = Math.max(start, end);
-    return !cache.get(coordinate).some(rect => rect[from] < max && rect[to] > min);
+    const blocked = horizontal
+      ? entry.blocked.some(rect => rect.left < max && rect.right > min)
+      : entry.blocked.some(rect => rect.top < max && rect.bottom > min);
+    return blocked ? null : entry.crossings;
   };
 }
 
@@ -132,8 +154,8 @@ function findRoute(first, last, bounds, obstacles, lines, budget) {
   const crossings = lines.filter(line => intersects(bounds, line.bounds));
   const xs = axisCoordinates(first.x, last.x, bounds.left, bounds.right, nearby, 'left', 'right');
   const ys = axisCoordinates(first.y, last.y, bounds.top, bounds.bottom, nearby, 'top', 'bottom');
-  const horizontalClear = axisClearance(nearby, 'top', 'bottom', 'left', 'right');
-  const verticalClear = axisClearance(nearby, 'left', 'right', 'top', 'bottom');
+  const horizontalLines = axisCandidates(nearby, crossings, true);
+  const verticalLines = axisCandidates(nearby, crossings, false);
   const keyOf = (column, row, axis) => (row * xs.length + column) * 3 + axis;
   const pointOf = key => {
     const index = Math.floor(key / 3);
@@ -174,10 +196,10 @@ function findRoute(first, last, bounds, obstacles, lines, budget) {
       const x = xs[nextColumn];
       const y = ys[nextRow];
       if (x === undefined || y === undefined) continue;
-      const clear = axis === 1 ? horizontalClear(y, current.x, x) : verticalClear(x, current.y, y);
-      if (!clear) continue;
+      const candidates = axis === 1 ? horizontalLines(y, current.x, x) : verticalLines(x, current.y, y);
+      if (!candidates) continue;
       const length = Math.abs(x - current.x) + Math.abs(y - current.y);
-      const cost = length + (previousAxis && previousAxis !== axis ? bendCost : 0) + lineCost(current, { x, y }, crossings);
+      const cost = length + (previousAxis && previousAxis !== axis ? bendCost : 0) + lineCost(current, { x, y }, candidates);
       const next = keyOf(nextColumn, nextRow, axis);
       const sum = distance + cost;
       if (sum >= (distances.get(next) ?? Infinity)) continue;
@@ -203,8 +225,20 @@ function enclosingBounds(bounds, rect) {
   };
 }
 
+// Build a small bounding-box tree per folder. A direct segment can skip
+// whole subtrees. For a detour, every card is still a possible waypoint.
+function cardTree(cards) {
+  if (cards.length <= leafSize) return { cards };
+  const bounds = cards.reduce((box, card) => enclosingBounds(box, card.bounds), cards[0].bounds);
+  const axis = bounds.right - bounds.left >= bounds.bottom - bounds.top ? 'x' : 'y';
+  cards.sort((a, b) => a[axis] - b[axis]);
+  const middle = Math.floor(cards.length / 2);
+  return { bounds, left: cardTree(cards.slice(0, middle)), right: cardTree(cards.slice(middle)) };
+}
+
 // Coordinates are in graph space, using the same top-left positions as the rendered nodes.
 export function routeGraphEdges(cards, folders, edges, dotOffset) {
+  if (edges.length === 0) return new Map();
   const byId = new Map(cards.map(card => [card.id, {
     ...card,
     point: { x: card.x + card.width / 2, y: card.y + dotOffset },
@@ -222,28 +256,38 @@ export function routeGraphEdges(cards, folders, edges, dotOffset) {
     if (!members.has(parent)) members.set(parent, []);
     members.get(parent).push(card);
   }
+  for (const [id, items] of members) {
+    // A few connections cost less to scan directly than to sort into a tree.
+    members.set(id, edges.length <= leafSize ? { cards: items } : cardTree(items));
+  }
   const routes = new Map();
   const lines = [];
   const blocked = [];
   const budget = { remaining: totalSearchLimit };
 
-  function* cardObstacles(groupId, from, to, includeEndpointLabels) {
-    for (const card of members.get(groupId) ?? []) {
-      if (card !== from && card !== to) yield card.bounds;
-      else if (includeEndpointLabels) yield card.label;
+  function visitObstacles(from, to, direct, visit) {
+    function visitCards(tree) {
+      if (!tree) return;
+      if (!tree.cards) {
+        if (direct && !intersectsInterior(from.point, to.point, direct, tree.bounds)) return;
+        visitCards(tree.left);
+        visitCards(tree.right);
+        return;
+      }
+      for (const card of tree.cards) {
+        if (card !== from && card !== to) visit(card.bounds);
+        else if (!direct) visit(card.label);
+      }
     }
-  }
 
-  function* obstaclesFor(from, to, includeEndpointLabels = false) {
-    yield* cardObstacles(null, from, to, includeEndpointLabels);
+    visitCards(members.get(null));
     for (const [groupId, group] of groups) {
       if (groupId === from.parentId || groupId === to.parentId) {
-        yield group.heading;
-        yield* cardObstacles(groupId, from, to, includeEndpointLabels);
+        visit(group.heading);
+        visitCards(members.get(groupId));
       } else {
-        // The entire folder already covers its cards. Their individual bounds
-        // would only add redundant waypoint coordinates to the search.
-        yield group.bounds;
+        // Unrelated folders cover their cards and need no extra waypoints.
+        visit(group.bounds);
       }
     }
   }
@@ -266,9 +310,9 @@ export function routeGraphEdges(cards, folders, edges, dotOffset) {
     const last = to.point;
     const direct = segmentBounds(first, last);
     let obstruction = null;
-    for (const rect of obstaclesFor(from, to)) {
+    visitObstacles(from, to, direct, rect => {
       if (intersectsInterior(first, last, direct, rect)) obstruction = obstruction ? enclosingBounds(obstruction, rect) : rect;
-    }
+    });
     if (obstruction) blocked.push({ id, from, to, obstruction });
     else remember(id, [first, last]);
   }
@@ -280,7 +324,8 @@ export function routeGraphEdges(cards, folders, edges, dotOffset) {
       routes.set(id, [first, last]);
       continue;
     }
-    const obstacles = [...obstaclesFor(from, to, true)];
+    const obstacles = [];
+    visitObstacles(from, to, null, rect => obstacles.push(rect));
     const room = from.parentId === to.parentId ? groups.get(from.parentId)?.interior : null;
     const local = room ?? expand(segmentBounds(first, last), 64);
     const wider = expand(enclosingBounds(local, obstruction), 56);

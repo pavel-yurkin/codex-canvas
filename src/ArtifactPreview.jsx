@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { api } from './board.js';
 import BoardMarkdown from './BoardMarkdown.jsx';
 
@@ -17,7 +17,7 @@ export function useArtifact(id, markdownFile, revision, enabled = true) {
       api(endpoint).then(
         artifact => {
           if (request === requestVersion) {
-            setResult({ key, artifact, error: null });
+            setResult({ key, artifact, error: null, imageRevision: request });
           }
         },
         problem => {
@@ -37,7 +37,7 @@ export function useArtifact(id, markdownFile, revision, enabled = true) {
   return result?.key === key ? result : { artifact: null, error: null };
 }
 
-export function NoteOverview({ id, markdown, error, heading, openNote }) {
+export const NoteOverview = memo(function NoteOverview({ id, markdown, error, heading, openNote }) {
   const [overflowing, setOverflowing] = useState(false);
   const preview = useRef(null);
   const content = useRef(null);
@@ -69,9 +69,9 @@ export function NoteOverview({ id, markdown, error, heading, openNote }) {
       </div>
     </div>
   );
-}
+});
 
-export default function ArtifactPreview({ id, openNote }) {
+export default memo(function ArtifactPreview({ id, openNote }) {
   const { artifact, error } = useArtifact(id, false);
 
   return (
@@ -82,4 +82,4 @@ export default function ArtifactPreview({ id, openNote }) {
         : <p role="status">Открываем Markdown…</p>}
     </div>
   );
-}
+});

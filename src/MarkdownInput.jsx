@@ -7,6 +7,7 @@ import { Compartment, EditorState, Text } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view';
 import { GFM } from '@lezer/markdown';
 import { liveMarkdown } from './live-markdown.js';
+import { insertTable } from './markdown-tables.js';
 import { wikiMarkdown } from './wiki-markdown-syntax.js';
 
 const displayMode = new Compartment();
@@ -117,8 +118,8 @@ function createState(source, session, id, preview, shortcuts) {
         maxRenderedOptions: 8,
         interactionDelay: 0,
       }),
-      keymap.of(defaultKeymap),
       displayMode.of(preview),
+      keymap.of(defaultKeymap),
       editability.of(editableExtensions),
       EditorView.updateListener.of(update => {
         if (!update.docChanged) return;
@@ -143,6 +144,7 @@ export default function MarkdownInput({ id, chat, session, raw, readOnly, format
 
   useImperativeHandle(ref, () => ({
     format: item => applyFormat(activeView.current, transform, item),
+    insertTable: () => insertTable(activeView.current),
   }), [transform]);
 
   useLayoutEffect(() => {

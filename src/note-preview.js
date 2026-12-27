@@ -17,8 +17,10 @@ function inlineText(markdown, node) {
   return result + markdown.slice(cursor, node.to);
 }
 
-export function findNoteHeading(markdown, tree = markdownParser.parse(markdown)) {
-  const document = tree.topNode;
+export function findNoteHeading(markdown, tree) {
+  // Both supported H1 syntaxes require a literal marker (ATX # or Setext =).
+  if (!tree && !markdown.includes('#') && !markdown.includes('=')) return null;
+  const document = (tree ?? markdownParser.parse(markdown)).topNode;
   for (let block = document.firstChild; block; block = block.nextSibling) {
     if (block.name !== 'ATXHeading1' && block.name !== 'SetextHeading1') continue;
     const heading = inlineText(markdown, block).replace(/\s+/gu, ' ').trim();

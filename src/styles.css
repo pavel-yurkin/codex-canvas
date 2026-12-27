@@ -23,6 +23,7 @@
   --accent: #77f493;
   --accent-hover: #a0ffb3;
   --accent-text: #a6f5b5;
+  --link-text: #78b4ff;
   --accent-ink: #082011;
   --accent-wash: #1b3827;
   --accent-glow: #77f4932e;
@@ -45,7 +46,7 @@ button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visib
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
-a { color: var(--accent-text); }
+a { color: var(--link-text); }
 h1, h2, h3, p { margin: 0; }
 
 .app { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
@@ -362,9 +363,9 @@ kbd { padding: 2px 4px; color: var(--muted); background: var(--raised); border-r
 .inspect-title h2 { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 21px; font-weight: 730; letter-spacing: -.035em; }
 .path-link {
   display: flex; align-items: center; gap: 6px; min-width: 0; max-width: calc(100% - 30px); width: fit-content;
-  margin: 0 14px 0 16px; padding: 5px 7px; border: 0; border-radius: 5px; color: var(--accent-text); background: var(--raised); font-size: 10.5px;
+  margin: 0 14px 0 16px; padding: 5px 7px; border: 0; border-radius: 5px; color: var(--link-text); background: var(--raised); font-size: 10.5px;
 }
-.path-link:hover { background: var(--accent-wash); color: var(--accent-text); }
+.path-link:hover { background: var(--accent-wash); }
 .path-link span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .path-link svg { flex: 0 0 auto; }
 .chat-actions, .frame-actions { display: flex; gap: 6px; margin: 13px 0; flex-wrap: wrap; }

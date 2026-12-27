@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BookOpen, Image, MessageSquare, Sparkles } from 'lucide-react';
 import { api } from './board.js';
-import BoardMarkdown from './BoardMarkdown.jsx';
+import BoardMarkdown, { MarkdownImageRevision } from './BoardMarkdown.jsx';
 import ChatImage, { canvasImagePath, chatImageUrl } from './ChatImage.jsx';
 import RunActivity from './RunActivity.jsx';
 
@@ -45,7 +45,7 @@ export function ExampleDialogue({ example, sources = [], compact = false }) {
   );
 }
 
-function Message({ role, text, images, chatId }) {
+const Message = memo(function Message({ role, text, images, chatId }) {
   const assistant = role === 'assistant';
   return (
     <div className={`message ${assistant ? 'assistant' : 'user'}`}>
@@ -60,12 +60,13 @@ function Message({ role, text, images, chatId }) {
       </div>
     </div>
   );
-}
+});
 
-export default function ChatTranscript({ node, run, activity, scrollPositions }) {
+export default memo(function ChatTranscript({ node, run, activity, scrollPositions }) {
   const scroll = useRef(null);
   const followsLatest = useRef(true);
   const [generated, setGenerated] = useState([]);
+  const [imageRevision, setImageRevision] = useState(0);
   const [storedActivity, setStoredActivity] = useState([]);
   const messages = node.messages || [];
   const active = Boolean(run);
@@ -77,11 +78,15 @@ export default function ChatTranscript({ node, run, activity, scrollPositions })
     const loadImages = () => api('/chat/' + node.id + '/generated-images')
       .then(result => { if (current) setGenerated(result.images); })
       .catch(() => {});
+    function refreshImages() {
+      setImageRevision(revision => revision + 1);
+      loadImages();
+    }
     loadImages();
-    window.addEventListener('focus', loadImages);
+    window.addEventListener('focus', refreshImages);
     return () => {
       current = false;
-      window.removeEventListener('focus', loadImages);
+      window.removeEventListener('focus', refreshImages);
     };
   }, [node.id, node.threadId, active, messageCount]);
 
@@ -124,8 +129,10 @@ export default function ChatTranscript({ node, run, activity, scrollPositions })
           <strong>{node.archived ? 'Пустой архив' : 'Начни разговор'}</strong>
         </div>
       )}
-      {messages.map((message, index) => <Message key={index} chatId={node.id} {...message} />)}
-      {run?.text && <Message role="assistant" text={run.text} chatId={node.id} />}
+      <MarkdownImageRevision.Provider value={imageRevision}>
+        {messages.map((message, index) => <Message key={index} chatId={node.id} {...message} />)}
+        {run?.text && <Message role="assistant" text={run.text} chatId={node.id} />}
+      </MarkdownImageRevision.Provider>
       {generated.length > 0 && (
         <section className="generated-images" aria-label="Изображения Codex">
           <h3><Image size={14} /> Изображения Codex</h3>
@@ -138,4 +145,4 @@ export default function ChatTranscript({ node, run, activity, scrollPositions })
       {run && <p className="chat-status"><span className="card-dot running" />{run.status}</p>}
     </div>
   );
-}
+});

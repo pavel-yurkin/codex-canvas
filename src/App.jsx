@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { Background, MarkerType, MiniMap, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStoreApi, useViewport } from '@xyflow/react';
+import { Background, MarkerType, MiniMap, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore, useStoreApi } from '@xyflow/react';
 import { ArrowDownToLine, ArrowUpRight, Check, File as FileIcon, FileText, Folder, FolderOpen,
   Hand, Image, LayoutDashboard, Link2, Map as MapIcon, Maximize, MessageSquare, Minus, Mouse, MousePointer2, Network, PanelLeft, Plus, StickyNote, Touchpad, X } from 'lucide-react';
 import { api, absolutePosition, byDepth, canvasFileKind, dimensions, frameAt, frameTargets,
   importCanvasFile, placeInFrame, streamChat } from './board.js';
 import { nodeTypes } from './CanvasNodes.jsx';
 import { hasStickerDraft } from './MediaNodes.jsx';
-import ChatTab, { ChatDraftsContext } from './ChatPanel.jsx';
+import ChatTab, { ChatDraftsContext, ChatRunsContext } from './ChatPanel.jsx';
 import { useModelCatalog } from './RunOptions.jsx';
 import { turnOptions } from './chat-run-options.js';
 import { linkedSources } from './chat-sources.js';
@@ -58,6 +58,7 @@ const workspaceSuffix = workspaceId === 'default' ? '' : ':' + workspaceId;
 const draftStorageKey = 'codex-canvas-chat-drafts' + workspaceSuffix;
 const optionsStorageKey = 'codex-canvas-run-options' + workspaceSuffix;
 const tabsStorageKey = 'codex-canvas-tabs' + workspaceSuffix;
+const tabOrder = new Intl.Collator('ru', { numeric: true });
 const nativeContextTargets = 'a, input, textarea, select, [contenteditable="true"]';
 
 function readWorkspace(tabs) {
@@ -156,14 +157,25 @@ function boardFitOptions(footer) {
   return { maxZoom: 1, padding: { x: 0.08, top: '36px', bottom: (footer?.offsetHeight ?? 60) + 40 + 'px' } };
 }
 
+// Cards live in the React Flow store. Keep event handlers stable there, but
+// always dispatch to the latest committed workspace, drafts and link index.
+function useStableActions(actions) {
+  const latest = useRef(actions);
+  useLayoutEffect(() => { latest.current = actions; });
+  const [handlers] = useState(() => Object.fromEntries(
+    Object.keys(actions).map(key => [key, (...args) => latest.current[key](...args)]),
+  ));
+  return handlers;
+}
+
 function ZoomControls({ graph, canvasFoot, navigation, changeNavigation, minimap, toggleMinimap }) {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
-  const { zoom } = useViewport();
+  const percent = useStore(state => Math.round(state.transform[2] * 100));
   const fitLabel = graph ? 'Показать весь граф' : 'Показать всю доску';
   return (
     <div className="zoom-controls" aria-label="Масштаб">
       <button type="button" className="icon-btn" title="Уменьшить" aria-label="Уменьшить" onClick={() => zoomOut({ duration: 180 })}><Minus size={16} /></button>
-      <span>{Math.round(zoom * 100)}%</span>
+      <span>{percent}%</span>
       <button type="button" className="icon-btn" title="Увеличить" aria-label="Увеличить" onClick={() => zoomIn({ duration: 180 })}><Plus size={16} /></button>
       <i />
       {!graph && <>
@@ -234,6 +246,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   const flowStore = useStoreApi();
   const [board, setBoard] = useState(initialBoard);
   const [selectedIds, setSelectedIds] = useState([]);
+  const selection = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedId = selectedIds.length === 1 ? selectedIds[0] : null;
   const [openedChatId, setOpenedChatId] = useState(null);
   function setSelectedId(id) {
@@ -272,7 +285,8 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   const [chatDrafts, setChatDrafts] = useState(() => savedWorkspace?.chatDrafts ?? readChatState(draftStorageKey));
   const [chatFiles, setChatFiles] = useState(() => savedWorkspace?.chatFiles ?? {});
   const [runOptions, setRunOptions] = useState(() => savedWorkspace?.runOptions ?? readChatState(optionsStorageKey));
-  const catalog = useModelCatalog(board.nodes.some(node => node.kind === 'chat' && !node.archived));
+  const hasChats = useMemo(() => board.nodes.some(node => node.kind === 'chat' && !node.archived), [board.nodes]);
+  const catalog = useModelCatalog(hasChats);
   // Keep input updates independent of React Flow’s node store.
   const changeChatDraft = useCallback((id, value) => {
     setChatDrafts(current => {
@@ -302,6 +316,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   const [running, setRunning] = useState({});
   const [chatActivity, setChatActivity] = useState({});
   const [chatHistoryStatus, setChatHistoryStatus] = useState({});
+  const chatRuns = useMemo(() => ({ running, chatActivity, chatHistoryStatus }), [running, chatActivity, chatHistoryStatus]);
   const historyRequests = useRef(new Map());
   const [toast, setToast] = useState(null);
   const [seeding, setSeeding] = useState(false);
@@ -330,7 +345,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     }
     return incoming;
   }, [board.nodes, board.edges]);
-  const selected = visibleNodes.find(node => node.id === selectedId);
+  const selected = selectedId && visibleNodes.find(node => node.id === selectedId);
   useEffect(() => {
     setOpenedChatId(current => current === selectedId ? current : null);
   }, [selectedId]);
@@ -364,8 +379,8 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   const noteGraph = useMemo(() => showGraph
     ? graphWithNotes(visibleNodes, board.edges, linkDocuments.filter(note => !nodesById.get(note.id)?.hidden), linkedNotes.edges)
     : null, [showGraph, visibleNodes, board.edges, linkDocuments, linkedNotes.edges, nodesById]);
-  const noteLocations = JSON.stringify(board.nodes.filter(node => node.kind === 'frame' || canEditMarkdown(node))
-    .map(node => [node.id, node.title, node.path, node.artifactPath, node.parentId]));
+  const noteLocations = useMemo(() => JSON.stringify(board.nodes.filter(node => node.kind === 'frame' || canEditMarkdown(node))
+    .map(node => [node.id, node.title, node.path, node.artifactPath, node.parentId])), [board.nodes]);
   const activeTabs = workspace.panes.map(pane => pane.activeId);
   const focusedTab = workspace.panes.find(pane => pane.id === workspace.focusedPane)?.activeId;
   const canvasVisible = activeTabs.includes(CANVAS_TAB_ID);
@@ -373,7 +388,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   const tabItems = useMemo(() => Array.from(nodesById.values())
     .filter(node => node.kind === 'chat' || canEditMarkdown(node))
     .map(node => ({ id: node.id, title: node.title, kind: canEditMarkdown(node) ? 'markdown' : 'chat' }))
-    .sort((a, b) => a.title.localeCompare(b.title, 'ru', { numeric: true })), [nodesById]);
+    .sort((a, b) => tabOrder.compare(a.title, b.title)), [nodesById]);
   const markdownDocuments = workspace.panes.flatMap(pane => pane.tabs.map(id => nodesById.get(id)).filter(canEditMarkdown));
   const activeMarkdownIds = activeTabs.filter(id => canEditMarkdown(nodesById.get(id)));
   const activeMarkdownKey = activeMarkdownIds.join(',');
@@ -625,7 +640,10 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
 
   const mergeSyncedNodes = useCallback((nodes, baseline, fit = false) => {
     if (!Array.isArray(nodes) || !nodes.length) return;
-    if (fit && nodes.some(node => !boardRef.current.nodes.some(item => item.id === node.id))) initialFit.current = true;
+    if (fit) {
+      const currentIds = new Set(boardRef.current.nodes.map(item => item.id));
+      if (nodes.some(node => !currentIds.has(node.id))) initialFit.current = true;
+    }
     setBoard(current => {
       const known = new Set(current.nodes.map(node => node.id));
       const additions = nodes.filter(node => !known.has(node.id));
@@ -865,7 +883,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
           saveEdges(boardRef.current.edges.filter(edge => edge.id !== edgeId));
           setEdgeId(null);
         } else {
-          const items = boardRef.current.nodes.filter(item => !item.hidden && selectedIds.includes(item.id));
+          const items = boardRef.current.nodes.filter(item => !item.hidden && selection.has(item.id));
           requestRemoval(items);
         }
       }
@@ -1293,7 +1311,8 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     setBoard(current => ({ ...current, edges }));
     const write = edgeWrite.current
       .catch(() => {})
-      .then(() => api('/edges', 'PUT', { edges }))
+      // A fork queued before this write can add incoming edges while we wait.
+      .then(() => api('/edges', 'PUT', { edges: boardRef.current.edges }))
       .catch(async error => {
         notify(error.message, true);
         const saved = edgeWrite.current === write ? await api('/board').catch(() => null) : null;
@@ -1367,7 +1386,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   }
 
   function nodeContextMenu(event, id, anchor) {
-    openContextMenu(event, selectedIds.includes(id) ? selectedIds : [id], { anchor });
+    openContextMenu(event, selection.has(id) ? selectedIds : [id], { anchor });
   }
 
   function edgeContextMenu(event, edge, anchor) {
@@ -1615,6 +1634,45 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     });
   }
 
+  async function forkChat(id, inTab) {
+    if (activeRequests.current.has(id) || switchingCanvasRef.current) return;
+    activeRequests.current.add(id);
+    setRunning(current => ({ ...current, [id]: { kind: 'fork', status: 'Создаём копию чата…' } }));
+    const baseline = boardRef.current.nodes;
+    // The server copies the saved sources. Serialize with full edge-list writes
+    // so an edit made during the request can't remove the new connections.
+    const request = Promise.all([...nodeWrites.current.values(), edgeWrite.current]).then(async () => {
+      const { node, edges, frames, source } = await api('/chat/' + id + '/fork', 'POST', {});
+      if (source) mergeNode(source);
+      mergeSyncedNodes(frames, baseline);
+      mergeNode(node);
+      if (edges.length) {
+        const next = [...boardRef.current.edges, ...edges];
+        boardRef.current = { ...boardRef.current, edges: next };
+        setBoard(current => ({ ...current, edges: next }));
+      }
+      return node;
+    });
+    edgeWrite.current = request.then(() => {}, () => {});
+    try {
+      const node = await request;
+      if (runOptions[id]) changeRunOptions(node.id, { ...runOptions[id] });
+      if (inTab) {
+        dispatchWorkspace({ type: 'fork', sourceId: id, tabId: node.id });
+      } else {
+        closeChat();
+        setSelectedId(node.id);
+        requestAnimationFrame(() => flow.fitView({
+          ...boardFitOptions(canvasFoot.current), nodes: [{ id }, { id: node.id }], duration: 230,
+        }));
+      }
+    } catch (error) {
+      notify(error.message, true);
+    } finally {
+      finishRequest(id);
+    }
+  }
+
   async function convert(id) {
     if (activeRequests.current.has(id)) return;
     activeRequests.current.add(id);
@@ -1672,20 +1730,112 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     }
   }
 
-  function chatData(node) {
-    return {
-      node, open, openTab, send, stop, convert, editQuestion,
-      run: running[node.id],
-      activity: chatActivity[node.id],
-      historyStatus: chatHistoryStatus[node.id],
-      loadHistory: loadChatHistory,
-      contextSources: contextByChat.get(node.id) ?? [],
-      decideApproval: (id, requestId, decision) => respondToInteraction(id, 'approvals', 'approval', requestId, { decision }),
-      answerQuestion: (id, requestId, answers) => respondToInteraction(id, 'questions', 'questions', requestId, { answers }),
-    };
-  }
+  const chatActions = useStableActions({
+    open, openTab, send, stop, convert, forkChat, editQuestion,
+    loadHistory: loadChatHistory,
+    decideApproval: (id, requestId, decision) => respondToInteraction(id, 'approvals', 'approval', requestId, { decision }),
+    answerQuestion: (id, requestId, answers) => respondToInteraction(id, 'questions', 'questions', requestId, { answers }),
+  });
+  const cardActions = useStableActions({
+    saveSticky: (id, text) => saveStickyContent(id, 'text', text),
+    openStickerPalette: (event, id) => openContextMenu(event, [id], { picker: true }),
+    saveStickyTitle: (id, title) => saveStickyField(id, 'title', title),
+    openMarkdown, openNote, openFolder: openNestedFolder,
+    openWorkspaceLink, removeWorkspaceLink, reveal,
+    resizeChat: id => setLargeChatId(current => current === id ? null : id),
+    close: closeChat,
+    showDetails: () => setDetailsOpen(value => !value),
+    resize, resizeEnd,
+  });
+  const inspectorActions = useStableActions({
+    ...removalActions,
+    onRemove: node => requestRemoval([node], node.hidden),
+    closeNavigator: () => setNavigatorOpen(false),
+    close: detailsOpen ? () => setDetailsOpen(false) : closeChat,
+    open: id => {
+      const item = nodesById.get(id);
+      if (item?.kind === 'workspace') openWorkspaceLink(item);
+      else if (item?.kind === 'chat') openTab(id);
+      else if (showGraph) openFromGraph(id);
+      else open(id, true);
+    },
+    onOpenMarkdown: openMarkdown,
+    onOpenFolder: openNestedFolder,
+    onContextMenu: (event, id) => openContextMenu(event, [id]),
+    create: (kind, parent) => kind === 'sticky' ? addSticker(parent) : makeDialog(kind, parent),
+    reveal, rename: node => setDialog({
+      kind: node.kind, node, parent: board.nodes.find(item => item.id === node.parentId),
+    }),
+    reopen, openChat: openFolderChat, refresh: refreshFolderContents, openFromGraph,
+  });
+  const folder = useMemo(() => ({
+    notes: linkedNotes, history: folderChats, openChat: inspectorActions.openChat, refresh: inspectorActions.refresh,
+  }), [linkedNotes, folderChats, inspectorActions]);
 
-  const graphNodes = rankedNodes.map(node => {
+  const flowActions = useStableActions({
+    onNodesChange: changes => {
+      const selection = changes.filter(change => change.type === 'select');
+      if (selection.length && !panning) {
+        if (selection.some(change => change.selected)) setEdgeId(null);
+        setSelectedIds(current => {
+          const next = new Set(current);
+          for (const change of selection) {
+            if (change.selected) next.add(change.id);
+            else next.delete(change.id);
+          }
+          return [...next];
+        });
+      }
+      for (const change of changes) {
+        if (change.type === 'position' && change.position && change.dragging) {
+          drawLayout(change.id, { position: change.position, dragging: true });
+        }
+      }
+    },
+    onPaneClick: event => {
+      if (panning) return;
+      if (placementModes.has(mode)) placeAt(event, mode, activeTool.chatPreset);
+      else { closeChat(); setEdgeId(null); }
+    },
+    onDoubleClick: event => {
+      if (mode === 'select' && !panning && event.target.classList.contains('react-flow__pane')) placeAt(event, 'chat');
+    },
+    onNodeClick: clickNode,
+    onNodeContextMenu: (event, item) => nodeContextMenu(event, item.id),
+    onSelectionContextMenu: (event, items) => openContextMenu(event, items.map(item => item.id)),
+    onNodeDoubleClick: (event, item) => {
+      if (mode !== 'select' || panning) return;
+      if (canEditMarkdown(item.data.node)) openMarkdown(item.id);
+      else if (item.type === 'chat') open(item.id);
+      else if (item.type === 'workspace') openWorkspaceLink(item.data.node);
+      else if (item.type === 'folder') openNestedFolder(item.data.node.path);
+      else if (item.type === 'file') reveal(item.id);
+      else if (item.type === 'frame') {
+        if (event.target.closest('.frame-heading')) openNestedFolder(item.data.node.path);
+        else placeAt(event, 'chat');
+      }
+    },
+    onNodeDrag: (_, item, items = []) => {
+      dragItem.current = items.length > 1 || selectedIds.length > 1 ? null : item;
+      scheduleLayoutFrame();
+    },
+    onNodeDragStop: dragStop,
+    onEdgeClick: (event, edge) => {
+      if (panning || mode !== 'select') return;
+      edgePoint.current = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+      setEdgeId(edge.id);
+      setSelectedId(null);
+    },
+    onEdgeContextMenu: edgeContextMenu,
+    onConnect: connect,
+    onReconnect: reconnect,
+    isValidConnection: ({ source, target }) => Boolean(source && target && source !== target),
+    onPaneContextMenu: event => event.preventDefault(),
+  });
+
+  const stickerPickerId = contextMenu?.picker ? contextMenu.ids[0] : null;
+  const previewsReady = !canvasFitPending && canvasVisible && !showGraph;
+  const graphNodes = useMemo(() => rankedNodes.map(node => {
     const expanded = inlineId === node.id;
     const tint = canvasTint(node.color);
     const width = expanded ? editorWidth : node.width;
@@ -1695,7 +1845,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       type: node.kind,
       position: { x: node.x, y: node.y },
       parentId: node.parentId || undefined,
-      selected: selectedIds.includes(node.id),
+      selected: selection.has(node.id),
       deletable: false,
       draggable: mode === 'select' && !panning,
       dragHandle: node.kind === 'frame' ? '.frame-heading' : mediaKinds.has(node.kind)
@@ -1706,39 +1856,27 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       data: {
         node,
         childCount: childCounts.get(node.id) ?? 0,
-        ...(node.kind === 'chat' && chatData(node)),
-        saveSticky: (id, text) => saveStickyContent(id, 'text', text),
-        stickerPaletteOpen: Boolean(contextMenu?.picker && contextMenu.ids[0] === node.id),
-        openStickerPalette: (event, id) => openContextMenu(event, [id], { picker: true }),
-        saveStickyTitle: (id, title) => saveStickyField(id, 'title', title),
-        openMarkdown,
-        openNote,
-        openFolder: openNestedFolder,
+        ...cardActions,
+        ...(node.kind === 'chat' && { ...chatActions, contextSources: contextByChat.get(node.id) }),
+        stickerPaletteOpen: stickerPickerId === node.id,
         workspaces,
-        openWorkspaceLink,
-        removeWorkspaceLink,
-        reveal,
         markdownRevision: markdownRevisions[node.id] ?? 0,
         overviewHeading: overviewHeadings.get(node.id),
-        previewsReady: !canvasFitPending && canvasVisible && !showGraph,
+        previewsReady,
         focusSticker: node.id === newSticker && node.id === selectedId,
         target: node.id === targetId,
         linkStart: linkStart === node.id,
-        placing: mode !== 'select' || panning || selectedIds.length > 1,
+        placing: mode !== 'select' || panning || selection.size > 1,
         expanded,
         narrow: editorWidth < 390,
         large: expanded && largeEditor,
-        resizeChat: id => setLargeChatId(current => current === id ? null : id),
-        close: closeChat,
-        showDetails: () => setDetailsOpen(value => !value),
-        open,
-        resize,
-        resizeEnd,
       },
     };
-  });
+  }), [rankedNodes, inlineId, editorWidth, editorHeight, selection, mode, panning, childCounts,
+    cardActions, chatActions, contextByChat, stickerPickerId, workspaces, markdownRevisions, overviewHeadings,
+    previewsReady, newSticker, selectedId, targetId, linkStart, largeEditor]);
 
-  const graphEdges = board.edges.map(edge => {
+  const graphEdges = useMemo(() => board.edges.map(edge => {
     const isContext = contextByChat.get(edge.target)?.some(source => source.id === edge.source);
     const tint = canvasStroke(edge.color);
     const stroke = tint ?? (isContext || edge.id === edgeId ? 'var(--accent)' : 'var(--canvas-edge)');
@@ -1754,8 +1892,9 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
         labelBgPadding: [6, 4], labelBgBorderRadius: 4,
       } : {}),
     };
-  });
+  }), [board.edges, contextByChat, edgeId]);
 
+  // A new board object also clears draft geometry after a rejected or empty save.
   // Board renders update node content. Pointer gestures update only the canvas store.
   useLayoutEffect(() => {
     const { nodeLookup, setNodes } = flowStore.getState();
@@ -1763,7 +1902,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       ...node,
       measured: nodeLookup.get(node.id)?.measured,
     }, layoutDrafts.current.get(node.id))));
-  }, [flowStore, graphNodes]);
+  }, [flowStore, graphNodes, board]);
 
   const canvasFooter = (
     <div ref={canvasFoot} className={`canvas-foot${edgeId ? ' canvas-foot-edge' : ''}`}>
@@ -1795,25 +1934,8 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
 
   const canvasView = (
     <main className="work-area">
-      <Inspector key={board.root} board={board} title={boardTitle} node={inspectorNode} run={running[selectedId]} {...removalActions}
-        onRemove={node => requestRemoval([node], node.hidden)}
-        visible={inspectorVisible} closeNavigator={() => setNavigatorOpen(false)}
-        close={detailsOpen ? () => setDetailsOpen(false) : closeChat} open={id => {
-          const item = nodesById.get(id);
-          if (item?.kind === 'workspace') openWorkspaceLink(item);
-          else if (item?.kind === 'chat') openTab(id);
-          else if (showGraph) openFromGraph(id);
-          else open(id, true);
-        }}
-        onOpenMarkdown={openMarkdown}
-        onOpenFolder={openNestedFolder}
-        onContextMenu={(event, id) => openContextMenu(event, [id])}
-        create={(kind, parent) => kind === 'sticky' ? addSticker(parent) : makeDialog(kind, parent)}
-        reveal={reveal} rename={node => setDialog({
-          kind: node.kind, node, parent: board.nodes.find(item => item.id === node.parentId),
-        })}
-        reopen={reopen} folder={{ notes: linkedNotes, history: folderChats, openChat: openFolderChat,
-          refresh: refreshFolderContents }} />
+      <Inspector key={board.root} board={board} title={boardTitle} node={inspectorNode} run={running[selectedId]}
+        visible={inspectorVisible} {...inspectorActions} folder={folder} />
       <section ref={canvas} className={`canvas-panel mode-${mode}${panning ? ' canvas-panning' : ''}${inlineId && compactCanvas ? ' canvas-writing' : ''}`}
         aria-label="Канвас" data-ready="true" onKeyDownCapture={canvasContextKey}
         onPointerMove={event => {
@@ -1854,64 +1976,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
             zoomActivationKeyCode={['Meta', 'Control']}
             zoomOnDoubleClick={false} selectNodesOnDrag={true} elevateNodesOnSelect={false}
             deleteKeyCode={null} proOptions={{ hideAttribution: true }}
-            onNodesChange={changes => {
-              const selection = changes.filter(change => change.type === 'select');
-              if (selection.length && !panning) {
-                if (selection.some(change => change.selected)) setEdgeId(null);
-                setSelectedIds(current => {
-                  const next = new Set(current);
-                  for (const change of selection) {
-                    if (change.selected) next.add(change.id);
-                    else next.delete(change.id);
-                  }
-                  return [...next];
-                });
-              }
-              for (const change of changes) {
-                if (change.type === 'position' && change.position && change.dragging) {
-                  drawLayout(change.id, { position: change.position, dragging: true });
-                }
-              }
-            }}
-            onPaneClick={event => {
-              if (panning) return;
-              if (placementModes.has(mode)) placeAt(event, mode, activeTool.chatPreset);
-              else { closeChat(); setEdgeId(null); }
-            }}
-            onDoubleClick={event => {
-              if (mode === 'select' && !panning && event.target.classList.contains('react-flow__pane')) placeAt(event, 'chat');
-            }}
-            onNodeClick={clickNode}
-            onNodeContextMenu={(event, item) => nodeContextMenu(event, item.id)}
-            onSelectionContextMenu={(event, items) => openContextMenu(event, items.map(item => item.id))}
-            onNodeDoubleClick={(event, item) => {
-              if (mode !== 'select' || panning) return;
-              if (canEditMarkdown(item.data.node)) openMarkdown(item.id);
-              else if (item.type === 'chat') open(item.id);
-              else if (item.type === 'workspace') openWorkspaceLink(item.data.node);
-              else if (item.type === 'folder') openNestedFolder(item.data.node.path);
-              else if (item.type === 'file') reveal(item.id);
-              else if (item.type === 'frame') {
-                if (event.target.closest('.frame-heading')) openNestedFolder(item.data.node.path);
-                else placeAt(event, 'chat');
-              }
-            }}
-            onNodeDrag={(_, item, items = []) => {
-              dragItem.current = items.length > 1 || selectedIds.length > 1 ? null : item;
-              scheduleLayoutFrame();
-            }}
-            onNodeDragStop={dragStop}
-            onEdgeClick={(event, edge) => {
-              if (panning || mode !== 'select') return;
-              edgePoint.current = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
-              setEdgeId(edge.id);
-              setSelectedId(null);
-            }}
-            onEdgeContextMenu={edgeContextMenu}
-            onConnect={connect}
-            onReconnect={reconnect}
-            isValidConnection={({ source, target }) => Boolean(source && target && source !== target)}
-            onPaneContextMenu={event => event.preventDefault()}>
+            {...flowActions}>
             <Background gap={24} size={1.2} color="var(--canvas-grid)" />
             {minimap && <MiniMap position="top-right" pannable zoomable style={{ width: 174, height: 116 }}
               nodeColor={node => canvasStroke(node.data.node.color) ?? 'var(--line-active)'}
@@ -1952,7 +2017,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
         )}
         {showGraph ? (
           <ReactFlowProvider>
-            <GraphView boardKey={board.root} nodes={noteGraph.nodes} edges={noteGraph.edges} onOpen={openFromGraph} />
+            <GraphView boardKey={board.root} nodes={noteGraph.nodes} edges={noteGraph.edges} onOpen={inspectorActions.openFromGraph} />
             {canvasFooter}
           </ReactFlowProvider>
         ) : canvasFooter}
@@ -1989,17 +2054,19 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
         onClose={tabId => dispatchWorkspace({ type: 'close', tabId })}
         onSaved={onMarkdownSaved}>
         {editor => (
-          <ChatDraftsContext.Provider value={draftContext}>
-            <WorkspacePanes workspace={workspace} dispatch={dispatchWorkspace} title={workspaceTitle}
-              editor={editor} items={tabItems} running={running} canvas={canvasView} onPick={pickTab}
-              disabled={switchingCanvas}
-              renderChat={id => <ChatTab key={id} data={chatData(nodesById.get(id))} focused={focusedTab === id}
-                onLocate={id => {
-                  const node = nodesById.get(id);
-                  if (node.hidden) changeVisibility([node], false);
-                  else locateCard(id);
-                }} scrollPositions={chatScrollPositions.current} />} />
-          </ChatDraftsContext.Provider>
+          <ChatRunsContext.Provider value={chatRuns}>
+            <ChatDraftsContext.Provider value={draftContext}>
+              <WorkspacePanes workspace={workspace} dispatch={dispatchWorkspace} title={workspaceTitle}
+                editor={editor} items={tabItems} running={running} canvas={canvasView} onPick={pickTab}
+                disabled={switchingCanvas}
+                renderChat={id => <ChatTab key={id} data={{ ...chatActions, node: nodesById.get(id), contextSources: contextByChat.get(id) }} focused={focusedTab === id}
+                  onLocate={id => {
+                    const node = nodesById.get(id);
+                    if (node.hidden) changeVisibility([node], false);
+                    else locateCard(id);
+                  }} scrollPositions={chatScrollPositions.current} />} />
+            </ChatDraftsContext.Provider>
+          </ChatRunsContext.Provider>
         )}
       </MarkdownEditor>
 

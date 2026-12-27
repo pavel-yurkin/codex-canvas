@@ -1,3 +1,4 @@
+import { hash } from 'node:crypto'
 import { opendir, realpath } from 'node:fs/promises'
 import { basename, extname, posix, resolve } from 'node:path'
 import { GFM, parser } from '@lezer/markdown'
@@ -14,6 +15,20 @@ const maxIndexBytes = 24 * 1024 * 1024
 const maxEdges = 30_000
 const unavailablePath = new Set(['EACCES', 'ENOENT', 'ENOTDIR', 'ELOOP', 'EPERM'])
 const markdownParser = parser.configure(GFM)
+
+// Keep only the last scan (already bounded by document count and input bytes).
+// Cache the parse, never the resolved edges or the files' locations.
+let previousScan = new Map()
+
+function parseNote(bytes) {
+  const markdown = decodeMarkdown(bytes)
+  const tree = markdown.includes('[') ? markdownParser.parse(markdown) : undefined
+  // V8 can otherwise retain the entire note behind a short slice of its text.
+  return structuredClone({
+    heading: findNoteHeading(markdown, tree)?.heading ?? '',
+    references: tree ? extractNoteLinks(markdown, tree) : [],
+  })
+}
 
 async function* findVaultMarkdown(root, frames, project) {
   const pending = [{ directory: '', parentId: null }]
@@ -44,14 +59,16 @@ async function* findVaultMarkdown(root, frames, project) {
 }
 
 export async function collectMarkdownLinks(board, excludedRoots) {
-  const { root, nodes } = board.get()
+  const { root, nodes } = board.get({ includeMessages: false })
   const project = excludedRoots && { exclude: new Set(excludedRoots), folders: [] }
   const sources = []
+  const parsed = new Map()
   const reserved = new Set()
   const frames = new Map()
   const rawChatPaths = new Set(nodes.filter(node => node.kind === 'chat' && typeof node.path === 'string')
     .map(node => vaultPathKey(node.path)))
   let byteCount = 0
+  let cachedReferences = 0
 
   function add(document) {
     if (!isVaultMarkdownPath(document.path) || rawChatPaths.has(vaultPathKey(document.path))
@@ -60,13 +77,17 @@ export async function collectMarkdownLinks(board, excludedRoots) {
       const byteLimit = Math.min(maxMarkdownBytes, maxIndexBytes - byteCount)
       const { bytes } = readMarkdownFile(resolve(root, document.path), byteLimit)
       byteCount += bytes.length
-      const markdown = decodeMarkdown(bytes)
-      const tree = markdownParser.parse(markdown)
+      // Recheck the file and its contents even if the size and mtime are unchanged.
+      const digest = hash('sha256', bytes)
+      const note = parsed.get(digest) ?? previousScan.get(digest) ?? parseNote(bytes)
+      // Unresolved references do not count towards the edge limit.
+      if (!parsed.has(digest) && cachedReferences + note.references.length <= maxEdges) {
+        cachedReferences += note.references.length
+        parsed.set(digest, note)
+      }
       sources.push({
-        document: document.kind === 'markdown'
-          ? { ...document, heading: findNoteHeading(markdown, tree)?.heading ?? '' }
-          : document,
-        references: extractNoteLinks(markdown, tree),
+        document: document.kind === 'markdown' ? { ...document, heading: note.heading } : document,
+        references: note.references,
       })
     } catch (error) {
       if (![400, 404, 409, 413, 415].includes(error.status) && !unavailablePath.has(error.code)) throw error
@@ -86,6 +107,7 @@ export async function collectMarkdownLinks(board, excludedRoots) {
     if (!project && (sources.length >= maxDocuments || byteCount >= maxIndexBytes)) break
     if (!reserved.has(vaultPathKey(document.path))) add(document)
   }
+  previousScan = parsed
 
   sources.sort((left, right) => left.document.path.localeCompare(right.document.path))
   const documents = sources.map(source => source.document)

@@ -2,6 +2,7 @@ import { syntaxTree } from '@codemirror/language';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view';
 import { canvasImageUrl } from './ChatImage.jsx';
 import { isMarkdownFileLink, parseWikiLink } from './note-links.js';
+import { liveTables, tableRowAt } from './markdown-tables.js';
 import './live-markdown.css';
 
 const hidden = Decoration.replace({});
@@ -97,10 +98,11 @@ function buildDecorations(view, { id, chat }) {
   const raw = node => doc.sliceString(node.from, node.to);
   const ranges = [];
   const styledLines = new Map();
-  const activeLines = view.hasFocus ? state.selection.ranges.map(range => ({
-    from: doc.lineAt(range.from).from,
-    to: doc.lineAt(range.to).to,
-  })) : [];
+  const activeLines = view.hasFocus ? state.selection.ranges.map(range => {
+    const table = tableRowAt(state, range.head);
+    if (table) return table.cells[table.column];
+    return { from: doc.lineAt(range.from).from, to: doc.lineAt(range.to).to };
+  }) : [];
   const showsSource = (from, to) => activeLines.some(line => line.from <= to && line.to >= from);
   const sameLine = (from, to) => to <= doc.lineAt(from).to;
 
@@ -129,8 +131,10 @@ function buildDecorations(view, { id, chat }) {
   }
 
   function linkLabel(from, to, href, note) {
-    if (note) mark(from, to, 'cm-live-link cm-live-note-link', { 'data-live-note': note, title: note });
-    else mark(from, to, 'cm-live-link', href ? { 'data-live-href': href, title: href } : undefined);
+    const target = note || href;
+    const title = target && `Открыть ссылку (Ctrl/⌘ + клик)\n${target}`;
+    if (note) mark(from, to, 'cm-live-link cm-live-note-link', { 'data-live-note': note, title });
+    else mark(from, to, 'cm-live-link', href ? { 'data-live-href': href, title } : undefined);
   }
 
   function link(node) {
@@ -231,6 +235,8 @@ function buildDecorations(view, { id, chat }) {
         marker(from, to, /^[-+*]$/.test(raw(node)) ? bullet : listNumber);
       } else if (name === 'TaskMarker') {
         marker(from, to, raw(node).toLowerCase() === '[x]' ? checked : unchecked);
+      } else if (name === 'Escape' && raw(node) === '\\|' && node.parent?.name === 'TableCell') {
+        marker(from, from + 1);
       } else if (name === 'WikiLink') {
         wikiLink(node);
       } else if (name === 'Link' || name === 'Image') {
@@ -272,11 +278,18 @@ export function liveMarkdown(context) {
     }
     const href = link?.dataset.liveHref;
     if (!href || !safeExternalHref(href)) return false;
-    view.dom.ownerDocument.defaultView.open(href, '_blank', 'noopener,noreferrer');
+    // The macOS launcher accepts link activations. WebKit classifies
+    // window.open() as a different kind of navigation and drops it.
+    const anchor = view.dom.ownerDocument.createElement('a');
+    anchor.href = href;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    anchor.click();
     return true;
   }
 
   return [
+    liveTables,
     ViewPlugin.fromClass(class {
       constructor(view) {
         this.decorations = buildDecorations(view, context);

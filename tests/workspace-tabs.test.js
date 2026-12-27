@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CANVAS_TAB_ID as canvas, initialWorkspace, restoreWorkspace, updateWorkspace } from '../src/workspace-tabs.js'
+import { CANVAS_TAB_ID as canvas, initialWorkspace, openForkBeside, restoreWorkspace, updateWorkspace } from '../src/workspace-tabs.js'
 
 const apply = (workspace, ...actions) => actions.reduce(updateWorkspace, workspace)
 const open = (tabId, paneId) => ({ type: 'open', tabId, paneId })
@@ -38,6 +38,49 @@ test('opening targets the pane beside the canvas, explicit picks move a tab with
   state = apply(state, { type: 'select', tabId: 'note', paneId: 'right' }, { type: 'merge' })
   assert.equal(state.panes[0].activeId, 'note')
   assert.deepEqual(state.panes[0].tabs, [canvas, 'chat', 'note'])
+})
+
+test('forking a chat keeps the original tab visible and focuses the new chat on the right', () => {
+  const start = apply(initialWorkspace, open('note'), open('chat'), pin('chat'), open('recent'), close('recent'))
+  const state = apply(start, { type: 'fork', sourceId: 'chat', tabId: 'copy' })
+  assert.deepEqual(state.panes, [
+    { id: 'left', tabs: [canvas, 'note', 'chat'], activeId: 'chat' },
+    { id: 'right', tabs: ['copy'], activeId: 'copy' },
+  ])
+  assert.equal(state.focusedPane, 'right')
+  assert.deepEqual(state.pinned, ['chat'])
+  assert.deepEqual(state.closed, start.closed)
+  assert.deepEqual(restoreWorkspace(state), state)
+  assert.equal(start.panes.length, 1)
+  assert.deepEqual(apply(state, close('copy')).panes, start.panes)
+})
+
+test('forks reuse the opposite pane in either direction and preserve its tabs and size', () => {
+  const start = apply(initialWorkspace, open('note'), open('chat'), split, open('note', 'left'),
+    pin('note'), { type: 'ratio', value: 38 })
+  const left = openForkBeside(start, 'chat', 'copy')
+  assert.equal(left.focusedPane, 'left')
+  assert.deepEqual(left.panes, [
+    { id: 'left', tabs: [canvas, 'note', 'copy'], activeId: 'copy' },
+    { id: 'right', tabs: ['chat'], activeId: 'chat' },
+  ])
+  const right = openForkBeside(left, 'copy', 'another')
+  assert.deepEqual(right.panes.map(pane => pane.activeId), ['copy', 'another'])
+  assert.deepEqual(right.panes[1].tabs, ['chat', 'another'])
+  assert.equal(right.focusedPane, 'right')
+  assert.deepEqual(right.pinned, ['note'])
+  assert.equal(right.ratio, 38)
+  assert.deepEqual(openForkBeside(right, 'copy', 'another'), right)
+})
+
+test('a late fork result does not reopen a closed source or duplicate it in another pane', () => {
+  const pending = apply(initialWorkspace, open('chat'), close('chat'))
+  assert.deepEqual(openForkBeside(pending, 'chat', 'copy'), apply(pending, open('copy')))
+  const moved = apply(pending, reopen, split, move('chat', 'left'))
+  const result = openForkBeside(moved, 'chat', 'copy')
+  assert.deepEqual(result.panes.map(pane => pane.activeId), ['chat', 'copy'])
+  assert.deepEqual(result.panes.map(pane => pane.tabs), [[canvas, 'chat'], ['copy']])
+  assert.equal(openForkBeside(moved, 'chat', 'chat'), moved)
 })
 
 test('closing a pane restores a single canvas, reopening recovers side, position and width', () => {

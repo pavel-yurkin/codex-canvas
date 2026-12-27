@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useRef } from 'react';
-import { File, FileOutput, FileText, Folder, Link2, LoaderCircle, LocateFixed, MessageSquare, StickyNote } from 'lucide-react';
+import { createContext, useContext, useEffect, useMemo, useRef } from 'react';
+import { File, FileOutput, FileText, Folder, GitFork, Link2, LoaderCircle, LocateFixed, MessageSquare, StickyNote } from 'lucide-react';
 import ChatImage, { canvasImagePath } from './ChatImage.jsx';
 import ChatTranscript, { ChatPreview, ExampleDialogue } from './ChatTranscript.jsx';
 import MessageEditor from './MessageEditor.jsx';
@@ -10,6 +10,17 @@ import './chat-example.css';
 import './chat-tab.css';
 
 export const ChatDraftsContext = createContext(null);
+export const ChatRunsContext = createContext(null);
+
+// A stream updates its card and tab without replacing the canvas node list.
+export function useChatData(data) {
+  const { running, chatActivity, chatHistoryStatus } = useContext(ChatRunsContext);
+  const { id } = data.node;
+  const run = running[id];
+  const activity = chatActivity[id];
+  const historyStatus = chatHistoryStatus[id];
+  return useMemo(() => ({ ...data, run, activity, historyStatus }), [data, run, activity, historyStatus]);
+}
 
 const contextIcons = { frame: Folder, folder: Folder, file: File, chat: MessageSquare, markdown: FileText, sticky: StickyNote };
 
@@ -43,6 +54,22 @@ export function exampleForChat(node) {
   if (!example || node.messages?.length || node.threadId || node.archived || node.deferredHistory) return null;
   return [example.question, example.answer, example.detail].every(text => typeof text === 'string' && text.trim())
     ? example : null;
+}
+
+export function ForkChatButton({ data, inTab = false }) {
+  const { node, run, forkChat } = data;
+  if (node.archived) return null;
+  const busy = run?.kind === 'fork';
+  const label = busy ? 'Создаём копию чата…' : 'Разветвить чат';
+  return (
+    <button type="button" className={inTab ? 'button outline chat-fork' : 'card-more chat-fork nodrag nopan'}
+      aria-label={label} disabled={Boolean(run)}
+      title={run ? run.status : 'Разветвить чат — создать рядом независимую копию со всей перепиской'}
+      onClick={event => { event.stopPropagation(); forkChat(node.id, inTab); }}>
+      {busy ? <LoaderCircle size={15} className="conversion-spinner" /> : <GitFork size={15} aria-hidden="true" />}
+      {inTab && <span>Разветвить</span>}
+    </button>
+  );
 }
 
 export function ChatRunActions({ data, compact }) {
@@ -126,7 +153,8 @@ export function ChatContent({ data, inline = false, autoFocus = true, scrollPosi
   );
 }
 
-export default function ChatTab({ data, focused, onLocate, scrollPositions }) {
+export default function ChatTab({ data: card, focused, onLocate, scrollPositions }) {
+  const data = useChatData(card);
   const { node } = data;
   // Clicking anywhere inside an already visible split must not steal focus from its controls.
   const focusOnOpen = useRef(focused);
@@ -140,6 +168,7 @@ export default function ChatTab({ data, focused, onLocate, scrollPositions }) {
             aria-label={node.hidden ? 'Вернуть на канвас' : 'Показать карточку на канвасе'} onClick={() => onLocate(node.id)}>
             <LocateFixed size={15} /><span>{node.hidden ? 'Вернуть на канвас' : 'На канвас'}</span>
           </button>
+          <ForkChatButton data={data} inTab />
           <ChatRunActions data={data} />
         </div>
       </header>

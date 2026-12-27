@@ -2,7 +2,7 @@ import { memo, useCallback, useContext, useRef } from 'react';
 import { Handle, NodeResizer, Position, useStore } from '@xyflow/react';
 import { ArrowUpRight, FileText, Folder, Link2, Maximize2, MessageSquare, Minimize2, MoreHorizontal, PanelsTopLeft } from 'lucide-react';
 import ArtifactPreview from './ArtifactPreview.jsx';
-import { ChatContent, ChatDraftsContext, ChatRunActions, exampleForChat } from './ChatPanel.jsx';
+import { ChatContent, ChatDraftsContext, ChatRunActions, ForkChatButton, exampleForChat, useChatData } from './ChatPanel.jsx';
 import { ExampleDialogue } from './ChatTranscript.jsx';
 import { DirectoryEntryNode, ImageNode, MarkdownNode, StickyNode, WorkspaceNode } from './MediaNodes.jsx';
 import { showsChatComposer } from './board.js';
@@ -23,9 +23,13 @@ export function FrameNode({ data, selected }) {
 }
 
 export function ChatNode({ data, selected }) {
-  const { node, run, expanded, narrow, large, resizeChat, linkStart, close, showDetails, contextSources = [] } = data;
   const { drafts } = useContext(ChatDraftsContext);
-  const draft = drafts[node.id] || '';
+  const chat = useChatData(data);
+  return <ChatCard data={chat} selected={selected} draft={Boolean(drafts[data.node.id])} />;
+}
+
+const ChatCard = memo(function ChatCard({ data, selected, draft }) {
+  const { node, run, expanded, narrow, large, resizeChat, linkStart, close, showDetails, contextSources = [] } = data;
   const lastMessage = node.messages?.at(-1);
   const example = !run && exampleForChat(node);
   const inline = !expanded && showsChatComposer(node);
@@ -36,7 +40,7 @@ export function ChatNode({ data, selected }) {
   const artifact = node.archived && node.artifactPath;
   const converting = run?.kind === 'convert';
   const status = example ? (draft ? 'Пример · есть черновик' : 'Пример диалога')
-    : converting ? 'Конвертация' : run ? 'Ответ в процессе' : node.archived ? 'В архиве'
+    : converting ? 'Конвертация' : run?.kind === 'fork' ? 'Создаём копию' : run ? 'Ответ в процессе' : node.archived ? 'В архиве'
       : draft ? 'Есть черновик' : node.deferredHistory ? 'Чат Codex'
         : lastMessage?.role === 'assistant' ? 'Готово' : lastMessage ? 'Без ответа' : 'Новый чат';
   const openLabel = artifact ? 'Открыть Markdown' : node.archived ? 'Открыть архив' : 'Открыть чат';
@@ -48,7 +52,8 @@ export function ChatNode({ data, selected }) {
       <Handle type="source" id="out" position={Position.Right} />
       <div className="chat-card-heading">
         <span className="chat-card-icon"><Icon size={16} strokeWidth={2} /></span>
-        <strong>{node.title}</strong>
+        <strong title={node.title}>{node.title}</strong>
+        {!data.placing && <ForkChatButton data={data} />}
         {!artifact && !data.placing && (
           <button className="card-more chat-to-tab nodrag nopan" type="button" title="Открыть в отдельной вкладке"
             aria-label="Открыть чат в отдельной вкладке"
@@ -105,7 +110,7 @@ export function ChatNode({ data, selected }) {
       )}
     </article>
   );
-}
+});
 
 // React Flow positions the wrapper. Cursor movement alone need not render a card's content.
 function sameCardContent(previous, next) {
