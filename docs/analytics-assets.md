@@ -1,6 +1,6 @@
 # Analytics example images
 
-The [example template](../server/analytics-example.js) copies these static PNGs into each new workspace. Replace them or disconnect their arrows when you change the data.
+The [example template](../server/analytics-example.js) copies these static PNGs into each new analytics workspace. Replace them or disconnect their arrows when you change the data.
 
 - [Conversion by platform](../server/analytics-assets/conversion.png) plots paid orders divided by all orders for June 1–7 and June 8–14, 2026. Android goes from 80% to 60%. Both iOS and web remain at 80%.
 - [Contributions to paid orders](../server/analytics-assets/impact.png) starts at 4,000 payments. Higher order volume adds 160 at the original rate. The lower Android conversion rate subtracts 440, leaving 3,720 payments.

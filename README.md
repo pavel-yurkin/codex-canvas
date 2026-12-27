@@ -2,7 +2,7 @@
 
 A local visual workspace for Codex chats and Markdown notes. Work directly on the canvas or open [chats and notes in tabs](#tabs-and-split-panes) to compare them side by side.
 
-[Run locally](#run-locally) · [Open a folder](#open-a-folder) · [Canvas shortcuts](#canvas-shortcuts) · [Remove a card or file](#remove-a-card-or-file) · [Tab shortcuts](#tab-shortcuts) · [Try the analytics example](#analytics-example)
+[Run locally](#run-locally) · [Open a folder](#open-a-folder) · [Canvas shortcuts](#canvas-shortcuts) · [Fork a chat](#fork-a-chat) · [Remove a card or file](#remove-a-card-or-file) · [Tab shortcuts](#tab-shortcuts) · [Tables](#tables) · [Try the analytics example](#analytics-example)
 
 ## Open a folder
 
@@ -48,11 +48,23 @@ The zoom controls offer mouse and trackpad navigation and a button to fit the bo
 
 Choose **Папка** and click the canvas to create a subfolder. Click inside an existing frame to nest it. A folder frame shows files from the same directory tree. Use **Доска** for a [separate workspace](#nested-boards) with its own canvas.
 
-Opening a folder uses its original files. Importing creates a **copy** in the open folder or the frame where you drop it. Drag in UTF-8 `.md` or `.markdown` files up to 2 MiB each, or use **Markdown** in the toolbar. Drop or paste PNG, JPEG, GIF, WebP, or AVIF images up to 8 MiB each. Use the image card's header button to open a larger preview. A sticky note is saved as a Markdown file.
+Opening a folder uses its original files. Importing creates a **copy** in the open folder or the frame where you drop it. Drag in UTF-8 `.md` or `.markdown` files up to 2 MiB each, or use **Markdown** in the toolbar. Drop or paste PNG, JPEG, GIF, WebP, or AVIF images up to 8 MiB each. Use the image card's header button to open a larger preview. Sticky notes save to Markdown 300 ms after you stop typing or when you leave the text box.
 
 Select or right-click a card, folder heading, or connection to open its color palette. Shift-click several cards to color them together. Choose one of six swatches or click the rainbow ring (**Свой цвет**) to use the system picker or enter a six-digit HEX code. Confirm a custom color with Enter or the checkmark. The crossed circle (**По умолчанию**) clears the assigned color.
 
 Orbis saves colors in the board layout and includes them in `.canvas` exports. They also appear on the minimap and in the relationship graph. Coloring a folder leaves its contents unchanged.
+
+### Fork a chat
+
+To try a different follow-up, wait for the current reply to finish and click **Разветвить** in the chat header. On a card or in a narrow pane, look for the fork icon with the tooltip **Разветвить чат**. For an archived chat, choose **Вернуть в работу** first.
+
+Orbis places a new card near the original in the same folder. From a tab, it also opens the copy in the adjacent pane. If both panes are already open, the other pane keeps its existing tabs.
+
+![The original chat on the left still has its draft. The copy on the right continues with a different question.](docs/images/chat-fork.png)
+
+The copy has a separate Codex thread with the conversation through the last message. It starts with the same model settings, its own transcript and copies of sent attachments. Unsent text and pending attachments stay in the original. Forking an empty chat creates a second empty card without starting a Codex session.
+
+**Both chats can edit the same project files.** Incoming links point to the same [sources](#connect-sources-to-a-chat), so both chats receive later changes to those sources. Outgoing links stay with the original.
 
 ### Chat controls
 
@@ -100,16 +112,17 @@ The card and tab share one Codex thread, message draft, attachments, settings, a
 | --- | --- |
 | Find a chat or note | Click **+** in the pane where you want it, then search by title. Choosing a tab from the other pane moves it here. |
 | Start a chat | Choose **+** → **Новый чат**. Its card appears at the root of the workspace. To start in a subfolder, place a chat card inside its frame. |
+| Continue a conversation in two panes | [Fork the chat](#fork-a-chat) from its tab. Send a different follow-up in each pane. |
 | Work beside the canvas | Right-click a chat or Markdown card and choose **Открыть рядом с канвасом**, or drag its tab to the right edge of the workspace. |
 | Arrange two panes | Drag tabs within or between panes. Drag the divider to resize, double-click it for equal widths, or select **Объединить панели** to return to one pane. |
 | Protect a tab | Right-click it and choose **Закрепить вкладку**. Click the pin to unpin it before closing. The canvas tab always stays open. |
 | Close or restore tabs | Middle-click to close a tab. Right-click a tab to close others, close tabs to its right, or choose **Открыть закрытую вкладку**. If a Markdown file can't be saved, you'll be prompted before it closes. |
 
-Each workspace remembers its tab order, active tabs, pins, divider position, and up to 20 recently closed tabs on this device. The browser and macOS app keep separate layouts. Chat message drafts survive a page reload in the same browser session. Wait for **Сохранено** on edited notes before reloading and reattach any unsent files afterward.
+Each workspace remembers tab order, active tabs, pins, the divider position, and up to 20 recently closed tabs. The browser and macOS app keep separate layouts. Switching folders preserves chat drafts and unsent images. Reloading the page in the same browser tab keeps the draft text, but you need to reattach unsent images. Wait for **Сохранено** on edited notes before reloading.
 
 ### Tab shortcuts
 
-The macOS app lists these commands in **Вкладки**. Browsers may reserve the same shortcuts for browser tabs.
+The macOS app lists these commands in **Вкладки**. Orbis also accepts Ctrl in place of ⌘. Browsers may reserve these shortcuts for browser tabs.
 
 | macOS | Action |
 | --- | --- |
@@ -118,7 +131,9 @@ The macOS app lists these commands in **Вкладки**. Browsers may reserve t
 | `⇧⌘T` | Reopen the last closed tab |
 | `⇧⌘[` / `⇧⌘]` | Switch to the previous or next tab |
 
-With the tab strip focused, use `←` / `→` to navigate, `Alt+Shift+←` / `Alt+Shift+→` to reorder, and `Shift+F10` to open the tab menu.
+Use `Ctrl+Tab` or `Ctrl+Shift+Tab` to cycle through both panes. `⌘1` through `⌘9` or `Ctrl+1` through `Ctrl+9` select tabs by position, starting in the left pane.
+
+With the tab strip focused, use `←` / `→` to navigate, `Home` / `End` to jump to the first or last tab in that pane, and `Alt+Shift+←` / `Alt+Shift+→` to reorder. Press `Shift+F10` to open the tab menu or `Delete` to close an unpinned chat or note.
 
 ## Analytics example
 
@@ -152,11 +167,27 @@ Open **Разбор Android** in the analytics example to compare the two app ve
 
 Markdown cards use the first nonempty top-level H1 as their title, falling back to the file title. Hover over the heading to see the file title. Below 55% zoom, unselected cards show only their titles. Select a card for a preview at any zoom, or zoom in to read the visible cards. Resize a card to reveal more text.
 
-Double-click a note to edit it with live formatting, tabs, and resizable split panes. Type `[[` to find and link a note, then Cmd/Ctrl-click a link to open it. Backlinks list the files that reference the current note.
+Double-click a note to edit it with live formatting. Type `[[` to find and link another note. **Обратные ссылки** lists the files that reference the current note.
+
+In the editor, **⌘-click on macOS** or **Ctrl-click on Windows and Linux** opens a link, including inside a table. Click the underlined label. Note links open in Orbis, and web links open in your browser. A plain click places the cursor and reveals the Markdown so you can edit the label or address.
 
 Markdown notes and archived chat summaries save automatically 750 ms after you stop typing. Use `⌘S` or `Ctrl+S` to save immediately. Closing a tab or switching workspaces also triggers a save. Before sending a chat message, Orbis saves pending edits to linked notes so Codex receives the latest text.
 
 If another editor changed the file, autosave pauses and preserves your draft. Copy any edits you want to keep before choosing **Загрузить с диска** to reload the external version. A chat that needs an unsaved source waits for you to resolve the conflict and send again.
+
+### Tables
+
+Open a note with a Markdown table or choose **Вставить таблицу** in the editor toolbar to insert a three-column table. Click a cell to edit it. The other cells keep their formatting and links. Text wraps inside cells and wide tables scroll horizontally within the pane.
+
+![A launch plan with wrapped text, a right-aligned numeric column and links to supporting notes](docs/images/markdown-table.png)
+
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Move to the next or previous cell. Tab in the last cell adds a row. |
+| `Enter` | Move down in the same column, adding a row at the bottom. |
+| `⌘Enter` on macOS or `Ctrl+Enter` elsewhere | Continue writing below the table. |
+
+Use **Разметка** to edit the Markdown directly, including column separators and alignment markers. The live grid supports top-level GitHub Flavored Markdown tables with a header and divider row. Tables inside lists or quotes keep their Markdown syntax. Typing a literal pipe in a grid cell inserts `\|` in the file.
 
 ## Relationship graph
 
@@ -172,7 +203,7 @@ Choose **Экспорт .canvas** in the top bar and save the file in the worksp
 
 ## Run locally
 
-Install Node.js 24+ and pnpm. Sign in to the Codex CLI for chat history and live conversations. You can open folders and edit local notes without starting a Codex session.
+Install Node.js 24+ and pnpm. Sign in to the Codex CLI for chat history and live conversations. You can open folders and edit notes in the browser even if the CLI is unavailable.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -182,13 +213,15 @@ pnpm start
 
 Open [127.0.0.1:4321](http://127.0.0.1:4321) and [choose a folder](#open-a-folder). For hot reload, leave the server on port 4321 and run `pnpm dev` in another terminal. Vite proxies `/api` to that server.
 
-Run `pnpm test` to check the HTTP API, folder sync, card removal, exports, chat context, autosave, tabs, and graph routing. Tests use temporary folders and simulate Codex requests and Trash operations.
+Run `pnpm test` to check the HTTP API, folder sync, card removal, exports, chat forks and context, Markdown tables, autosave, tabs, and graph routing. Tests use temporary folders and simulate Codex requests and Trash operations. See [Verification](docs/verification.md) for isolated server checks, browser tests and reproducible benchmarks.
 
 ### macOS app
 
-On macOS 13+, install Xcode Command Line Tools. After building, run `./macos/install-launcher.sh` and open **Orbis** from `~/Applications`. Keep the project directory in place. The app serves the build from this checkout and reuses a matching server on port 4321.
+On macOS 13+, install Xcode Command Line Tools. After building, run `./macos/install-launcher.sh` and open **Orbis** from `~/Applications`. Keep the project directory in place. The app reuses an Orbis server on port 4321 if its legacy folder matches. To start its own server, the launcher needs both Node.js and the Codex CLI. If it cannot find them, set the [executable paths](#configuration-and-older-folders) when running the installer.
 
-To update, let requests finish, save your work, quit Orbis, and rerun `pnpm install --frozen-lockfile`, `pnpm build`, and the installer. Restart a manually started server with `pnpm start` after stopping the old process. If the app's LaunchAgent is already running, restart it with `launchctl kickstart -k "gui/$(id -u)/local.codex-canvas.server"` before reopening Orbis.
+To update, let requests finish, save your work and quit Orbis. Run `pnpm install --frozen-lockfile` and `pnpm build` in the updated checkout. Rerun the installer if the launcher or its settings changed.
+
+Server changes such as chat forking require a server restart. Reloading the window with `⌘R` only refreshes the interface. If the app's LaunchAgent is running, restart it with `launchctl kickstart -k "gui/$(id -u)/local.codex-canvas.server"` before reopening Orbis. For a manually started server, stop the old process and run `pnpm start` again.
 
 The installer preserves existing launcher settings and the WebKit data store. When migrating the original Codex Canvas launcher for this checkout, it backs up the old app under `~/Library/Application Support/Codex Canvas/LauncherBackup.*/`.
 
@@ -198,19 +231,21 @@ A workspace is a folder with its own canvas. A direct link such as `/?workspace=
 
 | Location | Contents |
 | --- | --- |
-| `.codex-canvas.json` in each opened folder | Card metadata, positions, connections, colors, and hidden cards |
+| `.codex-canvas.json` in each opened folder | Card metadata and positions, connections, colors, hidden cards, sticky note text, and loaded chat messages |
 | `canvas-workspace-boards/` | Folders created by Orbis, each with a `.codex-canvas-workspace.json` identity marker |
 | `canvas-workspace-boards/.projects/` | Registrations for folders opened in place |
 | `chat_archive/` inside a chat's folder | Archived transcripts and attachments |
 | Browser or app storage | Tab layouts, pins, recent closures, graph positions, and drafts |
 
-Subfolders appear as nested frames. Double-click a frame heading to open the folder as its own workspace. Hidden entries, dependency folders, symlinks, and internal chat data are skipped during sync. Codex chats appear in their working folders. Opening a chat loads its history and saves a Markdown transcript there.
+Subfolders appear as nested frames. Double-click a frame heading to open the folder as its own workspace. Sync skips hidden entries, `node_modules`, symlinks, and internal chat data. Codex chats appear in their working folders. Opening a chat loads its history and saves a Markdown transcript there.
 
 On macOS the trash icon in the folder switcher moves the **actual directory and its contents** to the Trash. Use **Закрыть папку** to leave a workspace while keeping the files in place.
 
 ### Configuration and older folders
 
-For an existing Codex Canvas project, open `canvas-workspace/` manually or use the [previous board link](http://127.0.0.1:4321/?workspace=default). Orbis keeps the original files and ID. On first reopen, Orbis copies a legacy layout into the folder if its local layout is missing. The original layout stays in place.
+The legacy `canvas-workspace/` folder stays out of **Мои папки** and keeps the `default` ID. Open it with **Открыть папку** or use the [previous board link](http://127.0.0.1:4321/?workspace=default) if it already contains `.codex-canvas.json`.
+
+For older folders registered under `.projects/`, Orbis copies the previous layout into the folder on first reopen if the local layout is missing. It keeps the original copy and workspace ID.
 
 | Variable | Purpose |
 | --- | --- |
