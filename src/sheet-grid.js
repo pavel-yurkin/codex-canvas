@@ -3,6 +3,36 @@ export const maxCols = 16_384;
 export const maxChanges = 5000;
 export const maxCellLength = 32_767;
 export const tooManyCells = 'Выбери не больше 5 000 ячеек за один раз.';
+export const sheetRowHeight = 28;
+const imageRowHeight = 72;
+
+// Keep the virtual grid sparse even if the workbook uses the last Excel row.
+export function sheetRowLayout(images) {
+  const imageRows = new Set(Array.from(images.keys(), key => Math.floor(key / maxCols)));
+  const sorted = [...imageRows].sort((a, b) => a - b);
+  const height = row => imageRows.has(row) ? imageRowHeight : sheetRowHeight;
+  function top(row) {
+    let first = 0;
+    let last = sorted.length;
+    while (first < last) {
+      const middle = Math.floor((first + last) / 2);
+      if (sorted[middle] < row) first = middle + 1;
+      else last = middle;
+    }
+    return row * sheetRowHeight + first * (imageRowHeight - sheetRowHeight);
+  }
+  function at(offset) {
+    let first = 0;
+    let last = Math.min(maxRows, Math.floor(offset / sheetRowHeight) + 1);
+    while (first + 1 < last) {
+      const middle = Math.floor((first + last) / 2);
+      if (top(middle) <= offset) first = middle;
+      else last = middle;
+    }
+    return first;
+  }
+  return { top, height, at };
+}
 
 export function columnName(index) {
   let name = '';

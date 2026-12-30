@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef } from 'react';
-import { FileOutput, GitFork, LoaderCircle, LocateFixed, MessageSquare } from 'lucide-react';
+import { FileDown, FileOutput, GitFork, LoaderCircle, LocateFixed, MessageSquare, Pencil } from 'lucide-react';
+import { canSaveChatTranscript } from './board.js';
 import ChatContext from './ChatContext.jsx';
 import ChatTranscript, { ChatPreview, ExampleDialogue } from './ChatTranscript.jsx';
 import MessageEditor from './MessageEditor.jsx';
@@ -29,6 +30,19 @@ export function exampleForChat(node) {
     ? example : null;
 }
 
+export function RenameChatButton({ data, inTab = false }) {
+  const { node, rename } = data;
+  if (!rename || data.placing) return null;
+  return (
+    <button type="button" className={inTab ? 'icon-btn chat-rename' : 'card-more chat-rename nodrag nopan'}
+      aria-label="Переименовать чат" title="Переименовать чат"
+      onClick={event => { event.stopPropagation(); rename(node); }}
+      onDoubleClick={event => event.stopPropagation()}>
+      <Pencil size={14} aria-hidden="true" />
+    </button>
+  );
+}
+
 export function ForkChatButton({ data, inTab = false }) {
   const { node, run, forkChat } = data;
   if (node.archived) return null;
@@ -46,7 +60,7 @@ export function ForkChatButton({ data, inTab = false }) {
 }
 
 export function ChatRunActions({ data, compact }) {
-  const { node, run, convert } = data;
+  const { node, run, convert, exportChat } = data;
   const { catalog, options, changeOptions } = useContext(ChatDraftsContext);
   const settings = options[node.id] ?? node.runDefaults;
   const converting = run?.kind === 'convert';
@@ -55,6 +69,12 @@ export function ChatRunActions({ data, compact }) {
     <>
       {!node.archived && <RunOptions catalog={catalog} options={settings}
         onChange={value => changeOptions(node.id, value)} disabled={Boolean(run)} />}
+      <button className="button outline chat-export" type="button" disabled={Boolean(run) || !canSaveChatTranscript(node)}
+        title="Сохранить переписку в .md" aria-label="Сохранить переписку в .md"
+        onClick={event => { event.stopPropagation(); exportChat(node.id); }}>
+        {run?.kind === 'export' ? <LoaderCircle size={14} className="conversion-spinner" /> : <FileDown size={14} />}
+        {!compact && <span>Сохранить .md</span>}
+      </button>
       {!artifact && (
         <button className="button outline chat-convert" type="button" disabled={Boolean(run) || !node.messages?.length}
           title={!node.messages?.length ? 'Сначала отправь сообщение' : 'Сжать переписку и сохранить итог'}
@@ -139,7 +159,10 @@ export default function ChatTab({ data: card, focused, onLocate, scrollPositions
     <section className="chat-tab" data-chat-id={node.id} aria-label={`Чат Codex «${node.title}»`}>
       <header className="chat-tab-heading">
         <MessageSquare size={17} aria-hidden="true" />
-        <h2 title={node.title}>{node.title}</h2>
+        <div className="chat-tab-title">
+          <h2 title={node.title}>{node.title}</h2>
+          <RenameChatButton data={data} inTab />
+        </div>
         <div className="chat-header-actions">
           <button type="button" className="button outline chat-locate" title={node.hidden ? 'Вернуть на канвас' : 'Показать карточку на канвасе'}
             aria-label={node.hidden ? 'Вернуть на канвас' : 'Показать карточку на канвасе'} onClick={() => onLocate(node.id)}>

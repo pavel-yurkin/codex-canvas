@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { collectLinkedContext } from '../server/chat-context.js'
@@ -58,7 +58,7 @@ test('analytics workspace keeps its layout and passes fresh data and answers to 
     assert.deepEqual(chat.messages, [])
     assert.match(chat.promptTemplate, /\S/u)
     for (const field of ['question', 'answer', 'detail']) assert.match(chat.exampleDialogue[field], /\S/u)
-    assert.equal(readFileSync(join(initial.root, chat.path), 'utf8'), '# Переписка\n')
+    assert.equal(chat.path, undefined)
     const context = await sources(chat)
     imagePaths.add(context.find(source => source.kind === 'image').path)
     assert.ok(context.filter(source => source.kind === 'chat').every(source => source.text === ''))

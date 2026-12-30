@@ -36,6 +36,8 @@
   font: 650 11px/1.1 var(--mono);
   padding: 2px 4px;
 }
+.chat-shortcuts[data-windows-shortcuts] .chat-shortcut kbd,
+.shortcut-row[data-windows-shortcuts] kbd { font-size: 10px; padding-inline: 3px; }
 .chat-shortcut strong {
   max-width: 100%;
   white-space: nowrap;
@@ -62,7 +64,6 @@
   .chat-shortcut svg { display: none; }
   .chat-shortcut strong { white-space: normal; overflow-wrap: anywhere; max-height: 2.5em; }
 }
-
 .shortcut-settings.name-dialog {
   width: min(736px, 100% - 28px);
   max-height: calc(100dvh - 36px);
@@ -99,6 +100,7 @@
   .shortcut-settings form { padding: 14px; }
   .shortcut-settings .shortcut-head { display: none; }
   .shortcut-row { grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }
+  .shortcut-row[data-windows-shortcuts] { grid-template-columns: 56px minmax(0, 1fr) minmax(0, 1fr); }
   .shortcut-row select { padding: 8px 4px; }
   .shortcut-row select:first-of-type, .shortcut-chat { grid-column: 2 / -1; }
   .shortcut-row [data-slot-model] { grid-column: 2; }

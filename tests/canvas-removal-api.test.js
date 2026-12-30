@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -68,6 +68,6 @@ test('removing cards affects only the selected canvas and a stale file deletion 
   await request(endpoint, 'DELETE', {}, 400)
   await request(endpoint, 'DELETE', { path: 'stale.md', artifactPath: null, threadId: null }, 409)
   assert.ok((await request(scope + 'board')).nodes.some(node => node.id === chat.id))
-  assert.equal(chat.path, 'цпт.md')
-  await readFile(join(project, chat.path))
+  assert.equal(chat.path, undefined)
+  assert.ok(!(await readdir(project)).includes('цпт.md'))
 })

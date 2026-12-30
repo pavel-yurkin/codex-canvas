@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -8,6 +8,7 @@ import { maxMarkdownBytes } from '../server/canvas-items.js'
 import { collectLinkedContext } from '../server/chat-context.js'
 import { collectMarkdownLinks } from '../server/markdown-links.js'
 import { createWorkspaceRegistry } from '../server/workspaces.js'
+import { tryFileSymlink } from './fs-fixtures.js'
 
 function fixture(t) {
   const temp = realpathSync(mkdtempSync(join(tmpdir(), 'orbiwise-links-')))
@@ -28,12 +29,13 @@ test('Connector writes a relative Markdown link, indexes a backlink, and round-t
   const source = note('Основная', original, folder.id)
   const target = note('План [2] (Q#1)%', '# План')
   chmodSync(join(root, source.path), 0o600)
+  const permissions = statSync(join(root, source.path)).mode & 0o777
   const before = board.getMarkdown(source.id)
   const edge = arrow(source, target)
   assert.deepEqual(board.setEdges([edge]).changedMarkdown, [source.id])
   assert.equal(read(source), original + '\r\n[План \\[2\\] (Q#1)%](../%D0%9F%D0%BB%D0%B0%D0%BD%20%5B2%5D%20%28Q%231%29%25.md)\r\n')
   assert.equal(read(target), '# План')
-  assert.equal(statSync(join(root, source.path)).mode & 0o777, 0o600)
+  assert.equal(statSync(join(root, source.path)).mode & 0o777, permissions)
   const links = await collectMarkdownLinks(board, [])
   assert.deepEqual(links.edges.map(({ source, target }) => [source, target]), [[source.id, target.id]])
   assert.throws(() => board.saveMarkdown(source.id, before), { status: 409 })
@@ -131,7 +133,7 @@ test('Source and target moves, frame renames, and hiding maintain the correct fi
   assert.equal(read(source), 'Text')
 })
 
-test('Chat deep links use the selected folder and preserve transcripts and context through forks', async t => {
+test('Chat deep links use the selected folder and preserve context through forks without writing transcripts', async t => {
   const { root, temp, read } = fixture(t)
   const registry = () => createWorkspaceRegistry(join(temp, 'Legacy'), join(temp, 'Storage'))
   const folders = registry()
@@ -139,11 +141,10 @@ test('Chat deep links use the selected folder and preserve transcripts and conte
   const { board } = folders.open(id)
   const source = board.create({ kind: 'markdown', title: 'Source', text: 'Reference' })
   const chat = board.create({ kind: 'chat', title: 'Chat' })
-  const original = read(chat)
   board.setEdges([arrow(source, chat), arrow(chat, source, 'b')])
   const link = `[Чат · Chat](?workspace=${id}&node=${chat.id})`
   assert.equal(read(source), 'Reference\n\n' + link)
-  assert.equal(read(chat), original)
+  assert.equal(chat.path, undefined)
   const context = await collectLinkedContext(board, chat.id, board.getChatFolder(chat.id), [])
   assert.deepEqual(JSON.parse(context.text.split('\n')[1]).sources.map(item => item.text), [read(source)])
   const reopened = registry().open(id).board
@@ -155,6 +156,7 @@ test('Chat deep links use the selected folder and preserve transcripts and conte
   assert.equal(read(source), 'Reference\n\n' + link.replace('· Chat', '· Changed'))
   reopened.setEdges([])
   assert.equal(read(source), 'Reference')
+  assert.deepEqual(readdirSync(root).filter(name => name.endsWith('.md')), ['Source.md'])
 })
 
 test('Local files and images get normal relative links without embedding their contents', t => {
@@ -185,8 +187,9 @@ test('Unclosed code, unsafe paths and oversized notes cannot cause partial chang
   assert.throws(() => board.setEdges(edges), { status: 413 })
   const outside = join(temp, 'Secret.md')
   renameSync(path, outside)
-  symlinkSync(outside, path)
-  assert.throws(() => board.setEdges(edges), { status: 409 })
+  if (tryFileSymlink(t, outside, path)) {
+    assert.throws(() => board.setEdges(edges), { status: 409 })
+  }
   assert.deepEqual(board.get().edges, [])
   assert.equal(read(source), 'Text')
   assert.equal(readFileSync(outside, 'utf8'), 'x'.repeat(maxMarkdownBytes))

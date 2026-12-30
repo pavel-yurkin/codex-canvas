@@ -2,16 +2,22 @@ import { useEffect, useMemo } from 'react';
 import WorkspaceView from './WorkspaceView.jsx';
 import { CANVAS_TAB_ID } from './workspace-tabs.js';
 import { checkSheets, releaseSheets, sheetDirty, sheetSaving, useSpreadsheetStatus } from './spreadsheet-store.js';
+import { quickChatSlotCount } from './chat-shortcuts.js';
+import { isWindows } from './platform.js';
 
 // Listen before CodeMirror and the composer consume key events. Native macOS menu
 // commands use the same DOM events and therefore the same unsaved-file checks.
 export default function WorkspacePanes({ workspace, dispatch, title, items, editor, running, canvas,
-  renderChat, renderPresentation, renderSpreadsheet, onSheetError, onPick, onChatShortcut, disabled }) {
+  canvasSpreadsheetId, renderChat, renderPresentation, renderSpreadsheet, onSheetError, onPick, onChatShortcut, disabled }) {
   const { focusedPane, panes, ratio, closed, pinned } = workspace;
   const { renderDocument, isDirty, isSaving } = editor;
   const byId = useMemo(() => new Map(items.map(item => [item.id, item])), [items]);
   useSpreadsheetStatus();
-  useEffect(() => { releaseSheets(new Set(panes.flatMap(pane => pane.tabs))); }, [panes]);
+  useEffect(() => {
+    const openIds = new Set(panes.flatMap(pane => pane.tabs));
+    if (canvasSpreadsheetId) openIds.add(canvasSpreadsheetId);
+    releaseSheets(openIds);
+  }, [panes, canvasSpreadsheetId]);
   function requestClose(ids) {
     try { checkSheets(Array.isArray(ids) ? ids : [ids]); }
     catch (error) { return onSheetError(error.message); }
@@ -25,16 +31,21 @@ export default function WorkspacePanes({ workspace, dispatch, title, items, edit
         || document.querySelector('dialog[open], [aria-modal="true"]')) return;
       const focused = panes.find(pane => pane.id === focusedPane);
       const { code, shiftKey } = event;
-      // Only Command takes over the first four numbers. Ctrl+1…9 still
-      // addresses every tab, including while a composer or editor has focus.
-      if (event.metaKey && !event.ctrlKey && !shiftKey && (/^Digit[1-4]$/.test(code) || code === 'Comma')) {
+      // Some Windows input sources provide a virtual key without a physical key code.
+      const virtualKey = isWindows && !code ? event.keyCode : 0;
+      const virtualDigit = virtualKey >= 0x31 && virtualKey <= 0x39 ? virtualKey - 0x30 : 0;
+      const digit = /^Digit[1-9]$/.test(code) ? Number(code.at(-1)) : virtualDigit;
+      const primary = isWindows ? event.ctrlKey && !event.metaKey : event.metaKey && !event.ctrlKey;
+      const quickChat = !shiftKey && digit > 0 && digit <= quickChatSlotCount;
+      const chatSettings = (code === 'Comma' || virtualKey === 0xbc) && shiftKey === isWindows;
+      if (primary && (quickChat || chatSettings)) {
         event.preventDefault();
         event.stopPropagation();
-        if (!event.repeat) onChatShortcut(code === 'Comma' ? null : Number(code.at(-1)) - 1);
+        if (!event.repeat) onChatShortcut(chatSettings ? null : digit - 1);
         return;
       }
       const cycle = code === 'Tab' || (shiftKey && ['BracketLeft', 'BracketRight'].includes(code));
-      const number = !shiftKey && /^Digit[1-9]$/.test(code);
+      const number = digit > 0 && (isWindows ? event.ctrlKey && !event.metaKey && shiftKey : !shiftKey);
       const reopen = shiftKey && code === 'KeyT';
       const close = !shiftKey && code === 'KeyW';
       if (!close && !cycle && !number && !reopen) return;
@@ -49,7 +60,7 @@ export default function WorkspacePanes({ workspace, dispatch, title, items, edit
       } else {
         const ids = panes.flatMap(pane => pane.tabs);
         const step = code === 'BracketLeft' || (code === 'Tab' && shiftKey) ? -1 : 1;
-        const index = number ? Number(code.at(-1)) - 1 : (ids.indexOf(focused.activeId) + step + ids.length) % ids.length;
+        const index = number ? digit - 1 : (ids.indexOf(focused.activeId) + step + ids.length) % ids.length;
         if (ids[index]) {
           // Both target panes may already be visible. Move keyboard focus with the selection.
           document.querySelectorAll('.workspace-tab-label')[index]?.focus({ preventScroll: true });

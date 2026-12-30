@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { serveBuild } from './static-files.js'
+import { tryFileSymlink } from '../tests/fs-fixtures.js'
 
 const movie = '/assets/movie-BduDQ_Bu.mp4'
 const clip = Buffer.from('0123456789')
@@ -86,9 +87,11 @@ test('Only Vite-hashed assets are immutable and static delivery stays inside the
   assert.match(page.headers.get('content-type'), /^text\/html/u)
   assert.equal(await page.text(), '<html></html>')
   await writeFile(join(temp, 'outside.txt'), 'outside')
-  await symlink(join(temp, 'outside.txt'), join(root, 'link'))
-  await symlink(temp, join(root, 'linked'))
-  for (const path of ['/assets', '/missing', '/..%2foutside.txt', '/link', '/linked/outside.txt', '/bad%', '/a%00']) {
+  if (tryFileSymlink(t, join(temp, 'outside.txt'), join(root, 'link'))) {
+    assert.equal((await get('/link')).status, 404)
+  }
+  await symlink(temp, join(root, 'linked'), 'junction')
+  for (const path of ['/assets', '/missing', '/..%2foutside.txt', '/linked/outside.txt', '/bad%', '/a%00']) {
     assert.equal((await get(path)).status, 404, path)
   }
   assert.equal((await get(movie, undefined, 'POST')).status, 405)

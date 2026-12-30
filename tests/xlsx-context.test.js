@@ -35,14 +35,16 @@ test('A direct XLSX link includes the relative path, sheet, A1 addresses, formul
     cell(7, 7, '0'), cell(0, 8, 'Outside column'), cell(8, 0, 'Outside row'),
   ], folder.id)
   const [book] = await linked(file)
-  assert.equal(book.path, join('Данные', 'План.xlsx'))
+  assert.equal(book.path, 'Данные/План.xlsx')
   assert.equal(book.folder, 'Данные')
+  assert.match(book.xlsxEditor.command.at(-1), /\/server\/xlsx-worker\.py$/)
   assert.equal(book.text, 'Sheet "Лист1"\nA1 "План\\n2026"\nA2 42\nB2 =A2*2\nA3 "=A2*2"\nH8 0')
   assert.equal(book.truncated, true)
 
   const [frame, child] = await linked(folder)
   assert.equal(frame.childCount, 1)
   assert.equal(child.path, book.path)
+  assert.equal(child.xlsxEditor, undefined)
   assert.equal(child.text, undefined)
   assert.equal(child.truncated, undefined)
 })

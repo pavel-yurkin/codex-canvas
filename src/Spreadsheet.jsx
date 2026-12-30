@@ -1,38 +1,51 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Table2 } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { ArrowUpRight, Pencil, Table2, X } from 'lucide-react';
 import { api } from './board.js';
+import { address } from './sheet-grid.js';
 import { useSheetPreview } from './spreadsheet-store.js';
 import useCardPreview from './useCardPreview.js';
 import './spreadsheet.css';
 
-function Preview({ sheet, index, changes }) {
+const SpreadsheetTab = lazy(() => import('./SpreadsheetTab.jsx'));
+const stopPropagation = event => event.stopPropagation();
+
+function Preview({ sheet, index, changes, onOpenCell }) {
   const base = useMemo(() => {
     const grid = Array.from({ length: 5 }, () => Array(4).fill(''));
     for (const [row, col, value] of sheet.cells) {
       if (row < grid.length && col < 4) grid[row][col] = String(value).slice(0, 100);
+    }
+    for (const [row, col] of sheet.images ?? []) {
+      if (row < grid.length && col < 4) grid[row][col] = 'Изображение';
     }
     return grid;
   }, [sheet]);
   const values = base.map(row => [...row]);
   for (const edit of changes ?? []) {
     if (edit.sheet === index && edit.row < values.length && edit.col < 4) {
-      values[edit.row][edit.col] = edit.value.slice(0, 100);
+      values[edit.row][edit.col] = edit.image ? 'Изображение' : edit.value.slice(0, 100);
     }
   }
-  return <table aria-hidden="true" className="spreadsheet-mini">
+  return <table aria-hidden="true" className="spreadsheet-mini" data-editable={Boolean(onOpenCell)}>
     <thead><tr>{['A', 'B', 'C', 'D'].map(name => <th key={name}>{name}</th>)}</tr></thead>
-    <tbody>{values.map((row, i) => <tr key={i}>{row.map((value, j) => <td key={j}>{value}</td>)}</tr>)}</tbody>
+    <tbody>{values.map((row, i) => <tr key={i}>{row.map((value, j) =>
+      <td key={j} data-sheet-preview-cell={address({ row: i, col: j })}
+        onClick={onOpenCell ? event => {
+          event.stopPropagation();
+          onOpenCell({ sheet: index, row: i, col: j });
+        } : undefined}>{value}</td>)}</tr>)}</tbody>
   </table>;
 }
 
 export function SpreadsheetCard({ Card, data, selected }) {
-  const { node, placing, linkStart, openTab, presentationRevision } = data;
+  const { node, placing, linkStart, openTab, openCanvasSpreadsheet, closeCanvasSpreadsheet,
+    editingSpreadsheet, focusSpreadsheet, spreadsheetCell, presentationRevision, spreadsheetRevision } = data;
   const visible = useCardPreview(data, selected);
   const [preview, setPreview] = useState(null);
   const active = useSheetPreview(node.id);
   const book = active?.book;
   useEffect(() => {
-    if (!visible || book) return;
+    if (!visible || book || editingSpreadsheet) return;
     let active = true;
     const timer = setTimeout(async () => {
       try {
@@ -41,22 +54,54 @@ export function SpreadsheetCard({ Card, data, selected }) {
       } catch { if (active) setPreview({ error: true }); }
     }, 140);
     return () => { active = false; clearTimeout(timer); };
-  }, [node.id, visible, book, presentationRevision]);
+  }, [node.id, visible, book, editingSpreadsheet, presentationRevision, spreadsheetRevision]);
   const index = book ? Math.min(active.index, book.sheets.length - 1) : 0;
   const sheet = (book ?? preview)?.sheets?.[index];
+  const editLabel = editingSpreadsheet ? 'Свернуть таблицу' : 'Редактировать на канвасе';
   return <Card node={node} selected={selected} linkStart={linkStart} Icon={Table2} className="spreadsheet-card"
-    headingAction={!placing && <button className="icon-btn image-open-button nodrag nopan" title="Открыть таблицу"
-      aria-label="Открыть таблицу" onClick={event => { event.stopPropagation(); openTab(node.id); }}>
-      <ArrowUpRight size={17} />
-    </button>}>
-    <div className="spreadsheet-preview" title="Двойной щелчок открывает таблицу">
-      {visible && sheet ? <Preview sheet={sheet} index={index} changes={active?.changes} /> : <>
-        <Table2 size={26} />
-        {visible && (preview?.error ? 'Открой для проверки файла' : 'Загружаем…')}
-      </>}
-    </div>
-    <div className="spreadsheet-caption"><b>XLSX</b><span>{sheet?.name}</span>
-      {active?.changes.length > 0 && <span>Есть правки</span>}
-    </div>
+    headingAction={(!placing || editingSpreadsheet) && <div className="spreadsheet-card-actions nodrag nopan"
+      onDoubleClick={event => event.stopPropagation()}>
+      <button type="button" className="icon-btn image-open-button spreadsheet-edit-on-canvas"
+        title={editLabel} aria-label={editLabel}
+        aria-expanded={editingSpreadsheet} aria-controls={editingSpreadsheet ? 'canvas-sheet-editor' : undefined}
+        onClick={event => {
+          event.stopPropagation();
+          if (editingSpreadsheet) closeCanvasSpreadsheet();
+          else openCanvasSpreadsheet(node.id);
+        }}>
+        {editingSpreadsheet ? <X size={15} aria-hidden="true" /> : <Pencil size={15} aria-hidden="true" />}
+      </button>
+      <button type="button" className="icon-btn image-open-button" title="Открыть таблицу во вкладке"
+        aria-label={editingSpreadsheet ? 'Открыть во вкладке' : 'Открыть таблицу'}
+        onClick={event => { event.stopPropagation(); openTab(node.id); }}>
+        <ArrowUpRight size={17} aria-hidden="true" />
+      </button>
+    </div>}>
+    {editingSpreadsheet ? (
+      <section id="canvas-sheet-editor" className="canvas-sheet-editor nodrag nopan nowheel"
+        aria-label="Редактор таблицы на канвасе" onClick={stopPropagation}
+        onDoubleClick={stopPropagation} onContextMenu={stopPropagation}
+        onDragOver={event => {
+          if (Array.from(event.dataTransfer.types).includes('Files')) event.preventDefault();
+        }}
+        onDrop={event => {
+          if (event.dataTransfer.files.length) event.preventDefault();
+        }}>
+        <Suspense fallback={<div className="spreadsheet-empty">Открываем таблицу…</div>}>
+          <SpreadsheetTab node={node} inline focused={focusSpreadsheet} initialCell={spreadsheetCell} />
+        </Suspense>
+      </section>
+    ) : <>
+      <div className="spreadsheet-preview" title="Кликни ячейку, чтобы редактировать таблицу на канвасе">
+        {visible && sheet ? <Preview sheet={sheet} index={index} changes={active?.changes}
+          onOpenCell={!placing ? cell => openCanvasSpreadsheet(node.id, cell) : undefined} /> : <>
+          <Table2 size={26} />
+          {visible && (preview?.error ? 'Открой для проверки файла' : 'Загружаем…')}
+        </>}
+      </div>
+      <div className="spreadsheet-caption"><b>XLSX</b><span>{sheet?.name}</span>
+        {active?.changes.length > 0 && <span>Есть правки</span>}
+      </div>
+    </>}
   </Card>;
 }

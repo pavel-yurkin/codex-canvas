@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { collectMarkdownLinks } from '../server/markdown-links.js'
 import { createNoteLinkIndex, extractNoteLinks } from '../src/note-links.js'
 import { notePreview } from '../src/note-preview.js'
+import { tryFileSymlink } from './fs-fixtures.js'
 
 const note = (id, path, title = id) => ({ id, kind: 'markdown', path, title })
 
@@ -31,8 +32,9 @@ test('reindexing observes same-size edits with identical mtime, invalid UTF-8 an
   writeFileSync(file, Buffer.from([0xff]))
   assert.deepEqual((await scan()).documents.map(document => document.id), ['a', 'b'])
   unlinkSync(file)
-  symlinkSync(join(root, 'a.md'), file)
-  assert.deepEqual((await scan()).documents.map(document => document.id), ['a', 'b'])
+  if (tryFileSymlink(t, join(root, 'a.md'), file)) {
+    assert.deepEqual((await scan()).documents.map(document => document.id), ['a', 'b'])
+  }
 })
 
 test('reuse of parsed text still resolves links per folder against current notes and archived summaries', async t => {

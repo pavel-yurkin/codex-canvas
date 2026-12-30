@@ -63,7 +63,7 @@ try {
   await shot('hidden')
   await button('Вернуть в список «Исследования»').click()
   await more('Исследования').click()
-  await button('В Корзину macOS…').click()
+  await button(process.platform === 'win32' ? 'В Корзину…' : 'В Корзину macOS…').click()
   await button('В Корзину').waitFor()
   await button('Отмена').click()
   await trigger.click()

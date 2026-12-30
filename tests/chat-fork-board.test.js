@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import {
-  mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
+  mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createBoard, stateFileName } from '../server/board.js'
+import { tryFileSymlink } from './fs-fixtures.js'
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'orbis-fork-')))
@@ -19,7 +20,7 @@ function attachment(board, chat) {
   return { name: 'Photo [1]', path: `chat-images-${chat.id}/photo.png` }
 }
 
-test('A chat fork keeps history, options and incoming sources with independent files and thread IDs', t => {
+test('A chat fork keeps history, options and incoming sources with independent attachments and thread IDs', t => {
   const { root, board } = fixture(t)
   const outer = board.create({ kind: 'frame', title: 'Outer' })
   const inner = board.create({ kind: 'frame', title: 'Inner', parentId: outer.id, x: 28, y: 62 })
@@ -38,11 +39,10 @@ test('A chat fork keeps history, options and incoming sources with independent f
   const incoming = { id: 'in', source: note.id, target: chat.id, label: 'Ref', sourceHandle: 'right', targetHandle: 'left', color: '2' }
   const outgoing = { id: 'out', source: chat.id, target: note.id }
   board.setEdges([incoming, outgoing])
-  const transcript = readFileSync(join(root, source.path), 'utf8')
   const { node: fork, frames, edges: added } = board.forkChat(chat.id, { threadId: 'fork', title: 'Branch' })
   assert.notEqual(fork.id, chat.id)
   assert.equal(fork.threadId, 'fork')
-  assert.equal(fork.path, join('Outer', 'Inner', 'Branch.md'))
+  assert.equal(fork.path, undefined)
   assert.equal(fork.x, 436)
   for (const key of ['parentId', 'width', 'height', 'y', 'color', 'runDefaults', 'promptTemplate']) {
     assert.deepEqual(fork[key], source[key])
@@ -57,7 +57,7 @@ test('A chat fork keeps history, options and incoming sources with independent f
   assert.notEqual(edges[2].id, incoming.id)
   assert.deepEqual(edges[2], { ...incoming, id: edges[2].id, target: fork.id })
   assert.deepEqual(fork.messages, JSON.parse(JSON.stringify(source.messages).replaceAll(chat.id, fork.id)))
-  assert.equal(readFileSync(join(root, fork.path), 'utf8'), transcript.replaceAll(chat.id, fork.id))
+  assert.ok(!readdirSync(join(root, 'Outer/Inner')).some(name => name.endsWith('.md')))
   const folder = board.getChatImageFolder(fork.id)
   assert.deepEqual(readdirSync(folder), ['photo.png'])
   assert.equal(readFileSync(join(folder, 'photo.png'), 'utf8'), 'original')
@@ -66,11 +66,17 @@ test('A chat fork keeps history, options and incoming sources with independent f
   board.appendMessage(fork.id, { role: 'user', text: 'A new direction' })
   assert.equal(board.getNode(fork.id).messages[0].text, 'Question')
   assert.deepEqual(board.getNode(source.id), source)
-  assert.equal(readFileSync(join(root, source.path), 'utf8'), transcript)
   assert.equal(readFileSync(join(board.getChatImageFolder(source.id), 'photo.png'), 'utf8'), 'original')
   const reopened = createBoard(root)
-  const threads = ['original', 'fork'].map(id => ({ id, folder: join('Outer', 'Inner') }))
-  assert.deepEqual(reopened.syncFolder({ threads }), board.get())
+  const threads = ['original', 'fork'].map(id => ({ id, folder: 'Outer/Inner' }))
+  const restored = reopened.syncFolder({ threads })
+  assert.deepEqual(restored.edges, edges)
+  for (const id of [source.id, fork.id]) {
+    const saved = restored.nodes.find(node => node.id === id)
+    assert.ok(saved.deferredHistory)
+    assert.deepEqual(saved.messages ?? [], [])
+    assert.equal(saved.threadId, board.getNode(id).threadId)
+  }
 })
 
 test('Imported chats require hydration and keep the working folder even before frame discovery', t => {
@@ -91,7 +97,7 @@ test('Imported chats require hydration and keep the working folder even before f
   board.update(imported.id, { archived: false })
   const { node: fork } = board.forkChat(imported.id, options)
   assert.equal(fork.workingDirectory, 'Project')
-  assert.equal(fork.path, join('Project', 'Original 2.md'))
+  assert.equal(fork.path, undefined)
   assert.equal(fork.artifactPath, undefined)
   assert.equal(fork.hidden, undefined)
   assert.equal(board.getNode(imported.id).hidden, true)
@@ -131,9 +137,10 @@ test('Missing or symlinked attachments block a fork and failed board writes roll
   board.checkChatFork(chat.id)
   unlinkSync(join(root, photo.path))
   assert.throws(() => board.checkChatFork(chat.id), { status: 409 })
-  symlinkSync(join(root, chat.path), join(root, photo.path))
-  assert.throws(() => board.forkChat(chat.id, options), { status: 409 })
-  unlinkSync(join(root, photo.path))
+  if (tryFileSymlink(t, join(root, stateFileName), join(root, photo.path))) {
+    assert.throws(() => board.forkChat(chat.id, options), { status: 409 })
+    unlinkSync(join(root, photo.path))
+  }
   writeFileSync(join(root, photo.path), 'restored')
   renameSync(join(root, stateFileName), join(root, 'state.bak'))
   mkdirSync(join(root, stateFileName))

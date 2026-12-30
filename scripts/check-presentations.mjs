@@ -61,7 +61,12 @@ async function makeDeck(root) {
       </p:spTree></p:cSld></p:sld>`)
   }
   const pptx = join(root, 'Экспедиция.pptx')
-  execFileSync('zip', ['-q', '-r', pptx, '[Content_Types].xml', '_rels', 'ppt'], { cwd: dir })
+  const parts = ['[Content_Types].xml', '_rels', 'ppt']
+  if (process.platform === 'win32') {
+    execFileSync('python.exe', ['-I', '-S', '-m', 'zipfile', '-c', pptx, ...parts], { cwd: dir })
+  } else {
+    execFileSync('zip', ['-q', '-r', pptx, ...parts], { cwd: dir })
+  }
   return pptx
 }
 

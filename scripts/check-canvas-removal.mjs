@@ -5,24 +5,24 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium, webkit } from 'playwright-core'
 import { createWorkspaceRegistry } from '../server/workspaces.js'
+import { seedLegacyChat } from '../tests/fs-fixtures.js'
 
 const dist = resolve(process.argv[2] ?? 'dist')
 const browser = process.env.BROWSER === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'chrome' })
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'orbiwise-remove-')))
 try {
   const registry = createWorkspaceRegistry(join(tmp, 'legacy'), join(tmp, 'boards'))
-  const { id, root } = registry.create('Проверка')
+  const root = join(tmp, 'Проверка')
+  const legacyMessages = [{ role: 'user', text: 'Поясни ЦПТ на примере.' }]
+  const chat = seedLegacyChat(root, { title: 'цпт', x: 390, y: 300, threadId: 'thread-cpt', path: 'цпт.md', messages: legacyMessages })
+  const transcript = readFileSync(join(root, chat.path), 'utf8')
+  const { id } = registry.attach(root)
   const { board } = registry.open(id)
   const note = (title, x, y) => board.create({ kind: 'markdown', title, x, y, width: 300, height: 190, text: title })
   const one = note('Черновик', 0, 0)
   const two = note('Отчёт', 390, 0)
   const three = note('Список', 0, 300)
-  const chat = board.create({ kind: 'chat', title: 'цпт', x: 390, y: 300 })
-  const threads = [{ id: 'thread-cpt', title: chat.title, folder: '' }]
-  board.update(chat.id, { threadId: threads[0].id })
-  board.appendMessage(chat.id, { role: 'user', text: 'Поясни ЦПТ на примере.' })
-  assert.equal(chat.path, 'цпт.md')
-  const transcript = readFileSync(join(root, chat.path), 'utf8')
+  const threads = [{ id: chat.threadId, title: chat.title, folder: '' }]
   const files = [one, two, three]
   const removed = []
   const removedChats = []
@@ -73,6 +73,7 @@ try {
       const { ids, hidden } = request.postDataJSON()
       return send(board.setNodeVisibility(ids, hidden))
     }
+    if (method === 'POST' && api === '/chat/' + chat.id + '/history') return send(board.hydrateThread(chat.id, legacyMessages))
     if (method === 'GET') {
       if (pathname === '/api/workspaces') return send({ workspaces: registry.list() })
       if (api === '/board') return send(board.syncFolder())
@@ -106,9 +107,10 @@ try {
   const cancel = async (item = one) => {
     const name = item.kind === 'chat' ? 'Удалить чат?' : 'Удалить файл?'
     await page.getByRole('dialog', { name, exact: true }).waitFor()
-    assert.ok((await dialog.innerText()).includes(item.path))
+    assert.ok((await dialog.innerText()).includes(item.path ?? 'Без связанного Markdown-файла'))
     assert.equal(await hide.count(), 0)
-    await trash.waitFor()
+    if (item.path) await trash.waitFor()
+    else await dialog.getByRole('button', { name: 'Удалить чат', exact: true }).waitFor()
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'hidden' })
   }
@@ -202,7 +204,7 @@ try {
 
   // Explicit hiding is reversible. Already hidden chats can be deleted in the tree.
   const empty = board.create({ kind: 'chat', title: 'Пустой', x: 390, y: 300 })
-  const emptyTranscript = readFileSync(join(root, empty.path), 'utf8')
+  assert.equal(empty.path, undefined)
   await page.reload()
   await card(empty).locator('.chat-card-heading strong').click({ button: 'right' })
   await menu('Скрыть с канваса…').click()
@@ -211,21 +213,21 @@ try {
   await hide.click()
   await card(empty).waitFor({ state: 'detached' })
   assert.equal(board.getNode(empty.id).hidden, true)
-  assert.equal(readFileSync(join(root, empty.path), 'utf8'), emptyTranscript)
+  assert.equal(board.getNode(empty.id).path, undefined)
   await page.reload()
   await tree('Вернуть «Пустой» на канвас').waitFor()
   await tree(empty.title).press('Backspace')
   await cancel(empty)
   await tree(empty.title).click({ button: 'right' })
   await menu('Удалить чат…').click()
-  await trash.click()
+  await dialog.getByRole('button', { name: 'Удалить чат', exact: true }).click()
   await tree(empty.title).waitFor({ state: 'detached' })
-  assert.equal(existsSync(join(root, empty.path)), false)
-  assert.equal(readFileSync(join(tmp, empty.id), 'utf8'), emptyTranscript)
+  assert.equal(existsSync(join(tmp, empty.id)), false)
 
   const four = note('Вложение', 20, 300)
   files.push(four)
   const extra = board.create({ kind: 'chat', title: 'Вместе с заметкой', x: 390, y: 300 })
+  assert.equal(extra.path, undefined)
   await page.reload()
   await card(extra).locator('.chat-card-heading strong').click()
   await heading(four).click({ modifiers: ['Shift'] })
@@ -236,8 +238,7 @@ try {
   await card(extra).waitFor({ state: 'detached' })
   assert.deepEqual(removed, [one.path, two.path, three.path, three.path, four.path])
   assert.equal(readFileSync(join(tmp, four.id), 'utf8'), four.title)
-  assert.equal(existsSync(join(root, extra.path)), false)
-  assert.equal(readFileSync(join(tmp, extra.id), 'utf8'), emptyTranscript)
+  assert.equal(existsSync(join(tmp, extra.id)), false)
 
   // Removing an unopened Codex thread should never hydrate or re-import it.
   const thread = { id: 'unopened-thread', title: 'Без локальной истории', folder: '' }
@@ -255,6 +256,33 @@ try {
   await page.reload()
   await page.getByText('Папок, заметок и чатов пока нет.').waitFor()
   assert.deepEqual(board.syncFolder({ threads }).nodes, [])
+
+  // An enclosing folder cannot be removed while a pathless chat has a draft.
+  const project = board.create({ kind: 'frame', title: 'Проект', width: 650, height: 450 })
+  const subfolder = board.create({ kind: 'frame', title: 'Черновики', parentId: project.id,
+    x: 25, y: 58, width: 540, height: 330 })
+  const pending = board.create({ kind: 'chat', title: 'Новый вопрос', parentId: subfolder.id, x: 25, y: 60 })
+  assert.equal(pending.path, undefined)
+  const folderDeletes = []
+  page.on('request', request => {
+    if (request.method() === 'DELETE' && new URL(request.url()).pathname === scope + '/nodes/' + project.id) {
+      folderDeletes.push(request.url())
+    }
+  })
+  await page.reload()
+  await page.getByRole('button', { name: 'Показать всю доску', exact: true }).click()
+  await card(pending).getByRole('button', { name: 'Открыть чат в отдельной вкладке' }).click()
+  await draft.fill('Черновик во вложенной папке')
+  await tab('Проверка').click()
+  await card(project).locator('.frame-heading').click({ button: 'right' })
+  await menu('Удалить папку…').click()
+  const folderDialog = page.getByRole('dialog', { name: 'Удалить папку «Проект»?', exact: true })
+  await folderDialog.getByRole('button', { name: 'В Корзину', exact: true }).click()
+  await folderDialog.getByRole('alert').filter({ hasText: /неотправленные сообщения/i }).waitFor()
+  assert.deepEqual(folderDeletes, [])
+  await folderDialog.getByRole('button', { name: 'Отмена', exact: true }).click()
+  await tab(pending.title).click()
+  assert.equal(await draft.inputValue(), 'Черновик во вложенной папке')
   assert.deepEqual(errors, [])
   console.log('Canvas file and chat deletion, cancellation, drafts, hiding, partial failure, retry and sync passed in ' + browser.browserType().name())
 } finally {

@@ -1,5 +1,5 @@
 import { readdirSync, realpathSync } from 'node:fs'
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { extname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { isPresentation, presentationSize } from '../src/presentations.js'
 import { isSpreadsheet, spreadsheetSize } from '../src/spreadsheets.js'
 import { isProjectSegment } from './canvas-items.js'
@@ -22,6 +22,10 @@ export function inside(parent, child) {
   return !isAbsolute(relativePath) && relativePath !== '..' && !relativePath.startsWith(`..${sep}`)
 }
 
+export function portablePath(value) {
+  return sep === '\\' ? value.replaceAll(sep, '/') : value
+}
+
 export function* folderEntries(root, excludedRoots = []) {
   const pending = ['']
   while (pending.length) {
@@ -35,7 +39,7 @@ export function* folderEntries(root, excludedRoots = []) {
         const extension = extname(entry.name).toLowerCase()
         const kind = entry.isDirectory() ? 'frame' : /\.(md|markdown)$/iu.test(extension) ? 'markdown'
           : imageExtensions.has(extension) ? 'image' : 'file'
-        const path = join(folder, entry.name)
+        const path = posix.join(folder, entry.name)
         const name = kind === 'markdown' || kind === 'image' ? entry.name.slice(0, -extension.length) : entry.name
         const label = name.trim() || entry.name.trim() || (entry.isDirectory() ? 'Папка' : 'Файл')
         const title = (label.length > 100 ? Array.from(label).slice(0, 100).join('') : label).normalize('NFC')
@@ -56,7 +60,7 @@ export function containingFolder(node) {
   if (node.workingDirectory !== undefined) return node.workingDirectory
   const path = node.artifactPath ?? node.path
   if (path === undefined) return ''
-  const folder = dirname(path)
+  const folder = posix.dirname(path)
   return folder === '.' ? '' : folder
 }
 

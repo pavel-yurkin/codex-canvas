@@ -22,8 +22,18 @@ function executable(name) {
   const dirs = [...(process.env.PATH ?? '').split(delimiter).filter(isAbsolute),
     '/Applications/LibreOffice.app/Contents/MacOS', '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin',
     join(runtime, 'bin/override')]
+  let filename = name
+  if (process.platform === 'win32') {
+    // The console launcher waits for the conversion to complete.
+    filename = name === 'soffice' ? 'soffice.com' : name + '.exe'
+    if (name === 'soffice') {
+      for (const root of [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean)) {
+        dirs.push(join(root, 'LibreOffice', 'program'))
+      }
+    }
+  }
   for (const dir of dirs) {
-    const path = join(dir, name)
+    const path = join(dir, filename)
     try {
       accessSync(path, constants.X_OK)
       return path
@@ -58,7 +68,12 @@ function run(dir, name, args, signal, input) {
   }
   const opts = {
     cwd: dir, signal, timeout: name === 'soffice' ? 45_000 : 15_000, killSignal: 'SIGKILL',
-    env: { HOME: dir, TMPDIR: dir, LC_ALL: 'C', PATH: '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin' },
+    env: process.platform === 'win32'
+      ? {
+          ...process.env, HOME: dir, TMPDIR: dir, TEMP: dir, TMP: dir, LC_ALL: 'C',
+        }
+      : { HOME: dir, TMPDIR: dir, LC_ALL: 'C', PATH: '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin' },
+    windowsHide: true,
     encoding: 'buffer', maxBuffer: name === 'pdftoppm' ? 18 * MiB : MiB,
   }
   return new Promise((resolve, reject) => {

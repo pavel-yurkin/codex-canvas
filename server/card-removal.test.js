@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import {
-  existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBoard } from './board.js';
 import { createWorkspaceRegistry } from './workspaces.js';
+import { seedLegacyChat, tryFileSymlink } from '../tests/fs-fixtures.js';
 
 function fixture(t) {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), 'orbis-remove-')));
@@ -121,20 +122,22 @@ test('File removal rejects stale paths, directories, symlinks, internal files an
   assert.throws(() => remove(frame), { status: 400 });
   assert.throws(() => remove(chat), { status: 400 });
   assert.throws(() => remove(sticky, ''), { status: 400 });
-  assert.throws(() => remove(sticky, chat.path), { status: 409 });
+  assert.throws(() => remove(sticky, 'other.md'), { status: 409 });
   const file = join(root, sticky.path);
   renameSync(file, file + '.old');
   assert.throws(() => remove(sticky), { status: 409 });
-  symlinkSync(file + '.old', file);
-  assert.throws(() => remove(sticky), { status: 409 });
+  if (tryFileSymlink(t, file + '.old', file)) {
+    assert.throws(() => remove(sticky), { status: 409 });
+  }
   for (const title of ['chat_archive', 'chat-images-secret', 'node_modules']) {
     const folder = board.create({ kind: 'frame', title });
     const note = board.create({ kind: 'sticky', parentId: folder.id });
     assert.throws(() => remove(note), { status: 403 });
   }
-  const child = registry.open(registry.attach(join(root, frame.path)).id);
-  const transcript = child.board.create({ kind: 'chat', title: 'Thread' });
-  const alternate = board.syncFolder().nodes.find(node => node.title === transcript.title);
+  const workFolder = join(root, frame.path);
+  const transcript = seedLegacyChat(workFolder, { title: 'Thread', path: 'Thread.md' });
+  const child = registry.open(registry.attach(workFolder).id);
+  const alternate = board.syncFolder().nodes.find(node => node.path === `${frame.path}/${transcript.path}`);
   assert.equal(alternate.kind, 'markdown');
   assert.throws(() => remove(alternate), /принадлежит чату/u);
   child.board.archiveChat(transcript.id, { markdown: '# Summary' });

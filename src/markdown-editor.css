@@ -272,6 +272,55 @@
   .md-editor-toolbar { flex-wrap: wrap; }
   .md-editor-formats { flex: 1 1 100%; flex-wrap: wrap; }
 }
+.md-editor-inline { position: relative; container-type: size; }
+.md-editor-inline .md-editor-toolbar { flex-wrap: nowrap; gap: 3px; min-height: 34px; padding: 3px 6px; }
+.md-editor-inline .md-editor-formats {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: 1px;
+  min-width: 0;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+}
+.md-editor-inline .md-editor-formats::-webkit-scrollbar { height: 4px; }
+.md-editor-inline .md-editor-formats::-webkit-scrollbar-thumb { border-radius: 2px; background: var(--line-active); }
+.md-editor-inline .md-editor-tool { flex: 0 0 24px; width: 24px; height: 24px; }
+.md-editor-inline :is(.md-editor-markup, .md-editor-save) { min-width: 27px; min-height: 26px; padding: 4px; }
+.md-editor-inline :is(.md-editor-markup, .md-editor-save) span { display: none; }
+.md-editor-inline .cm-scroller { font-size: 13px; line-height: 1.6; }
+.md-editor-inline .md-editor-input .cm-editor .cm-content { padding-block: 8px 14px; }
+.md-editor-inline .cm-editor .cm-line { padding-inline: 10px; }
+.md-editor-inline .md-editor-input .cm-editor.md-editor-raw .cm-content { font-size: 12px; }
+.md-editor-inline .md-editor-load { padding: 8px; font-size: 12px; }
+.md-editor-inline .md-editor-error { gap: 4px 8px; padding: 4px 8px; }
+.md-editor-inline .md-editor-status { flex-basis: 23px; gap: 6px; padding-inline: 7px; font-size: 10px; }
+@container markdown-editor (max-height: 82px) {
+  .md-editor-inline .md-editor-toolbar { min-height: 27px; padding: 1px 24px 1px 3px; }
+  .md-editor-inline .md-editor-tool { height: 20px; }
+  .md-editor-inline :is(.md-editor-markup, .md-editor-save) { min-width: 24px; min-height: 23px; padding: 3px; }
+  .md-editor-inline .md-editor-status {
+    position: absolute;
+    inset: 0 0 auto auto;
+    justify-content: center;
+    width: 24px;
+    height: 27px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .md-editor-inline .md-editor-path { display: none; }
+  .md-editor-inline .md-editor-file-status { margin: 0; }
+  .md-editor-inline .md-editor-file-status > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .md-editor-inline .cm-scroller { font-size: 12px; line-height: 1.5; }
+  .md-editor-inline .md-editor-input .cm-editor .cm-content { padding-block: 0 2px; }
+  .md-editor-inline .md-editor-input .cm-editor.md-editor-raw .cm-content { line-height: 1.5; }
+}
 @media (prefers-reduced-motion: reduce) {
   .md-editor-spin { animation-duration: 2s; }
 }

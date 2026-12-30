@@ -1,15 +1,24 @@
-"""One XLSX job over stdin/stdout. No filesystem extraction, links or formula execution."""
+"""One XLSX job over stdin/stdout or against an explicitly named workbook."""
 import datetime as dt
+import hashlib
 import io
 import json
 import math
+import os
 import posixpath
 import re
+import stat
 import sys
+import tempfile
 import zipfile
 from bisect import bisect_left
+from pathlib import Path
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
+
+# Isolated Python deliberately excludes the script directory from imports.
+sys.path.append(os.path.dirname(__file__))
+from xlsx_cell_images import CellImage, MAX_IMAGE_OUTPUT, WorkbookImages, decode_image, number
 
 MIB = 1024 * 1024
 MAX_ROWS, MAX_COLS = 1048576, 16384
@@ -202,20 +211,33 @@ def change_map(changes):
                 or row >= MAX_ROWS or col >= MAX_COLS or not isinstance(value, str)
                 or len(value) > 32767 or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]', value)):
             fail(400, 'Проверь координаты ячейки и длину текста (до 32 767 символов).')
-        grouped.setdefault(sheet, {})[(row, col)] = value.replace('\r\n', '\n').replace('\r', '\n')
+        if 'image' in item:
+            if value:
+                fail(400, 'Изображение занимает всю ячейку.')
+            value = decode_image(item['image'], fail)
+        else:
+            value = value.replace('\r\n', '\n').replace('\r', '\n')
+        grouped.setdefault(sheet, {})[(row, col)] = value
     return grouped
 
 
-def fill(cell, value):
+def fill(cell, value, images):
     """Keep style and address. Treat pasted identifiers with leading zeroes as text."""
     p = prefix(cell)
-    if cell.get('cm') or cell.get('vm') or any(c.tag not in (p + 'f', p + 'is', p + 'v') for c in cell):
+    vm = cell.get('vm')
+    if (cell.get('cm') or (vm is not None and number(vm) not in images.replaceable)
+            or any(c.tag not in (p + 'f', p + 'is', p + 'v') for c in cell)):
         fail(422, SPECIAL)
     cell[:] = []
     cell.attrib.pop('t', None)
+    cell.attrib.pop('vm', None)
     if not value:
         return
-    if value.startswith('='):
+    if isinstance(value, CellImage):
+        cell.set('t', 'e')
+        cell.set('vm', str(images.add(value)))
+        ET.SubElement(cell, p + 'v').text = '#VALUE!'
+    elif value.startswith('='):
         if len(value) == 1 or len(value) > 8193:
             fail(400, 'Проверь формулу. Максимальная длина — 8192 символа.')
         ET.SubElement(cell, p + 'f').text = value[1:]
@@ -256,7 +278,7 @@ def check_edits(root, updates):
             check_range(formula.get('ref'), False)
 
 
-def change_sheet(root, updates):
+def change_sheet(root, updates, images):
     check_edits(root, updates)
     p = prefix(root)
     data = root.find(p + 'sheetData')
@@ -300,18 +322,19 @@ def change_sheet(root, updates):
             formula = cell.find(p + 'f')
             if formula is not None and formula.get('t', 'normal') != 'normal':
                 fail(422, SPECIAL)
-            fill(cell, value)
+            fill(cell, value, images)
         row[:] = [existing[c] for c in sorted(existing)] + [child for child in row if child.tag != p + 'c']
     data[:] = [rows[r] for r in sorted(rows)]
 
 
-def sheet_values(root, shared, formats, epoch1904, preview, budget):
+def sheet_values(root, shared, formats, epoch1904, preview, budget, images):
     p = prefix(root)
     data = root.find(p + 'sheetData')
     if data is None:
         fail()
     rows = cols = 0
     cells = []
+    cell_images = []
     r = -1
     for row in data.findall(p + 'row'):
         r = int(row.get('r', r + 2)) - 1
@@ -327,14 +350,23 @@ def sheet_values(root, shared, formats, epoch1904, preview, budget):
                 c += 1
                 if c >= MAX_COLS:
                     fail()
-            content = cell_value(cell, shared, formats, epoch1904)
-            if not content:
+            vm = number(cell.get('vm'))
+            is_image = vm in images.sources and cell.find(p + 'f') is None
+            content = [] if is_image else cell_value(cell, shared, formats, epoch1904)
+            if not content and not is_image:
                 continue
             rows = max(rows, r + 1)
             cols = max(cols, c + 1)
             budget[0] -= 1
             if budget[0] < 0:
                 fail(413, 'В книге больше 100 000 заполненных ячеек.')
+            if is_image:
+                if not preview:
+                    source = images.data_url(vm, budget[2])
+                    if source:
+                        budget[2] -= len(source)
+                        cell_images.append([r, c, source])
+                continue
             if preview and (r >= 8 or c >= 8):
                 continue
             for value in content:
@@ -343,7 +375,10 @@ def sheet_values(root, shared, formats, epoch1904, preview, budget):
             if budget[1] < 0:
                 fail(413, LARGE)
             cells.append([r, c, *content])
-    return dict(rows=rows, cols=cols, cells=cells)
+    result = dict(rows=rows, cols=cols, cells=cells)
+    if cell_images:
+        result['images'] = cell_images
+    return result
 
 
 def xml_bytes(root):
@@ -373,8 +408,11 @@ def write_changes(package, book, rels, types, changed):
             changed['[Content_Types].xml'] = xml_bytes(types)
     out = io.BytesIO()
     size = 0
+    names = dict.fromkeys((*package.namelist(), *changed))
+    if len(names) > 4096:
+        fail(413, LARGE)
     with zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=3) as writer:
-        for name in package.namelist():
+        for name in names:
             if name == 'xl/calcChain.xml':
                 continue
             content = changed[name] if name in changed else package.read(name)
@@ -410,6 +448,7 @@ def process(package, edits, mode):
     book = parse_xml(package, 'xl/workbook.xml')
     p = prefix(book)
     rels = parse_xml(package, 'xl/_rels/workbook.xml.rels')
+    images = WorkbookImages(package, rels, types, parse_xml, fail)
     sheet_paths = {}
     formats = {}
     shared = []
@@ -430,7 +469,7 @@ def process(package, edits, mode):
     props = book.find(p + 'workbookPr')
     epoch1904 = props is not None and props.get('date1904') in ('true', '1')
     sheets = []
-    budget = [100000, 8 * MIB]
+    budget = [100000, 8 * MIB, MAX_IMAGE_OUTPUT]
     changed = {}
     seen = set()
     for item in children(book, 'sheets', 'sheet'):
@@ -447,10 +486,10 @@ def process(package, edits, mode):
         if root.tag != prefix(root) + 'worksheet':
             fail()
         if len(sheets) in edits:
-            change_sheet(root, edits[len(sheets)])
+            change_sheet(root, edits[len(sheets)], images)
             changed[target] = xml_bytes(root)
         # A staged save always reads back the resulting XLSX before commit.
-        values = {} if mode == 'stage' else sheet_values(root, shared, formats, epoch1904, mode == 'preview', budget)
+        values = {} if mode == 'stage' else sheet_values(root, shared, formats, epoch1904, mode == 'preview', budget, images)
         sheets.append(dict(name=item.get('name'), **values))
         del root
 
@@ -459,18 +498,109 @@ def process(package, edits, mode):
     if edits:
         if max(edits) >= len(sheets):
             fail(400, 'Не удалось найти выбранный лист.')
+        changed.update(images.part_changes())
         return write_changes(package, book, rels, types, changed)
     return json.dumps(dict(sheets=sheets), ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode('utf-8')
+
+
+def same_file(first, second, *, compare_ctime=True):
+    return (first.st_dev, first.st_ino, first.st_size, first.st_mtime_ns) == (
+        second.st_dev, second.st_ino, second.st_size, second.st_mtime_ns
+    ) and (not compare_ctime or first.st_ctime_ns == second.st_ctime_ns)
+
+
+def version_conflict():
+    fail(409, 'Таблица изменилась. Прочитай актуальную версию и проверь правки.')
+
+
+def read_named_workbook(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        fail(415, 'Укажи обычный файл XLSX.')
+    if info.st_size > 32 * MIB:
+        fail(413, 'Размер файла XLSX не должен превышать 32 МБ.')
+    with path.open('rb') as file:
+        opened = os.fstat(file.fileno())
+        # Windows Python can report different ctimes for lstat and fstat.
+        if not same_file(info, opened, compare_ctime=os.name != 'nt'):
+            version_conflict()
+        data = file.read(info.st_size + 1)
+        if len(data) != info.st_size or not same_file(opened, os.fstat(file.fileno())):
+            version_conflict()
+    return info, data
+
+
+def process_bytes(data, edits, mode):
+    with zipfile.ZipFile(io.BytesIO(data)) as package:
+        return process(package, edits, mode)
+
+
+def replace_named_workbook(path, info, data):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix='.orbiwise-', suffix='.tmp', delete=False) as file:
+            temporary = Path(file.name)
+            file.write(data)
+        if os.name != 'nt':
+            temporary.chmod(stat.S_IMODE(info.st_mode))
+        try:
+            current = path.lstat()
+        except FileNotFoundError:
+            version_conflict()
+        if not same_file(info, current):
+            version_conflict()
+        os.replace(temporary, path)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def named_job(mode, arguments):
+    if len(arguments) != (1 if mode == 'inspect' else 3):
+        fail(400, 'Usage: inspect WORKBOOK.xlsx | apply WORKBOOK.xlsx VERSION CHANGES.json')
+    path = Path(arguments[0])
+    if path.suffix.lower() != '.xlsx':
+        fail(415, 'Укажи файл с расширением XLSX.')
+    try:
+        info, data = read_named_workbook(path)
+        version = hashlib.sha256(data).hexdigest()
+        if mode == 'inspect':
+            result = json.loads(process_bytes(data, {}, 'read'))
+            for sheet in result['sheets']:
+                sheet['imageCells'] = [image[:2] for image in sheet.pop('images', [])]
+        else:
+            if arguments[1] != version:
+                version_conflict()
+            with Path(arguments[2]).open('rb') as file:
+                changes = file.read(8 * MIB + 1)
+            if len(changes) > 8 * MIB:
+                fail(413, 'Слишком большой объём изменений. Сохрани их в несколько приёмов.')
+            try:
+                edits = change_map(json.loads(changes))
+            except ValueError:
+                fail(400, 'Укажи правки в виде JSON-массива в кодировке UTF-8.')
+            updated = process_bytes(data, edits, 'stage')
+            process_bytes(updated, {}, 'read')
+            replace_named_workbook(path, info, updated)
+            version = hashlib.sha256(updated).hexdigest()
+            result = {}
+    except FileNotFoundError:
+        fail(404, 'Не удалось найти таблицу или файл правок.')
+    except PermissionError:
+        fail(403, 'Нет доступа к файлу. Проверь разрешения и закрой книгу в Excel, если она открыта.')
+    return json.dumps(dict(result, version=version), ensure_ascii=False).encode('utf-8')
 
 
 def run():
     mode = sys.argv[1]
     if mode == 'blank':
         return blank()
+    if mode in ('inspect', 'apply'):
+        return named_job(mode, sys.argv[2:])
     stream = sys.stdin.buffer
     edits = change_map(json.loads(stream.readline())) if mode in ('edit', 'stage') else {}
-    with zipfile.ZipFile(io.BytesIO(stream.read())) as package:
-        return process(package, edits, mode)
+    return process_bytes(stream.read(), edits, mode)
 
 
 if __name__ == '__main__':

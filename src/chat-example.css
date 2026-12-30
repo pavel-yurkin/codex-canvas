@@ -113,7 +113,7 @@
   padding: 8px 11px;
   border-radius: 14px 14px 0 0;
 }
-.chat-inline .chat-card-heading strong { font-size: 15px; }
+.chat-inline .chat-card-heading strong { --canvas-title-size: 15px; }
 .chat-inline .chat-open { font-size: 12px; min-height: 28px; gap: 4px; padding-inline: 8px; }
 .chat-inline .chat-content { cursor: grab; }
 .chat-inline .chat-content:active { cursor: grabbing; }

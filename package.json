@@ -8,7 +8,7 @@
     "build": "vite build",
     "test": "node --test server/*.test.js tests/*.test.js",
     "start": "node server/index.js",
-    "test:browser": "node scripts/check-canvas-removal.mjs && node scripts/check-chat-shortcuts.mjs && node scripts/check-chat-markup.mjs && node scripts/check-drawing.mjs && node scripts/check-folder-creation.mjs && node scripts/check-folder-menu.mjs && node scripts/check-graph.mjs && node scripts/check-markdown-creation.mjs && node scripts/check-orbiwise.mjs && node scripts/check-presentations.mjs && node scripts/check-reading-positions.mjs && node scripts/check-tables.mjs && node scripts/check-spreadsheets.mjs && node scripts/check-session.mjs",
+    "test:browser": "node scripts/check-canvas-removal.mjs && node scripts/check-canvas-titles.mjs && node scripts/check-chat-shortcuts.mjs && node scripts/check-chat-markup.mjs && node scripts/check-drawing.mjs && node scripts/check-folder-creation.mjs && node scripts/check-folder-menu.mjs && node scripts/check-graph.mjs && node scripts/check-markdown-creation.mjs && node scripts/check-orbiwise.mjs && node scripts/check-presentations.mjs && node scripts/check-reading-positions.mjs && node scripts/check-tables.mjs && node scripts/check-spreadsheets.mjs && node scripts/check-session.mjs",
     "bench": "node scripts/bench-canvas.mjs && node scripts/bench-context.mjs && node scripts/bench-graph.mjs && node scripts/bench-markdown.mjs && node scripts/bench-sync.mjs && node scripts/bench-xlsx.mjs"
   },
   "dependencies": {
@@ -21,6 +21,7 @@
     "@fontsource-variable/inter": "^5.2.6",
     "@lezer/markdown": "^1.8.3",
     "@xyflow/react": "^12.11.0",
+    "excel-formula-tokenizer": "3.0.0",
     "katex": "^0.19.2",
     "lucide-react": "^0.562.0",
     "react": "^19.2.0",

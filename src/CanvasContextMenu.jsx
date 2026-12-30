@@ -2,9 +2,11 @@ import { isSpreadsheet } from './spreadsheets.js';
 import { isPresentation } from './presentations.js';
 import { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { ArchiveRestore, ArrowUpRight, Columns2, Copy, Eye, EyeOff, FolderOpen, FolderPlus, Maximize, MessageSquarePlus, PanelsTopLeft, Pencil, Trash2, Unlink2 } from 'lucide-react';
+import { ArchiveRestore, ArrowUpRight, Columns2, Copy, Eye, EyeOff, FileDown, FolderOpen, FolderPlus, Maximize, MessageSquarePlus, PanelsTopLeft, Pencil, Trash2, Unlink2 } from 'lucide-react';
+import { canSaveChatTranscript } from './board.js';
 import { CanvasColorPalette } from './CanvasColorPalette.jsx';
 import { canHideCard, planCardRemoval } from './canvas-removal.js';
+import { fileManager } from './platform.js';
 import './canvas-menu.css';
 
 const margin = 8;
@@ -39,7 +41,7 @@ export function CardRemovalActions({ nodes, onVisibility, onRemove, closeMenu })
 }
 
 export default function CanvasContextMenu({ menu, nodes, edge, onColor, discuss, rename, reveal, openFolder, trashFolder, openPresentation, openTab, openBesideCanvas, reopen,
-  openWorkspaceLink, copyWorkspaceLink, removeWorkspaceLink, onVisibility, onRemove, close }) {
+  openWorkspaceLink, copyWorkspaceLink, removeWorkspaceLink, exportChat, onVisibility, onRemove, close }) {
   const menuRef = useRef(null);
   const grouped = nodes.length > 1;
   const actions = menu.picker || (grouped && !edge) ? [] : nodes;
@@ -151,6 +153,12 @@ export default function CanvasContextMenu({ menu, nodes, edge, onColor, discuss,
               <ArchiveRestore size={16} aria-hidden="true" /> Вернуть в работу
             </button>
           )}
+          {!edge && canSaveChatTranscript(node) && (
+            <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
+              onClick={() => { close(); exportChat(node.id); }}>
+              <FileDown size={16} aria-hidden="true" /> Сохранить переписку в .md
+            </button>
+          )}
           {node.kind === 'workspace' && <>
             <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
               onClick={() => { close(); openWorkspaceLink(node); }}>
@@ -176,7 +184,7 @@ export default function CanvasContextMenu({ menu, nodes, edge, onColor, discuss,
             <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
               onClick={() => { close(); reveal(node.id); }}>
               <FolderOpen size={16} aria-hidden="true" />
-              Показать в Finder
+              Показать в {fileManager}
             </button>
           )}
           {node.kind === 'chat' && node.threadId && (

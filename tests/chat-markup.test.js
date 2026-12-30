@@ -46,6 +46,28 @@ ${expression}
   assert.ok(html.includes('href="https://example.org"'))
 })
 
+test('complete highlights preserve nested formatting while partial tags and code stay literal', () => {
+  const complete = String.raw`<mark>**Коротко**: \(x\).</mark>`
+  const { formulas, html } = parse(complete, true, true)
+  assert.deepEqual(formulas, [{ formula: 'x', display: false }])
+  assert.match(html, /<mark><strong>Коротко<\/strong>: math\.<\/mark>/)
+  assert.match(parse('<mark>незакончено', true, true).html, /&lt;mark&gt;незакончено/)
+  assert.match(parse('`<mark>пример</mark>`').html, /<code>&lt;mark&gt;пример&lt;\/mark&gt;<\/code>/)
+})
+
+test('plain chat previews drop highlight tags even when the preview was truncated', () => {
+  assert.equal(chatPreviewText('<mark>**Сводка**</mark> по задаче'), '**Сводка** по задаче')
+  assert.equal(chatPreviewText('<mark>Обрезанный ответ…'), 'Обрезанный ответ…')
+  assert.equal(chatPreviewText('<mark>График</mark> ' + marker), 'График Визуализация · числа & пары_1.html')
+})
+
+test('plain chat previews keep literal code, escaped tags and other HTML', () => {
+  const fenced = '```html\n<mark>пример</mark>\n```'
+  const literal = 'Код `<mark>пример</mark>` и ' + String.raw`\<mark>текст\</mark>` + '\n\n' + fenced
+  assert.equal(chatPreviewText(literal), literal)
+  assert.equal(chatPreviewText('<small>Текст</small>'), '<small>Текст</small>')
+})
+
 test('formulas in tables and quotes keep Markdown structure and omit quote prefixes', () => {
   const { formulas, html } = parse(String.raw`| Параметр | Значение |
 |---|---|

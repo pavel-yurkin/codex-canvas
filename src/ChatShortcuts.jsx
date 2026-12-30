@@ -3,17 +3,22 @@ import { MessageSquare, MessageSquarePlus, Pin, Plus, RotateCcw, Settings, X } f
 import { currentModel } from './chat-run-options.js';
 import { effortName, modelName } from './RunOptions.jsx';
 import { cleanShortcut, defaultChatShortcuts, shortcutChat, shortcutTitle } from './chat-shortcuts.js';
+import { isWindows } from './platform.js';
 import './chat-shortcuts.css';
 
 const settingsLabel = 'Настройки быстрых чатов';
+const shortcutPrefix = isWindows ? 'Ctrl+' : '⌘';
+const ariaShortcutPrefix = isWindows ? 'Control+' : 'Meta+';
+const settingsShortcut = isWindows ? 'Ctrl+Shift+,' : '⌘,';
+const ariaSettingsShortcut = isWindows ? 'Control+Shift+,' : 'Meta+,';
 
 export function ChatShortcuts({ slots, nodes, onLaunch, active, busy, disabled }) {
   return (
-    <nav className="chat-shortcuts" aria-label="Быстрые чаты">
+    <nav className="chat-shortcuts" aria-label="Быстрые чаты" data-windows-shortcuts={isWindows || undefined}>
       {slots.map((slot, index) => {
         const chat = shortcutChat(slot, nodes);
         const empty = !chat && !slot.model;
-        const key = '⌘' + (index + 1);
+        const key = shortcutPrefix + (index + 1);
         const label = chat?.title ?? (empty ? 'Назначить' : shortcutTitle(slot));
         const hint = chat ? 'Открыть чат' : empty ? 'Назначить чат' : slot.action === 'pin'
           ? 'Поставить чат на канвас и привязать' : 'Поставить новый чат на канвас';
@@ -23,7 +28,7 @@ export function ChatShortcuts({ slots, nodes, onLaunch, active, busy, disabled }
             data-empty={empty} aria-busy={busy === index} aria-pressed={slot.model ? active === index : undefined}
             disabled={disabled || busy !== null}
             title={key + ' · ' + hint + (empty ? '' : ' · ' + label) + '\nПравая кнопка мыши — настроить'}
-            aria-label={key + ' · ' + (empty ? hint : label)} aria-keyshortcuts={'Meta+' + (index + 1)}
+            aria-label={key + ' · ' + (empty ? hint : label)} aria-keyshortcuts={ariaShortcutPrefix + (index + 1)}
             onClick={() => onLaunch(index)} onContextMenu={event => {
               event.preventDefault();
               onLaunch(index, true);
@@ -33,8 +38,8 @@ export function ChatShortcuts({ slots, nodes, onLaunch, active, busy, disabled }
           </button>
         );
       })}
-      <button type="button" className="icon-btn" title={settingsLabel + ' (⌘,)'} aria-label={settingsLabel}
-        aria-keyshortcuts="Meta+," aria-haspopup="dialog" disabled={disabled || busy !== null} onClick={() => onLaunch(null)}>
+      <button type="button" className="icon-btn" title={`${settingsLabel} (${settingsShortcut})`} aria-label={settingsLabel}
+        aria-keyshortcuts={ariaSettingsShortcut} aria-haspopup="dialog" disabled={disabled || busy !== null} onClick={() => onLaunch(null)}>
         <Settings size={17} aria-hidden="true" />
       </button>
     </nav>
@@ -45,7 +50,7 @@ function SlotFields({ number, value, change, models, chats }) {
   const { action, model, effort, chatId } = value;
   const selected = currentModel(models, model);
   const efforts = selected?.supportedReasoningEfforts ?? [];
-  const key = '⌘' + number;
+  const key = shortcutPrefix + number;
   function changeAction(next) {
     if (next === 'empty') return change({ action: next });
     if (next === 'existing') return change({ action: next, chatId: '' });
@@ -56,8 +61,8 @@ function SlotFields({ number, value, change, models, chats }) {
     change({ model: preset.model, effort: preset.effort, action: next });
   }
   return (
-    <div className="shortcut-row" role="group" aria-label={key}>
-      <kbd>{key}</kbd>
+    <div className="shortcut-row" role="group" aria-label={key} data-windows-shortcuts={isWindows || undefined}>
+      <kbd title={key}>{key}</kbd>
       <select aria-label={'Действие ' + key} data-slot-action={number} value={action}
         onChange={event => changeAction(event.target.value)}>
         <option value="empty">Не назначено</option>

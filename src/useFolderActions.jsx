@@ -1,10 +1,11 @@
 import { useCallback, useId, useRef, useState } from 'react';
 import { FolderOpen } from 'lucide-react';
+import { hasNativeFolderPicker as nativePicker, isWindows } from './platform.js';
 import { workspaceCatalog } from './workspace-api.js';
 import './workspace-switcher.css';
 
-const nativePicker = /Mac/u.test(navigator.platform);
 const titles = { folder: 'Открыть папку', create: 'Новая папка', analytics: 'Пример аналитики' };
+const pathExample = isWindows ? 'C:\\Users\\…\\Проект' : '/Users/…/Проект';
 
 // The start screen and the folder menu share the picker, path fallback and create form.
 export function useFolderActions({ onCreate, onOpenFolder, onDone }) {
@@ -13,13 +14,17 @@ export function useFolderActions({ onCreate, onOpenFolder, onDone }) {
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
   const pending = useRef(false);
+  const folderRequest = useRef(null);
   const nameInput = useRef(null);
   const nameId = useId();
   const errorId = useId();
   const folderForm = mode === 'folder';
 
   const showForm = useCallback(next => {
-    if (pending.current) return;
+    if (pending.current) {
+      if (next !== 'folder' || !folderRequest.current) return;
+      folderRequest.current.abort();
+    }
     setName(next === 'analytics' ? 'Аналитика оплат' : '');
     setError('');
     setMode(next);
@@ -36,6 +41,7 @@ export function useFolderActions({ onCreate, onOpenFolder, onDone }) {
       showForm(null);
       onDone?.();
     } catch (problem) {
+      if (problem?.name === 'AbortError') return;
       if (errorMode) setMode(errorMode);
       setError(problem instanceof Error ? problem.message : fallback);
       nameInput.current?.focus({ preventScroll: true });
@@ -48,7 +54,14 @@ export function useFolderActions({ onCreate, onOpenFolder, onDone }) {
   function chooseFolder() {
     if (!nativePicker) return showForm('folder');
     perform(async () => {
-      const { path } = await workspaceCatalog({}, '/choose-folder');
+      const request = new AbortController();
+      folderRequest.current = request;
+      let path;
+      try {
+        ({ path } = await workspaceCatalog({}, '/choose-folder', 'POST', request.signal));
+      } finally {
+        folderRequest.current = null;
+      }
       if (!path) return;
       setName(path);
       await onOpenFolder(path);
@@ -69,7 +82,7 @@ export function useFolderActions({ onCreate, onOpenFolder, onDone }) {
       <input ref={nameInput} id={nameId} autoFocus value={name} onChange={event => {
         setName(event.target.value);
         setError('');
-      }} placeholder={folderForm ? '/Users/…/Проект' : 'Например, Работа'} autoComplete="off" required readOnly={creating}
+      }} placeholder={folderForm ? pathExample : 'Например, Работа'} autoComplete="off" required readOnly={creating}
         aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} />
       {folderForm && nativePicker && (
         <button type="button" className="button outline" disabled={creating} onClick={chooseFolder}>

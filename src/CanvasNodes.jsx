@@ -1,26 +1,28 @@
 import ConnectionHandles from './ConnectionHandles.jsx';
-import { memo, useCallback, useContext, useRef } from 'react';
+import { memo, useCallback, useContext, useMemo, useRef } from 'react';
 import { NodeResizer, useStore } from '@xyflow/react';
 import { ArrowUpRight, FileText, Folder, Link2, Maximize2, MessageSquare, Minimize2, MoreHorizontal, PanelsTopLeft } from 'lucide-react';
 import ArtifactPreview from './ArtifactPreview.jsx';
-import { ChatContent, ChatDraftsContext, ChatRunActions, ForkChatButton, exampleForChat, useChatData } from './ChatPanel.jsx';
+import { ChatContent, ChatDraftsContext, ChatRunActions, ForkChatButton, RenameChatButton, exampleForChat, useChatData } from './ChatPanel.jsx';
 import { ExampleDialogue } from './ChatTranscript.jsx';
 import { DirectoryEntryNode, ImageNode, MarkdownNode, StickyNode, WorkspaceNode } from './MediaNodes.jsx';
+import { CanvasTitleBadge } from './CanvasTitles.jsx';
 import { showsChatComposer } from './board.js';
 import { chatPreviewText } from './chat-markup.js';
 
 export function FrameNode({ data, selected }) {
   const { node, target, linkStart } = data;
-  return (
+  return (<>
     <section className={`frame frame-tone-${node.depth % 3}${target ? ' frame-target' : ''}${selected || linkStart ? ' frame-selected' : ''}`}>
       <ConnectionHandles frame />
       <div className="frame-heading">
         <Folder size={17} strokeWidth={1.8} />
-        <span>{node.title}</span>
+        <span data-canvas-title>{node.title}</span>
         <span className="frame-count">{data.childCount}</span>
       </div>
     </section>
-  );
+    <CanvasTitleBadge title={node.title} />
+  </>);
 }
 
 export function ChatNode({ data, selected }) {
@@ -37,7 +39,7 @@ const ChatCard = memo(function ChatCard({ data, selected, draft }) {
   const distant = useStore(state => state.transform[2] < (example ? 0.48 : 0.55));
   const promptTemplate = typeof node.promptTemplate === 'string' ? node.promptTemplate.trim() : '';
   const preview = lastMessage?.text || node.preview || example?.answer || (!lastMessage ? promptTemplate : '');
-  const latest = chatPreviewText(preview).replace(/[#*_`]/g, '').replace(/\s+/g, ' ');
+  const latest = useMemo(() => chatPreviewText(preview).replace(/[#*_`]/g, '').replace(/\s+/g, ' '), [preview]);
   const artifact = node.archived && node.artifactPath;
   const converting = run?.kind === 'convert';
   const status = example ? (draft ? 'Пример · есть черновик' : 'Пример диалога')
@@ -46,13 +48,15 @@ const ChatCard = memo(function ChatCard({ data, selected, draft }) {
         : lastMessage?.role === 'assistant' ? 'Готово' : lastMessage ? 'Без ответа' : 'Новый чат';
   const openLabel = artifact ? 'Открыть Markdown' : node.archived ? 'Открыть архив' : 'Открыть чат';
   const Icon = node.archived ? FileText : MessageSquare;
-  return (
+  const titleSize = expanded ? 13.5 : inline ? 15 : 14;
+  return (<>
     <article className={`chat-card${selected || linkStart ? ' chat-selected' : ''}${node.archived ? ' chat-archived' : ''}${expanded ? ' chat-expanded' : inline ? ' chat-inline' : artifact ? ' chat-archive-preview' : distant && !selected ? ' chat-distant' : ''}`}
       aria-label={node.title} data-example={example && !expanded ? true : undefined}>
       <ConnectionHandles />
       <div className="chat-card-heading">
         <span className="chat-card-icon"><Icon size={16} strokeWidth={2} /></span>
-        <strong title={node.title}>{node.title}</strong>
+        <strong data-canvas-title title={node.title}>{node.title}</strong>
+        <RenameChatButton data={data} />
         {!data.placing && <ForkChatButton data={data} />}
         {!artifact && !data.placing && (
           <button className="card-more chat-to-tab nodrag nopan" type="button" title="Открыть в отдельной вкладке"
@@ -86,7 +90,7 @@ const ChatCard = memo(function ChatCard({ data, selected, draft }) {
               if (artifact) data.openMarkdown(node.id);
               else data.open(node.id);
             }}>
-            {node.archived ? <MoreHorizontal size={17} /> : <>{inline ? 'Открыть чат' : 'Codex'}<ArrowUpRight size={15} /></>}
+            {node.archived ? <MoreHorizontal size={17} /> : <><span>{inline ? 'Открыть чат' : 'Codex'}</span><ArrowUpRight size={15} /></>}
           </button>
         )}
       </div>
@@ -109,7 +113,8 @@ const ChatCard = memo(function ChatCard({ data, selected, draft }) {
         </>
       )}
     </article>
-  );
+    <CanvasTitleBadge title={node.title} size={titleSize} />
+  </>);
 });
 
 // React Flow positions the wrapper. Cursor movement alone need not render a card's content.

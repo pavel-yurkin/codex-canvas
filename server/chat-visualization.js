@@ -19,7 +19,10 @@ const headers = {
 
 function readVisualization({ board, root }, chatId, reference, excludedRoots) {
   if (!reference || reference.length > 4096 || !/\.html?$/iu.test(reference)
-    || /^[a-z][a-z0-9+.-]*:/iu.test(reference) || reference.split('/').includes('..')) return null
+    || reference.split(/[\\/]/u).includes('..')) return null
+  const windowsDrive = sep === '\\' && /^[a-z]:[\\/]/iu.test(reference)
+  if ((!windowsDrive && /^[a-z][a-z0-9+.-]*:/iu.test(reference))
+    || (sep === '\\' && reference.slice(windowsDrive ? 2 : 0).includes(':'))) return null
   const chat = board.getNode(chatId)
   if (chat.kind !== 'chat' || !chat.messages.some(message =>
     message.role === 'assistant' && hasChatVisualization(message.text, reference))) return null

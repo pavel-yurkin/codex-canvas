@@ -3,31 +3,36 @@ import { isPresentation } from './presentations.js';
 import { SpreadsheetCard } from './Spreadsheet.jsx';
 import { PresentationCard } from './Presentation.jsx';
 import ConnectionHandles from './ConnectionHandles.jsx';
-import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { CanvasTitleBadge } from './CanvasTitles.jsx';
+import { memo, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useStore } from '@xyflow/react';
-import { ArrowUpRight, Check, File, FileText, Folder, Image, LayoutDashboard, Palette, Pencil, StickyNote, Unlink2 } from 'lucide-react';
+import { ArrowUpRight, Check, File, FileText, Folder, Image, LayoutDashboard, Palette, Pencil, StickyNote, Unlink2, X } from 'lucide-react';
 import { NoteOverview, useArtifact } from './ArtifactPreview.jsx';
 import { MarkdownImageRevision } from './BoardMarkdown.jsx';
 import ChatImage, { canvasImagePath } from './ChatImage.jsx';
 import { colorLabel } from './CanvasColorPalette.jsx';
 import { notePreview } from './note-preview.js';
+import { CanvasMarkdownEditorContext } from './canvas-markdown-editor.js';
 import { workspaceId } from './workspace-api.js';
+import { fileManager } from './platform.js';
 import './media-nodes.css';
 import './workspace-node.css';
 
-function MediaCard({ node, selected, Icon, linkStart, headingTitle, headingAction, className = '', label = node.title, children }) {
-  return (
+function MediaCard({ node, selected, Icon, linkStart, headingTitle, headingAction, className = '',
+  label = node.title, displayTitle = node.title, children }) {
+  return (<>
     <article className={`media-node media-node-${node.kind}${selected || linkStart ? ' media-node-selected' : ''}${className ? ' ' + className : ''}`}
       aria-label={label}>
       <ConnectionHandles />
       <div className="media-node-heading">
         <Icon size={16} aria-hidden="true" />
-        {headingTitle ?? <strong title={node.title}>{node.title}</strong>}
+        {headingTitle ?? <strong data-canvas-title title={node.title}>{node.title}</strong>}
         {headingAction}
       </div>
       {children}
     </article>
-  );
+    <CanvasTitleBadge title={displayTitle} />
+  </>);
 }
 
 function StickyTitleEditor({ node, editable, saveTitle }) {
@@ -89,7 +94,7 @@ function StickyTitleEditor({ node, editable, saveTitle }) {
     }
   }
 
-  if (!editable) return <strong title={node.title}>{node.title}</strong>;
+  if (!editable) return <strong data-canvas-title title={node.title}>{node.title}</strong>;
   if (!editing) {
     return (
       <button className="sticky-title-button nodrag nopan" type="button" ref={button}
@@ -102,7 +107,7 @@ function StickyTitleEditor({ node, editable, saveTitle }) {
           initialTitle.current = node.title;
           setDraft(node.title);
         }}>
-        <strong>{node.title}</strong>
+        <strong data-canvas-title>{node.title}</strong>
         <Pencil size={12} aria-hidden="true" />
       </button>
     );
@@ -270,7 +275,7 @@ export function WorkspaceNode({ data, selected }) {
         <span className="workspace-node-icon"><LayoutDashboard size={20} aria-hidden="true" /></span>
         <div className="workspace-node-label">
           <span>{unavailable ? 'Доска недоступна' : kind}</span>
-          <strong title={title}>{title}</strong>
+          <strong data-canvas-title title={title}>{title}</strong>
         </div>
         {!placing && (
           <div className="workspace-node-actions nodrag nopan" onDoubleClick={event => event.stopPropagation()}>
@@ -287,6 +292,7 @@ export function WorkspaceNode({ data, selected }) {
           </div>
         )}
       </div>
+      <CanvasTitleBadge title={title} />
     </article>
   );
 }
@@ -299,10 +305,10 @@ export function DirectoryEntryNode({ data, selected }) {
   const name = node.path?.split('/').at(-1) || node.title;
   const extension = name.match(/\.([^./]+)$/u)?.[1];
   const type = folder ? 'Папка' : extension && extension.length <= 12 ? `${extension.toUpperCase()} · файл` : 'Файл';
-  const action = folder ? 'Открыть папку' : 'Показать файл в Finder';
+  const action = folder ? 'Открыть папку' : `Показать файл в ${fileManager}`;
   return (
     <MediaCard node={node} selected={selected} linkStart={linkStart} Icon={folder ? Folder : File}
-      className="media-node-entry" headingTitle={<strong title={node.path}>{node.title}</strong>}
+      className="media-node-entry" headingTitle={<strong data-canvas-title title={node.path}>{node.title}</strong>}
       headingAction={!placing && (
         <button type="button" className="icon-btn entry-open-button nodrag nopan" aria-label={`${action}: ${node.title}`} title={action}
           onClick={event => {
@@ -319,8 +325,10 @@ export function DirectoryEntryNode({ data, selected }) {
 }
 
 export function MarkdownNode({ data, selected }) {
-  const { node, linkStart, placing, openMarkdown, openNote, markdownRevision, overviewHeading, previewsReady } = data;
+  const { node, linkStart, placing, openMarkdown, openNote, markdownRevision, overviewHeading, previewsReady,
+    editingMarkdown, focusMarkdown, openCanvasMarkdown, closeCanvasMarkdown } = data;
   const detail = useStore(state => {
+    if (editingMarkdown) return 'edit';
     const [panX, panY, zoom] = state.transform;
     if (!previewsReady || (zoom < 0.55 && !selected)) return 'title';
     if (selected) return 'preview';
@@ -333,33 +341,68 @@ export function MarkdownNode({ data, selected }) {
     return inViewport ? 'preview' : 'card';
   });
   return <MarkdownCard node={node} selected={selected} linkStart={linkStart} detail={detail}
-    openMarkdown={placing || detail === 'title' ? null : openMarkdown} openNote={openNote}
-    markdownRevision={markdownRevision} overviewHeading={overviewHeading} />;
+    showActions={editingMarkdown || (!placing && detail !== 'title')}
+    openMarkdown={openMarkdown} openNote={openNote} markdownRevision={markdownRevision}
+    overviewHeading={overviewHeading} focusMarkdown={focusMarkdown}
+    openCanvasMarkdown={openCanvasMarkdown} closeCanvasMarkdown={closeCanvasMarkdown} />;
 }
+
+function EmbeddedMarkdown({ id, focused }) {
+  const renderDocument = useContext(CanvasMarkdownEditorContext);
+  return (
+    <section id="canvas-markdown-editor" className="canvas-markdown-editor nodrag nopan nowheel"
+      aria-label="Редактор Markdown на канвасе" onClick={stopMarkdownEvent}
+      onDoubleClick={stopMarkdownEvent} onContextMenu={stopMarkdownEvent}
+      onDragOver={preventCanvasFileDrop} onDrop={preventCanvasFileDrop}>
+      {renderDocument?.(id, { inline: true, focused })}
+    </section>
+  );
+}
+
+const stopMarkdownEvent = event => event.stopPropagation();
+const preventCanvasFileDrop = event => {
+  if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+};
 
 // Selection and panning replace the canvas data wrappers. Only redraw a note
 // when its own content, controls or level of detail actually changes.
 const MarkdownCard = memo(function MarkdownCard({
-  node, selected, linkStart, detail, openMarkdown, openNote, markdownRevision, overviewHeading,
+  node, selected, linkStart, detail, showActions, openMarkdown, openNote, markdownRevision, overviewHeading,
+  focusMarkdown, openCanvasMarkdown, closeCanvasMarkdown,
 }) {
+  const editing = detail === 'edit';
   const showPreview = detail === 'preview';
   const { artifact, error, imageRevision } = useArtifact(node.id, true, node.path + ':' + markdownRevision, showPreview);
   const { heading: previewHeading, markdown } = useMemo(() => notePreview(artifact?.markdown ?? null), [artifact?.markdown]);
   const heading = showPreview && artifact ? previewHeading : overviewHeading ?? previewHeading;
   const title = heading || node.title;
   const label = title === node.title ? title : `${title} — файл ${node.title}`;
-  const edit = openMarkdown && (
-    <button className="icon-btn markdown-edit-button nodrag nopan" type="button"
-      title="Открыть заметку" aria-label="Открыть заметку"
-      onClick={event => { event.stopPropagation(); openMarkdown(node.id); }}>
-      <Pencil size={14} aria-hidden="true" />
-    </button>
+  const editLabel = editing ? 'Свернуть редактор' : 'Редактировать Markdown на канвасе';
+  const actions = showActions && (
+    <div className="markdown-card-actions nodrag nopan" onDoubleClick={stopMarkdownEvent}>
+      <button className="icon-btn markdown-edit-button markdown-edit-on-canvas" type="button"
+        title={editLabel} aria-label={editLabel} aria-expanded={editing}
+        aria-controls={editing ? 'canvas-markdown-editor' : undefined}
+        onClick={event => {
+          event.stopPropagation();
+          if (editing) closeCanvasMarkdown();
+          else openCanvasMarkdown(node.id);
+        }}>
+        {editing ? <X size={15} aria-hidden="true" /> : <Pencil size={15} aria-hidden="true" />}
+      </button>
+      <button className="icon-btn markdown-edit-button" type="button" title="Открыть заметку во вкладке"
+        aria-label={editing ? 'Открыть заметку во вкладке' : 'Открыть заметку'}
+        onClick={event => { event.stopPropagation(); openMarkdown(node.id); }}>
+        <ArrowUpRight size={17} aria-hidden="true" />
+      </button>
+    </div>
   );
   return (
-    <MediaCard node={node} selected={selected} linkStart={linkStart} Icon={FileText} headingAction={edit}
-      className={detail === 'title' ? 'note-title-only' : undefined}
-      label={label}
-      headingTitle={<strong title={heading && heading !== node.title ? heading + '\n' + node.title : node.title}>{title}</strong>}>
+    <MediaCard node={node} selected={selected} linkStart={linkStart} Icon={FileText} headingAction={actions}
+      className={editing ? 'note-editing' : detail === 'title' ? 'note-title-only' : undefined}
+      label={label} displayTitle={title}
+      headingTitle={<strong data-canvas-title title={heading && heading !== node.title ? heading + '\n' + node.title : node.title}>{title}</strong>}>
+      {editing && <EmbeddedMarkdown id={node.id} focused={focusMarkdown} />}
       {showPreview && (
         <MarkdownImageRevision.Provider value={imageRevision}>
           <NoteOverview id={node.id} markdown={markdown} error={error} heading={heading} openNote={openNote} />

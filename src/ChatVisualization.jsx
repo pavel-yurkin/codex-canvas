@@ -14,7 +14,7 @@ export default function ChatVisualization({ chatId, path, streaming }) {
 
   if (streaming) return <span>Визуализация будет доступна после ответа.</span>;
   if (!path) return <span>Визуализация недоступна</span>;
-  const name = path.split('/').pop();
+  const name = path.split(/[\\/]/u).pop();
   const url = workspaceAPIPath('/chat/' + encodeURIComponent(chatId) + '/visualization?' + new URLSearchParams({ path }));
   return (
     <>

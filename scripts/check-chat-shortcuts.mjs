@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -33,14 +33,18 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (id === undefined) continue
   let result = { data: [] }
   if (method === 'model/list') result = { data: ${JSON.stringify(catalog)} }
-  if (method === 'thread/start') result = { thread: { id: 'temporary-thread' } }
+  if (method === 'thread/start') {
+    result = { thread: { id: params.ephemeral ? 'temporary-title-thread' : 'temporary-thread' } }
+  }
+  const generatingTitle = method === 'turn/start' && params.threadId === 'temporary-title-thread'
   if (method === 'turn/start') {
-    writeFileSync(process.env.TEST_LOG, JSON.stringify(params))
+    if (!generatingTitle) writeFileSync(process.env.TEST_LOG, JSON.stringify(params))
     result = { turn: { id: 'temporary-turn' } }
   }
   send({ id, result })
   if (method === 'turn/start') send({ method: 'turn/completed', params: { threadId: params.threadId,
-    turn: { ...result.turn, status: 'completed', items: [{ type: 'agentMessage', id: 'reply', text: 'Готово' }] } } })
+    turn: { ...result.turn, status: 'completed', items: [{ type: 'agentMessage', id: 'reply', phase: 'final_answer',
+      text: generatingTitle ? JSON.stringify({title: 'Проверка данных'}) : 'Готово' }] } } })
 }
 `, { mode: 0o700 })
 const server = spawn(process.execPath, ['server/index.js'], {
@@ -83,9 +87,22 @@ try {
     await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
     await dialog.waitFor({ state: 'hidden' })
   }
-  const press = n => page.keyboard.press('Meta+Digit' + n)
+  const windows = process.platform === 'win32'
+  const slotNumbers = [1, 2, 3, 4]
+  const shortcutModifier = windows ? 'Control+' : 'Meta+'
+  const settingsModifier = windows ? 'Control+Shift+' : 'Meta+'
+  const tabModifier = windows ? 'Control+Shift+' : 'Control+'
+  const press = n => page.keyboard.press(shortcutModifier + 'Digit' + n)
+  const selectTab = n => page.keyboard.press(tabModifier + 'Digit' + n)
+  // The Windows host can deliver a virtual key without a DOM physical code.
+  const pressVirtualDigit = (n, shiftKey = false) => page.evaluate(({ n, shiftKey }) => {
+    const key = shiftKey ? '!@'[n - 1] : String(n)
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+      key, code: '', keyCode: 0x30 + n, ctrlKey: true, shiftKey, bubbles: true, cancelable: true,
+    }))
+  }, { n, shiftKey })
   const canvas = async () => {
-    await page.keyboard.press('Control+Digit1')
+    await selectTab(1)
     await dock.waitFor()
   }
   const composer = chat => page.locator(`[id$="-panel-${chat.id}"] .chat-tab textarea`)
@@ -133,20 +150,23 @@ try {
 
   await page.goto(base + '/?workspace=' + workspace.id)
   await dock.waitFor()
-  assert.equal(await dock.locator('button[data-chat-slot]').count(), 4)
+  assert.equal(await dock.locator('button[data-chat-slot]').count(), slotNumbers.length)
   assert.equal(await page.locator('.canvas-foot').getByRole('button', { name: /Слайды|Импортировать презентацию/ }).count(), 0)
   await settings.waitFor()
-  for (const n of [1, 2, 3, 4]) assert.equal(await slot(n).getAttribute('aria-keyshortcuts'), 'Meta+' + n)
+  for (const n of slotNumbers) assert.equal(await slot(n).getAttribute('aria-keyshortcuts'), shortcutModifier + n)
+  assert.equal(await settings.getAttribute('aria-keyshortcuts'), settingsModifier + ',')
 
-  // Bare digits must leave the active tool alone. Physical V also works with a Russian layout.
+  // Bare digits still belong to canvas tools. Physical V also works with a Russian layout.
   const tools = page.locator('.tool-dock')
   const hand = tools.getByRole('button', { name: 'Рука', exact: true })
+  const sticky = tools.getByRole('button', { name: 'Стикер', exact: true })
   const cursor = tools.getByRole('button', { name: 'Курсор', exact: true, pressed: true })
   await hand.click()
-  for (const n of [1, 2, 3, 4]) {
+  for (const n of [...slotNumbers, 5]) {
     await page.keyboard.press('Digit' + n)
-    assert.equal(await hand.getAttribute('aria-pressed'), 'true', 'Unexpected tool change on ' + n)
-    assert.equal(await page.locator('.placement-hint').count(), 0)
+    const activeTool = n < 5 ? hand : sticky
+    assert.equal(await activeTool.getAttribute('aria-pressed'), 'true', 'Unexpected canvas tool on ' + n)
+    assert.equal(await dock.locator('button[data-chat-slot][aria-pressed="true"]').count(), 0)
     assert.equal(await dialog.isVisible(), false)
   }
   await page.keyboard.press('KeyV')
@@ -156,6 +176,13 @@ try {
   await hand.dispatchEvent('keydown', { key: 'м', code: 'KeyV', bubbles: true, cancelable: true })
   await cursor.waitFor()
   await shot('chat-shortcuts')
+  if (windows) {
+    for (const n of [5, 6, 7, 8, 9]) {
+      await press(n)
+      assert.equal(await hint.isVisible(), false, 'Ctrl+' + n + ' must not start placement')
+      assert.equal(await dialog.isVisible(), false, 'Ctrl+' + n + ' must not open shortcut settings')
+    }
+  }
   await press(4)
   await dialog.waitFor()
   assert.equal(await action.inputValue(), 'empty')
@@ -182,6 +209,15 @@ try {
   const first = await place(1, expected[0], 80, 110)
   await openTab(first)
   await composer(first).fill('Черновик первого чата')
+  await canvas()
+  await selectTab(2)
+  await composer(first).waitFor()
+  if (windows) {
+    await pressVirtualDigit(1, true)
+    await dock.waitFor()
+    await pressVirtualDigit(2, true)
+    await composer(first).waitFor()
+  }
   // The shortcut returns from an editor to the canvas without losing the draft.
   const second = await place(2, expected[1], 450, 110)
   const again = await place(2, expected[1], 815, 110, true)
@@ -191,6 +227,7 @@ try {
   await composer(third).fill('Проверь данные')
   await page.locator('.chat-tab .editor-send').click()
   await page.locator('.chat-tab .message.assistant').waitFor()
+  await page.locator('.chat-tab').getByRole('heading', { name: 'Проверка данных', exact: true }).waitFor()
   const turn = JSON.parse(await readFile(log, 'utf8'))
   assert.deepEqual({ model: turn.model, effort: turn.effort }, expected[2])
 
@@ -220,12 +257,19 @@ try {
     const buttons = await dock.boundingBox()
     const status = await page.locator('.canvas-status').boundingBox()
     const controls = await page.locator('.canvas-controls').boundingBox()
+    const items = await Promise.all([...slotNumbers.map(slot), settings].map(item => item.boundingBox()))
+    for (const [index, item] of items.slice(1).entries()) {
+      const previous = items[index]
+      assert.ok(previous.x + previous.width <= item.x
+        && previous.y < item.y + item.height && item.y < previous.y + previous.height,
+      'Quick chat buttons and settings must fit in one row at width ' + width)
+    }
     for (const other of [status, controls]) {
       assert.ok(buttons.y + buttons.height <= other.y || buttons.x + buttons.width <= other.x
         || other.x + other.width <= buttons.x, 'Overlapping quick chats at width ' + width)
     }
   }
-  for (const n of [1, 2, 3, 4]) await slot(n).click({ trial: true })
+  for (const n of slotNumbers) await slot(n).click({ trial: true })
   await shot('chat-shortcuts-narrow')
   await slot(4).click()
   assert.equal(await action.inputValue(), 'empty', 'Escape discarded unsaved settings')
@@ -238,6 +282,14 @@ try {
   await dock.waitFor()
   await press(4)
   await composer(existing).waitFor()
+  if (windows) {
+    await press(1)
+    await composer(first).waitFor()
+    await pressVirtualDigit(9)
+    await composer(first).waitFor()
+    await pressVirtualDigit(4)
+    await composer(existing).waitFor()
+  }
   assert.equal((await chats()).length, 5)
 
   await canvas()
@@ -253,7 +305,7 @@ try {
   const b = await place(4, custom, 80, 480)
   assert.notEqual(a.id, b.id, 'New-chat mode must open a fresh chat every time')
 
-  await page.keyboard.press('Meta+Comma')
+  await page.keyboard.press(settingsModifier + 'Comma')
   await dialog.getByRole('button', { name: 'Сбросить', exact: true }).click()
   assert.equal(await action.inputValue(), 'empty')
   await dialog.getByRole('button', { name: 'Отмена', exact: true }).click()
@@ -275,7 +327,7 @@ try {
   await press(4)
   assert.equal(await action.inputValue(), 'empty')
   await dialog.getByRole('button', { name: 'Отмена', exact: true }).click()
-  assert.equal((await chats()).length, 8, 'Clearing a binding must keep the original chat files')
+  assert.equal((await chats()).length, 8, 'Clearing a binding must keep the original chat cards')
 
   const { workspace: other } = await request('/workspaces', { title: 'Вторая папка' })
   await page.goto(base + '/?workspace=' + other.id)
@@ -283,6 +335,7 @@ try {
   await slot(2).click({ button: 'right' })
   await dialog.waitFor()
   assert.equal(await field('action', 2).inputValue(), 'new')
+  assert.equal(await dialog.locator('select[data-slot-action]').count(), slotNumbers.length)
   assert.equal((await request('/workspaces/' + other.id + '/board')).nodes.length, 0)
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
@@ -310,14 +363,17 @@ try {
   ])
   const placed = await response.json()
   assert.equal(placed.parentId, inner.id)
-  assert.ok(placed.path.startsWith('Планы/Июнь/'))
+  assert.equal(placed.path, undefined)
+  assert.deepEqual(await readdir(join(other.root, inner.path)), [])
   assert.deepEqual(placed.runDefaults, expected[1])
   await card(placed).locator('.message-editor textarea:focus').waitFor()
   await page.waitForTimeout(250)
   const box = await card(placed).boundingBox()
   assert.equal(await zoom.innerText(), scale, 'Placing a quick chat must preserve the canvas zoom')
   assert.ok(x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height)
-  assert.equal((await request('/workspaces/' + other.id + '/board')).nodes.length, 3)
+  const nestedBoard = await request('/workspaces/' + other.id + '/board')
+  assert.equal(nestedBoard.nodes.length, 3)
+  assert.equal(nestedBoard.nodes.find(node => node.id === placed.id).parentId, inner.id)
   assert.deepEqual(errors, [])
   console.log('Bare digits, physical V, shortcut placement and cancellation, CLI turn, drafts, binding and narrow dock passed in', browser.browserType().name())
 } finally {

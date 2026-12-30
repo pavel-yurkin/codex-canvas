@@ -13,7 +13,7 @@ export function canHideCard(node) {
 }
 
 export function canDeleteCard(node) {
-  // An imported chat may have no local transcript until its first open.
+  // Chats can be removed from the board without a local transcript file.
   return canHideCard(node) && (node.kind === 'chat' || Boolean(node.path));
 }
 
@@ -34,8 +34,7 @@ export function removalPaths(item) {
 export function removalRequest(item) {
   const id = encodeURIComponent(item.id);
   if (item.kind === 'chat') {
-    // Send null explicitly for deferred chats. The server rejects a transcript
-    // created between opening this confirmation and submitting the deletion.
+    // Send null explicitly when the chat has no linked local file.
     return { url: '/chat/' + id, body: {
       path: item.path ?? null, artifactPath: item.artifactPath ?? null, threadId: item.threadId ?? null,
     } };

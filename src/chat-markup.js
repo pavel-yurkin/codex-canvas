@@ -1,7 +1,30 @@
+import { GFM, parser } from '@lezer/markdown';
+
 // Codex embeds a JSON payload between private-use delimiters. Never treat a
 // partially streamed payload as a file reference.
 const visualization = /\uE200visualize\uE202([^\uE200\uE201\r\n]*)(\uE201?)/gu;
 const visualizationAt = new RegExp(visualization.source, 'uy');
+const markTag = /^<(\/?)mark\s*>$/iu;
+const previewMarkdown = parser.configure(GFM);
+
+function renderHighlights(node) {
+  if (!node.children) return;
+  const children = [];
+  const openings = [];
+  for (const child of node.children) {
+    const tag = child.type === 'html' ? markTag.exec(child.value) : null;
+    if (tag && !tag[1]) openings.push(children.length);
+    if (tag?.[1] && openings.length) {
+      const start = openings.pop();
+      const content = children.splice(start + 1);
+      children[start] = { type: 'highlight', data: { hName: 'mark' }, children: content };
+    } else {
+      renderHighlights(child);
+      children.push(child);
+    }
+  }
+  node.children = children;
+}
 
 function visualizationPath(payload) {
   try {
@@ -20,10 +43,25 @@ export function hasChatVisualization(text, path) {
 }
 
 export function chatPreviewText(text) {
-  if (!text?.includes('\uE200')) return text;
+  if (!text) return text;
+  if (/<\/?mark\s*>/iu.test(text)) {
+    let visible = '';
+    let start = 0;
+    // A compact preview can end before the closing tag. Only skip tags
+    // parsed as markup so code spans and escaped angle brackets stay literal.
+    previewMarkdown.parse(text).iterate({
+      enter({ name, from, to }) {
+        if (name !== 'HTMLTag' || !markTag.test(text.slice(from, to))) return;
+        visible += text.slice(start, from);
+        start = to;
+      },
+    });
+    text = visible + text.slice(start);
+  }
+  if (!text.includes('\uE200')) return text;
   return text.replace(visualization, (_, payload, end) => {
     const path = end && visualizationPath(payload);
-    return path ? 'Визуализация · ' + path.split('/').pop() : 'Визуализация';
+    return path ? 'Визуализация · ' + path.split(/[\\/]/u).pop() : 'Визуализация';
   });
 }
 
@@ -101,4 +139,7 @@ export function remarkChatMarkup({ source, assistant, chatId, streaming }) {
     },
     exit: { orbisChat(token) { this.exit(token); } },
   });
+  // Only matched inline HTML tokens become highlights. Escaped text, code,
+  // attributes and other raw HTML keep Markdown's usual rendering.
+  if (/<mark\s*>/iu.test(source)) return renderHighlights;
 }

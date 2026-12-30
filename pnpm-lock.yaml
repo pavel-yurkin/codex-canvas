@@ -38,6 +38,9 @@ importers:
       '@xyflow/react':
         specifier: ^12.11.0
         version: 12.12.1(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      excel-formula-tokenizer:
+        specifier: 3.0.0
+        version: 3.0.0
       katex:
         specifier: ^0.19.2
         version: 0.19.2
@@ -460,6 +463,9 @@ packages:
 
   estree-util-is-identifier-name@3.0.0:
     resolution: {integrity: sha512-hFtqIDZTIUZ9BXLb8y4pYGyk6+wekIivNVTcmvk8NoOh+VeRn5y6cEHzbURrWbfp1fIqdVipilzj+lfaadNZmg==}
+
+  excel-formula-tokenizer@3.0.0:
+    resolution: {integrity: sha512-nAye/kpycUUX4+K5Mgu2J1hJ/gsrqvE7e7QRJkx4pSvvSHt4DWSxtR8T/z8+Q1yzc1Td/mab2TlPsN0c36JwVw==}
 
   extend@3.0.2:
     resolution: {integrity: sha512-fjquC59cD7CyW6urNXK0FBufkZcoiGG80wTuPujX590cB5Ttln20E2UB4S/WARVqhXffZl2LNgS+gQdPIIim/g==}
@@ -1218,6 +1224,8 @@ snapshots:
   escape-string-regexp@5.0.0: {}
 
   estree-util-is-identifier-name@3.0.0: {}
+
+  excel-formula-tokenizer@3.0.0: {}
 
   extend@3.0.2: {}
 

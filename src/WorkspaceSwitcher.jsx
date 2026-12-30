@@ -1,11 +1,12 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ArrowLeft, ChartNoAxesCombined, Check, ChevronDown, CornerLeftUp, Eye, EyeOff, Folder, FolderClosed,
+  ArrowLeft, ChartNoAxesCombined, Check, ChevronDown, Eye, EyeOff, Folder, FolderClosed,
   FolderOpen, FolderTree, MoreHorizontal, Plus, Trash2,
 } from 'lucide-react';
 import { useFolderActions } from './useFolderActions.jsx';
 import { hiddenFoldersKey, readHiddenFolders, setFolderHidden, workspaceMenu } from './workspace-menu.js';
+import { isWindows, recycleBin } from './platform.js';
 
 function FolderActions({ folder, hidden, back, onVisibility, onTrash }) {
   return (
@@ -22,7 +23,7 @@ function FolderActions({ folder, hidden, back, onVisibility, onTrash }) {
         <p>Файлы, доски и чаты останутся на месте.</p>
         {folder.id !== 'default' && <button type="button" className="workspace-switcher-item workspace-trash"
           onClick={() => onTrash(folder)}>
-          <Trash2 size={16} aria-hidden="true" /> В Корзину macOS…
+          <Trash2 size={16} aria-hidden="true" /> В {recycleBin}…
         </button>}
       </> : <>
         <p>Выбери папку, чтобы вернуть её в список.</p>
@@ -43,7 +44,7 @@ function FolderActions({ folder, hidden, back, onVisibility, onTrash }) {
 
 export default function WorkspaceSwitcher({
   workspaces, activeId, onSwitch, onCreate, onOpenFolder, onCloseFolder, onTrashFolder, onAddWorkspaceLink,
-  listError, onRetry,
+  listError, onRetry, backFolder, backLabel, onBack,
 }) {
   const [open, setOpen] = useState(false);
   const [hiddenIds, setHiddenIds] = useState(readHiddenFolders);
@@ -56,7 +57,7 @@ export default function WorkspaceSwitcher({
   const trigger = useRef(null);
   const popup = useRef(null);
   const panelId = useId();
-  const { active, parent, rows, hidden } = useMemo(() =>
+  const { active, rows, hidden } = useMemo(() =>
     workspaceMenu(workspaces, activeId, hiddenIds), [workspaces, activeId, hiddenIds]);
   const folder = actionsId && workspaces.find(item => item.id === actionsId);
   const managing = Boolean(folder || (showHidden && hidden.length));
@@ -164,13 +165,13 @@ export default function WorkspaceSwitcher({
   }
 
   return (
-    <div ref={root} className={`workspace-switcher${parent ? ' workspace-switcher-nested' : ''}`} onKeyDown={navigate} onBlur={blur}>
-      {parent && (
+    <div ref={root} className={`workspace-switcher${backFolder ? ' workspace-switcher-nested' : ''}`} onKeyDown={navigate} onBlur={blur}>
+      {backFolder && (
         <button type="button" className="workspace-switcher-parent" disabled={creating}
-          aria-label={`К родительской доске «${parent.title}»`} title={`К родительской доске «${parent.title}»`}
-          onClick={() => { close(); onSwitch(parent.id); }}>
-          <CornerLeftUp size={15} aria-hidden="true" />
-          <span>{parent.title}</span>
+          aria-label={backLabel} title={backLabel}
+          onClick={() => { close(); onBack(); }}>
+          <ArrowLeft size={15} aria-hidden="true" />
+          <span>{backFolder.title}</span>
         </button>
       )}
       <button ref={trigger} type="button" className="workspace-switcher-trigger"
@@ -226,6 +227,9 @@ export default function WorkspaceSwitcher({
                 <button type="button" className="workspace-switcher-item workspace-switcher-add" disabled={creating} onClick={chooseFolder}>
                   <FolderOpen size={16} aria-hidden="true" /><span>{creating ? 'Выбор папки…' : nativePicker ? 'Выбрать папку…' : 'Открыть папку'}</span>
                 </button>
+                {isWindows && <button type="button" className="workspace-switcher-item workspace-switcher-add" onClick={() => showForm('folder')}>
+                  <span>Ввести путь</span>
+                </button>}
                 <button type="button" className="workspace-switcher-item workspace-switcher-add" disabled={creating} onClick={() => showForm('create')}>
                   <Plus size={16} aria-hidden="true" /><span>Новая папка</span>
                 </button>

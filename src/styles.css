@@ -184,7 +184,11 @@ h1, h2, h3, p { margin: 0; }
 .chat-selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-glow), var(--shadow-sm); }
 .chat-archived { background: var(--card); border-color: var(--line-strong); }
 .chat-card-heading { display: flex; align-items: center; gap: 8px; }
-.chat-card-heading strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; font-weight: 690; flex: 1; }
+.chat-card-heading strong {
+  --canvas-title-size: 14px;
+  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: var(--canvas-title-size); font-weight: 690; flex: 1;
+}
 .chat-card-icon {
   display: grid; place-items: center; border-radius: 7px; width: 29px; height: 28px;
   flex: 0 0 auto; background: var(--accent-wash); color: var(--accent-text);
@@ -201,7 +205,7 @@ h1, h2, h3, p { margin: 0; }
 .card-context-count { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; margin-left: auto; color: var(--accent-text); }
 .chat-distant { display: flex; align-items: center; }
 .chat-distant .chat-card-heading { width: 100%; }
-.chat-distant .chat-card-heading strong { white-space: normal; font-size: 23px; line-height: 1.15; }
+.chat-distant .chat-card-heading strong { white-space: normal; line-height: 1.15; }
 .chat-distant .chat-card-heading :is(.chat-card-icon, .card-more), .chat-distant > p, .chat-distant .card-meta { display: none; }
 .card-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex: 0 0 auto; background: var(--positive); }
 .card-dot.running { background: var(--accent); animation: pulse 1.5s ease-in-out infinite; }
@@ -220,7 +224,7 @@ h1, h2, h3, p { margin: 0; }
   border-radius: 10px 10px 0 0; background: var(--card); cursor: grab;
 }
 .chat-expanded .chat-card-heading:active { cursor: grabbing; }
-.chat-expanded .chat-card-heading strong { font-size: 13.5px; }
+.chat-expanded .chat-card-heading strong { --canvas-title-size: 13.5px; }
 .chat-header-actions { display: flex; align-items: center; gap: 5px; }
 .chat-header-actions .card-more { width: 26px; height: 26px; }
 .chat-header-actions .chat-details-button { display: none; }
@@ -394,6 +398,7 @@ kbd { padding: 2px 4px; color: var(--muted); background: var(--raised); border-r
 .message-body pre, .message-body code { background: var(--raised); border-radius: 4px; }
 .message-body code { padding: 1px 3px; }
 .message-body pre { white-space: pre-wrap; padding: 7px; }
+.message-body mark { color: inherit; background: var(--accent-wash); border-radius: 2px; padding-inline: 1px; }
 .message-body { overflow: auto; }
 .message-body p + p { margin-top: 7px; }
 .message-body ul, .message-body ol { padding-left: 19px; }

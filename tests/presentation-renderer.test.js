@@ -2,12 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, truncate, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createPresentationRenderer } from '../server/presentation-renderer.js'
 import { maxPresentationBytes } from '../src/presentations.js'
+import { tryFileSymlink } from './fs-fixtures.js'
 
 async function setup(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'orbiwise-render-test-')))
@@ -50,8 +51,9 @@ test('Presentation renderer rejects non-decks, missing files, symlinks, invalid 
   await writeFile(file, 'invalid PDF')
   await assert.rejects(renderer.describe(file), { status: 415 })
   const link = join(root, 'link.pdf')
-  await symlink(file, link)
-  await assert.rejects(renderer.describe(link), { status: 422 })
+  if (tryFileSymlink(t, file, link)) {
+    await assert.rejects(renderer.describe(link), { status: 422 })
+  }
   await truncate(file, maxPresentationBytes + 1)
   await assert.rejects(renderer.describe(file), { status: 413 })
   for (const page of [0, -1, 0.1, '1', NaN]) await assert.rejects(renderer.slide(file, 'v1', page), { status: 400 })
@@ -59,9 +61,15 @@ test('Presentation renderer rejects non-decks, missing files, symlinks, invalid 
 
 const dirs = [...(process.env.PATH ?? '').split(delimiter), '/Applications/LibreOffice.app/Contents/MacOS',
   '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override')]
+if (process.platform === 'win32') {
+  for (const root of [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean)) {
+    dirs.push(join(root, 'LibreOffice', 'program'))
+  }
+}
 const binary = name => dirs.map(dir => join(dir, name)).find(path => existsSync(path))
-const poppler = binary('pdfinfo') && binary('pdftoppm')
-const office = binary('soffice')
+const poppler = process.platform === 'win32' ? binary('pdfinfo.exe') && binary('pdftoppm.exe')
+  : binary('pdfinfo') && binary('pdftoppm')
+const office = binary(process.platform === 'win32' ? 'soffice.com' : 'soffice')
 
 test('Poppler renders one page at a time, shares requests, and invalidates on file changes', {
   skip: !poppler && 'Poppler is not installed',

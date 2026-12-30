@@ -33,7 +33,10 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.workspace-node-label strong { color: var(--ink); font-size: 15px; line-height: 1.24; }
+.workspace-node-label strong, .media-node-workspace .canvas-title-badge {
+  --canvas-title-size: 15px;
+  color: var(--ink); font-size: var(--canvas-title-size); line-height: 1.24;
+}
 .workspace-node-actions { display: flex; align-items: center; gap: 4px; }
 .workspace-node-actions .workspace-node-open {
   min-height: 30px;
@@ -62,5 +65,5 @@
   .workspace-node-icon { display: none; }
   .media-node-workspace .media-node-heading { padding: 0 6px 0 9px; gap: 5px; }
   .workspace-node-label { font-size: 10px; }
-  .workspace-node-label strong { font-size: 13px; }
+  .workspace-node-label strong, .media-node-workspace .canvas-title-badge { --canvas-title-size: 13px; }
 }

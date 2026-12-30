@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { tryFileSymlink } from './fs-fixtures.js'
 
 test('XLSX create, save, reopen, import and conflicts are scoped to a verified workspace file', async t => {
   const temp = await mkdtemp(join(tmpdir(), 'orbiwise-spreadsheet-api-'))
@@ -48,17 +49,22 @@ test('XLSX create, save, reopen, import and conflicts are scoped to a verified w
   const path = books + '/' + original.id
   const blank = await request(path)
   assert.deepEqual(blank.sheets[0].cells, [])
+  const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4yMAARAAIgAHj6JENKwAAAABJRU5ErkJggg=='
   const changes = [
     { sheet: 0, row: 0, col: 0, value: 'Сумма' },
     { sheet: 0, row: 1, col: 0, value: '17' },
+    { sheet: 0, row: 2, col: 1, value: '', image },
     { sheet: 0, row: 8, col: 2, value: '=SUM(A2:A8)' },
   ]
   const updated = await request(path, 'PUT', { version: blank.version, changes })
   assert.notEqual(updated.version, blank.version)
   assert.deepEqual(updated.sheets[0].cells, [[0, 0, 'Сумма'], [1, 0, 17], [8, 2, '=SUM(A2:A8)', '=SUM(A2:A8)']])
+  assert.deepEqual(updated.sheets[0].images, [[2, 1, image]])
   const file = join(root, original.path)
   const bytes = await readFile(file)
-  assert.deepEqual((await request(path + '?preview=1')).sheets[0].cells, updated.sheets[0].cells.slice(0, 2))
+  const sample = (await request(path + '?preview=1')).sheets[0]
+  assert.deepEqual(sample.cells, updated.sheets[0].cells.slice(0, 2))
+  assert.equal(sample.images, undefined)
   await request(path, 'PUT', { version: blank.version, changes }, 409)
   await request(path, 'PUT', { version: updated.version, changes: [{ ...changes[0], row: -1 }] }, 400)
   assert.deepEqual(await readFile(file), bytes)
@@ -66,7 +72,7 @@ test('XLSX create, save, reopen, import and conflicts are scoped to a verified w
   const parent = await request(scope + 'nodes', 'POST', { kind: 'frame', title: 'Архив' })
   const upload = books + '?name=' + encodeURIComponent('Копия.XLSX') + '&parentId=' + parent.id
   const copy = await request(upload, 'POST', bytes)
-  assert.equal(copy.path, join('Архив', 'Копия.xlsx'))
+  assert.equal(copy.path, 'Архив/Копия.xlsx')
   assert.deepEqual(await readFile(join(root, copy.path)), bytes)
   const before = await readdir(root)
   await request(books + '?name=wrong.xlsx', 'POST', Buffer.from('not an Excel file'), 415)
@@ -100,9 +106,10 @@ test('XLSX create, save, reopen, import and conflicts are scoped to a verified w
   assert.deepEqual(await request(path), updated)
   assert.deepEqual(await request(books + '/' + copy.id), updated)
   await rename(file, file + '.old')
-  await symlink(join(root, copy.path), file)
-  await request(path, 'GET', undefined, 409)
-  await request(path, 'PUT', { version: updated.version, changes }, 409)
+  if (tryFileSymlink(t, join(root, copy.path), file)) {
+    await request(path, 'GET', undefined, 409)
+    await request(path, 'PUT', { version: updated.version, changes }, 409)
+  }
   assert.deepEqual(await readFile(join(root, copy.path)), bytes)
   assert.equal(await readFile(join(root, 'notes.txt'), 'utf8'), 'Keep')
 })

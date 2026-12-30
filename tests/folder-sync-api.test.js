@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink, unlink } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readdir, rm, symlink, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,9 +20,9 @@ test('opening a folder lays out nested frames, files and Codex chats without dup
     await writeFile(join(root, 'data.csv'), 'x,y\n1,2\n')
     await writeFile(join(sub, 'Notes.md'), '# Nested note\n')
     await writeFile(join(root, '.secret'), 'private')
-    await symlink(temporary, join(root, 'outside-link'))
+    await symlink(temporary, join(root, 'outside-link'), 'junction')
     const alias = join(temporary, 'chat-alias')
-    await symlink(root, alias)
+    await symlink(root, alias, 'junction')
     const fake = join(temporary, 'fake-codex.mjs')
     const launcher = join(temporary, 'fake-codex')
     await writeFile(launcher, '#!/bin/sh\nexec "$CANVAS_TEST_NODE" "$CANVAS_TEST_FAKE" "$@"\n', { mode: 0o700 })
@@ -48,7 +48,8 @@ for await (const line of createInterface({input: process.stdin})) {
 `)
     server = spawn(process.execPath, [fileURLToPath(new URL('../server/index.js', import.meta.url))], {
       env: { ...process.env, PORT: '0', CANVAS_VAULT_DIR: root, CANVAS_WORKSPACES_DIR: join(temporary, 'boards'),
-        CANVAS_CODEX_BIN: launcher, CANVAS_TEST_ALIAS: alias, CANVAS_TEST_NODE: process.execPath, CANVAS_TEST_FAKE: fake },
+        CANVAS_CODEX_BIN: process.platform === 'win32' ? fake : launcher,
+        CANVAS_TEST_ALIAS: alias, CANVAS_TEST_NODE: process.execPath, CANVAS_TEST_FAKE: fake },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let diagnostics = ''
@@ -72,10 +73,10 @@ for await (const line of createInterface({input: process.stdin})) {
     }
     const initial = await request('/api/board')
     assert.deepEqual(initial.nodes.map(n => [n.kind, n.path]).sort(), [
-      ['file', 'data.csv'], ['frame', 'Research'], ['markdown', 'Plan.md'], ['markdown', join('Research', 'Notes.md')],
+      ['file', 'data.csv'], ['frame', 'Research'], ['markdown', 'Plan.md'], ['markdown', 'Research/Notes.md'],
     ].sort())
     const frame = initial.nodes.find(n => n.kind === 'frame')
-    assert.equal(initial.nodes.find(n => n.path === join('Research', 'Notes.md')).parentId, frame.id)
+    assert.equal(initial.nodes.find(n => n.path === 'Research/Notes.md').parentId, frame.id)
     const plan = initial.nodes.find(n => n.path === 'Plan.md')
     await request(`/api/nodes/${plan.id}`, 'PATCH', { x: 900, y: 120 })
     const catalog = await request('/api/project/chats')
@@ -90,7 +91,7 @@ for await (const line of createInterface({input: process.stdin})) {
     assert.ok(!(await readdir(root)).includes('Research chat.md'), 'metadata sync must not write a transcript')
     // A previous scan must not authorize reading a thread after its directory moved.
     await unlink(alias)
-    await symlink(temporary, alias)
+    await symlink(temporary, alias, 'junction')
     const refused = await fetch(base + '/api/chat/' + chats.find(n => n.threadId === 'thread-alias').id + '/history', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
     })
@@ -102,7 +103,8 @@ for await (const line of createInterface({input: process.stdin})) {
     assert.equal(hydrated.id, chat.id)
     assert.equal(hydrated.deferredHistory, undefined)
     assert.deepEqual(hydrated.messages.map(m => m.text), ['Question', 'Answer'])
-    assert.match(await readFile(join(root, hydrated.path), 'utf8'), /Question[\s\S]*Answer/u)
+    assert.equal(hydrated.path, undefined)
+    assert.ok(!(await readdir(root)).includes('Research chat.md'), 'hydration must not write a transcript')
     const current = await request('/api/board')
     assert.equal(current.nodes.length, 8)
     assert.equal(current.nodes.find(n => n.id === plan.id).x, 900)

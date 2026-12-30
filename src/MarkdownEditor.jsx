@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
-import { Bold, Check, ChevronRight, Code, FileText, Heading2, Italic, Link2, List,
+import { Bold, Check, ChevronRight, CircleAlert, CircleDot, Code, FileText, Heading2, Italic, Link2, List,
   LoaderCircle, MessageSquarePlus, Quote, Save, Table2 } from 'lucide-react';
 import { formatSelection } from './MessageEditor.jsx';
 import { api } from './board.js';
@@ -121,7 +121,7 @@ function DocumentBacklinks({ links, status, open, onToggle, onOpen }) {
   );
 }
 
-function MarkdownDocument({ document, entry, noteLinks, backlinks, backlinksStatus, onOpenBacklink,
+function MarkdownDocument({ document, entry, inline, focused, noteLinks, backlinks, backlinksStatus, onOpenBacklink,
   onChange, onSave, onReload, onRetry }) {
   const editor = useRef(null);
   const ready = entry?.ready;
@@ -134,10 +134,13 @@ function MarkdownDocument({ document, entry, noteLinks, backlinks, backlinksStat
   const busy = entry?.loading || entry?.saving;
   const status = entry?.saving ? 'Сохраняем…' : entry?.loading ? 'Загружаем…'
     : dirty ? entry.error ? 'Не сохранено' : 'Автосохранение…' : ready ? 'Сохранено' : '';
+  const StatusIcon = entry?.saving || (inline && entry?.loading) ? LoaderCircle
+    : !dirty && ready ? Check : inline && dirty ? entry.error ? CircleAlert : CircleDot : null;
   const path = (document.kind === 'chat' ? document.artifactPath : document.path) ?? entry?.path;
 
   return (
-    <section className="md-editor" aria-label={'Редактор Markdown «' + document.title + '»'}>
+    <section className={inline ? 'md-editor md-editor-inline' : 'md-editor'}
+      aria-label={'Редактор Markdown «' + document.title + '»'}>
       <div className="md-editor-toolbar">
         <div className="md-editor-formats" role="group" aria-label="Форматирование Markdown">
           {formats.map(({ Icon, ...format }) => (
@@ -153,7 +156,7 @@ function MarkdownDocument({ document, entry, noteLinks, backlinks, backlinksStat
             <Table2 size={16} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </div>
-        {ready && !document.hidden && document.kind === 'markdown' && !document.id.startsWith('file-') &&
+        {!inline && ready && !document.hidden && document.kind === 'markdown' && !document.id.startsWith('file-') &&
           <button type="button" className="button outline md-discuss" aria-label="Обсудить с Codex"
             title="Открыть чат рядом с заметкой и передать её в контекст" disabled={entry.loading}
             onClick={() => noteLinks.discuss(document.id)}>
@@ -179,7 +182,7 @@ function MarkdownDocument({ document, entry, noteLinks, backlinks, backlinksStat
       {ready ? (
         <Suspense fallback={<p className="md-editor-placeholder md-editor-load" role="status">Открываем редактор…</p>}>
           <MarkdownInput ref={editor} id={document.id} chat={document.kind === 'chat'}
-            session={entry.editorSession} raw={raw} readOnly={entry.loading}
+            session={entry.editorSession} raw={raw} readOnly={entry.loading} autoFocus={inline && focused}
             formats={formats} transform={insertFormat} noteLinks={noteLinks} onChange={draft => onChange({ draft })} />
         </Suspense>
       ) : (
@@ -189,22 +192,23 @@ function MarkdownDocument({ document, entry, noteLinks, backlinks, backlinksStat
           ) : <p role="status">Открываем файл…</p>}
         </div>
       )}
-      {ready && onOpenBacklink && (
+      {!inline && ready && onOpenBacklink && (
         <DocumentBacklinks links={backlinks} status={backlinksStatus} open={backlinksOpen}
           onToggle={backlinksOpen => onChange({ backlinksOpen })} onOpen={onOpenBacklink} />
       )}
       <footer className="md-editor-status">
         {path && <span className="md-editor-path" title={path}><FileText size={13} /><span>{path}</span></span>}
-        <span className="md-editor-file-status" role="status" data-dirty={dirty}>
-          {entry?.saving ? <LoaderCircle className="md-editor-spin" size={13} /> : !dirty && ready && <Check size={14} />}
-          {status}
+        <span className="md-editor-file-status" role="status" data-dirty={dirty} title={inline ? status : undefined}>
+          {StatusIcon && <StatusIcon size={StatusIcon === Check ? 14 : 13}
+            className={StatusIcon === LoaderCircle ? 'md-editor-spin' : undefined} aria-hidden="true" />}
+          <span>{status}</span>
         </span>
       </footer>
     </section>
   );
 }
 
-export default function MarkdownEditor({ documents, activeIds, focusedId, noteLinks, backlinksById, backlinksStatus,
+export default function MarkdownEditor({ documents, activeIds, focusedId, retainedId, noteLinks, backlinksById, backlinksStatus,
   onOpenBacklink, onClose, onSaved, savedDrafts, workspaceSwitchRef, children }) {
   const [entries, setEntries] = useState(() => new Map((savedDrafts ?? []).map(([id, entry]) => [
     id, { ...entry, ready: true, editorSession: { markdown: entry.draft } },
@@ -220,7 +224,9 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
   // response. Keep its file version and the current draft available immediately.
   const latest = useRef(entries);
   const savedCallback = useRef(onSaved);
+  const retained = useRef(retainedId);
   useLayoutEffect(() => { savedCallback.current = onSaved; }, [onSaved]);
+  useLayoutEffect(() => { retained.current = retainedId; }, [retainedId]);
   const patch = useCallback((id, change) => {
     const next = new Map(latest.current);
     if (change === null) next.delete(id);
@@ -333,7 +339,8 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
   }
 
   function close(id) {
-    forgetDocument(id);
+    // Closing a background tab keeps the Markdown session open on the canvas.
+    if (retained.current !== id) forgetDocument(id);
     onClose(id);
   }
 
@@ -344,8 +351,8 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
     try {
       for (const [index, id] of ids.entries()) {
         const entry = latest.current.get(id);
-        if (entry?.saving || (hasChanges(entry) && !entry.error)) await autosave.save(id);
-        if (hasChanges(latest.current.get(id))) {
+        if (retained.current !== id && (entry?.saving || (hasChanges(entry) && !entry.error))) await autosave.save(id);
+        if (retained.current !== id && hasChanges(latest.current.get(id))) {
           autosave.cancel(id);
           setPending({ action: 'close', id, remaining: ids.slice(index + 1) });
           return;
@@ -384,12 +391,13 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
     return () => window.removeEventListener('keydown', handleSave);
   });
 
-  function renderDocument(id) {
+  function renderDocument(id, { inline = false, focused = false } = {}) {
     const title = draftTitle(id);
     const document = documentsById.get(id) ?? (title && { id, title, kind: 'markdown', path: entries.get(id).path });
     if (!document) return <p className="md-editor-placeholder md-editor-load" role="status">Открываем вкладку…</p>;
     return (
-      <MarkdownDocument key={id} document={document} entry={entries.get(id)} noteLinks={noteLinks}
+      <MarkdownDocument key={id} document={document} entry={entries.get(id)} inline={inline} focused={focused}
+        noteLinks={noteLinks}
         backlinks={backlinksById?.get(id) ?? []} backlinksStatus={backlinksStatus} onOpenBacklink={onOpenBacklink}
         onChange={change => patch(id, change)} onSave={() => autosave.save(id)}
         onReload={() => setPending({ action: 'reload', id })} onRetry={() => load(id)} />

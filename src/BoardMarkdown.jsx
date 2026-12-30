@@ -86,7 +86,7 @@ export default function BoardMarkdown({ children, chatId, chatRole, streaming, m
   const localImagePrefix = canvasImagePath(collection, imageId) + '?';
   const plugins = [remarkGfm];
   if (onOpenNote) plugins.push(remarkWikiLinks);
-  if (chatRole && /[\\$\uE200]/u.test(children)) {
+  if (chatRole && /[\\$<\uE200]/u.test(children)) {
     plugins.push([remarkChatMarkup, { source: children, assistant: chatRole === 'assistant', chatId, streaming }]);
   }
   return (

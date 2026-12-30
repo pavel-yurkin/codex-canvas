@@ -36,8 +36,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.markdown-edit-button, .image-open-button { width: 26px; height: 26px; margin-left: auto; }
-.image-open-button { flex: 0 0 26px; }
+.markdown-edit-button, .image-open-button { width: 26px; height: 26px; flex: 0 0 26px; }
+.image-open-button { margin-left: auto; }
 .media-node-entry { gap: 2px; padding: 11px 9px; }
 .media-node-entry .media-node-heading { flex: 1 1 auto; min-height: 0; align-items: flex-start; }
 .media-node-entry .media-node-heading > svg { margin-top: 2px; }
@@ -257,7 +257,27 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.media-node-markdown .markdown-edit-button { flex: 0 0 26px; }
+.media-node-markdown.note-editing .media-node-heading > strong {
+  display: block;
+  white-space: nowrap;
+}
+.markdown-card-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 3px;
+  margin-left: auto;
+}
+.canvas-markdown-editor {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
 .media-node-markdown .note-overview.message-body {
   padding: 5px 0 2px;
   overflow: hidden;
@@ -292,8 +312,6 @@
   width: 20px;
   height: 20px;
 }
-.note-title-only .note-overview,
-.note-title-only .markdown-edit-button { display: none; }
 .chat-card.chat-archive-preview {
   display: flex;
   flex-direction: column;

@@ -2,12 +2,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { drawingFile, hasDrawing, patchDrawing, readDrawing } from '../server/drawing.js'
 import { addPoint, bounds, createDrawingWriter } from '../src/drawing.js'
+import { tryFileSymlink } from './fs-fixtures.js'
 
 const pen = { id: 'one', kind: 'pen', color: '#80dd39', width: 4, points: [21, 37, 84, -3, 83, 91], at: 1 }
 const arrow = { ...pen, id: 'two', kind: 'arrow', points: [14, 14, 50, 29], at: 2 }
@@ -93,8 +94,9 @@ test('malformed gestures, damaged files and symbolic links cannot overwrite a dr
   rmSync(file)
   const target = join(root, 'keep')
   writeFileSync(target, 'untouched')
-  symlinkSync(target, file)
-  assert.throws(() => patchDrawing(root, { add: [pen], remove: [] }), { status: 409 })
+  if (tryFileSymlink(t, target, file)) {
+    assert.throws(() => patchDrawing(root, { add: [pen], remove: [] }), { status: 409 })
+  }
   assert.equal(readFileSync(target, 'utf8'), 'untouched')
 })
 

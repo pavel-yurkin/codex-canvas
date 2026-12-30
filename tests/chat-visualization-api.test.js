@@ -4,12 +4,24 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { stateFileName } from '../server/board.js'
 import { createWorkspaceRegistry } from '../server/workspaces.js'
+import { tryFileSymlink } from './fs-fixtures.js'
 
 const marker = path => '\uE200visualize\uE202' + JSON.stringify({ path }) + '\uE201'
+
+async function seedLegacyHistory(board) {
+  const { root, ...state } = board.get()
+  for (const chat of state.nodes.filter(node => node.kind === 'chat' && !node.deferredHistory && node.messages.length)) {
+    const file = join(board.getChatFolder(chat.id), chat.id + '.md')
+    chat.path = relative(root, file).replaceAll('\\', '/')
+    await writeFile(file, chat.messages.map(({ role, text }) => `## ${role === 'assistant' ? 'Codex' : 'Вы'}\n\n${text}\n`).join('\n'))
+  }
+  await writeFile(join(root, stateFileName), JSON.stringify(state))
+}
 
 async function fixture(t) {
   const temp = await realpath(await mkdtemp(join(tmpdir(), 'orbis-visualization-')))
@@ -26,7 +38,8 @@ async function fixture(t) {
   const { id } = registry.attach(project)
   const { board } = registry.open(id)
 
-  async function start() {
+  async function start(...legacyBoards) {
+    await Promise.all([board, ...legacyBoards].map(seedLegacyHistory))
     server = spawn(process.execPath, [fileURLToPath(new URL('../server/index.js', import.meta.url))], {
       env: { ...process.env, PORT: '0', CANVAS_VAULT_DIR: vault, CANVAS_WORKSPACES_DIR: storage,
         CODEX_HOME: join(temp, 'codex'), CANVAS_CODEX_BIN: join(temp, 'no-codex') },
@@ -66,7 +79,7 @@ test('chat previews serve self-contained HTML from saved replies, scoped to the 
   const oldChat = legacy.create({ kind: 'chat' })
   legacy.appendMessage(oldChat.id, { role: 'assistant', text: marker(filename) })
   await writeFile(join(vault, filename), 'Legacy')
-  const get = await start()
+  const get = await start(legacy)
   for (const path of [filename, absolute]) {
     const response = await get(chat, path)
     assert.equal(response.status, 200)
@@ -103,13 +116,14 @@ test('even explicitly referenced previews cannot expose hidden, external, linked
   await writeFile(join(project, '.file.html'), 'secret')
   await writeFile(join(project, 'note.md'), 'secret')
   await mkdir(join(project, 'folder.html'))
-  await symlink('local.html', join(project, 'alias.html'))
+  const linked = tryFileSymlink(t, join(project, 'local.html'), join(project, 'alias.html'))
   await symlink(temp, join(project, 'redirect'), 'junction')
   await writeFile(join(project, 'big.html'), Buffer.alloc(2 * 1024 * 1024 + 1, 65))
   await writeFile(join(project, 'bad.html'), Buffer.from([255, 254, 0]))
   const forbidden = [outside, '../outside.html', 'folder.html/../local.html', 'redirect/outside.html',
-    'alias.html', '.file.html', '.hidden/file.html', 'node_modules/file.html', 'chat_archive/file.html',
+    '.file.html', '.hidden/file.html', 'node_modules/file.html', 'chat_archive/file.html',
     'chat-images-123/file.html', 'boards/file.html', 'BOARDS/file.html', 'note.md', 'folder.html', 'missing.html']
+  if (linked) forbidden.push('alias.html')
   const cases = [...forbidden.map(path => [path, 404]), ['big.html', 413], ['bad.html', 415]]
   board.appendMessage(chat.id, { role: 'assistant', text: cases.map(([path]) => marker(path)).join('\n') })
   const get = await start()

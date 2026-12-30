@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import test from 'node:test';
-import { createBoard } from './board.js';
+import { seedLegacyChat, tryFileSymlink } from '../tests/fs-fixtures.js';
+import { createBoard, stateFileName } from './board.js';
 import { createWorkspaceRegistry } from './workspaces.js';
 
 function fixture(t) {
@@ -24,7 +25,7 @@ test('Folder sync nests visible items without duplicating or moving existing car
   writeFileSync(join(root, 'Photo.webp'), 'image bytes');
   writeFileSync(join(root, 'file.csv'), 'a,b');
   for (const hidden of ['node_modules', '.git', 'chat_archive', 'chat-images-123', 'private']) mkdirSync(join(root, hidden));
-  symlinkSync(join(root, 'File.csv'), join(root, 'symlink.csv'));
+  const supportsSymlinks = tryFileSymlink(t, join(root, 'File.csv'), join(root, 'symlink.csv'));
   const before = readdirSync(root).sort();
   const options = { excludedRoots: [join(root, 'private')] };
   const state = board.syncFolder(options);
@@ -56,7 +57,7 @@ test('Folder sync nests visible items without duplicating or moving existing car
   assert.deepEqual(createBoard(root).syncFolder(options), board.get());
   const file = state.nodes.find(node => node.path === 'file.csv');
   unlinkSync(join(root, 'file.csv'));
-  symlinkSync(join(root, 'Notes.md'), join(root, 'file.csv'));
+  if (supportsSymlinks) tryFileSymlink(t, join(root, 'Notes.md'), join(root, 'file.csv'));
   assert.throws(() => board.getReferencePath(file.id), /перемещены/u);
 });
 
@@ -85,6 +86,40 @@ test('Legacy folder cards become nested frames with stable IDs and links', t => 
   assert.deepEqual(state.edges, edges);
   assert.equal(board.exportCanvas().nodes.find(node => node.id === parent.id).type, 'group');
   assert.deepEqual(board.syncFolder(), state);
+});
+
+test('Board reload accepts legacy native separators in nested files and chat metadata', t => {
+  const root = fixture(t);
+  const board = createBoard(root);
+  const frame = board.create({ kind: 'frame', title: 'Outer' });
+  const child = board.create({ kind: 'frame', title: 'Inner', parentId: frame.id });
+  const note = board.create({ kind: 'markdown', title: 'Note', text: 'Nested note', parentId: child.id });
+  const chat = seedLegacyChat(root, { title: 'Chat', parentId: child.id, imported: true, archived: true,
+    threadId: 'existing-chat', workingDirectory: 'Outer/Inner', path: 'Outer/Inner/chat_archive/Chat.md',
+    artifactPath: 'Outer/Inner/Chat.md' });
+  writeFileSync(join(root, chat.artifactPath), '# Summary\n');
+
+  const statePath = join(root, stateFileName);
+  const state = JSON.parse(readFileSync(statePath, 'utf8'));
+  for (const node of state.nodes) {
+    for (const key of ['path', 'workingDirectory', 'artifactPath']) {
+      if (typeof node[key] === 'string') node[key] = node[key].replaceAll('/', sep);
+    }
+  }
+  writeFileSync(statePath, JSON.stringify(state));
+
+  const reloaded = createBoard(root);
+  assert.equal(reloaded.getNode(note.id).path, 'Outer/Inner/Note.md');
+  assert.equal(reloaded.getNode(chat.id).workingDirectory, 'Outer/Inner');
+  assert.equal(reloaded.getNode(chat.id).path, 'Outer/Inner/chat_archive/Chat.md');
+  assert.equal(reloaded.getNode(chat.id).artifactPath, 'Outer/Inner/Chat.md');
+  assert.equal(reloaded.getChatFolder(chat.id), join(root, 'Outer', 'Inner'));
+  assert.equal(reloaded.getArtifact(chat.id).markdown, '# Summary\n');
+  assert.equal(reloaded.syncFolder().nodes.length, state.nodes.length);
+  reloaded.update(frame.id, { title: 'Moved' });
+  assert.equal(reloaded.getNode(note.id).path, 'Moved/Inner/Note.md');
+  assert.equal(reloaded.getNode(chat.id).workingDirectory, 'Moved/Inner');
+  assert.equal(reloaded.getNode(chat.id).artifactPath, chat.artifactPath.replace('Outer/', 'Moved/'));
 });
 
 test('Trashing a folder removes its canvas subtree and registrations only after a successful move', t => {
@@ -122,7 +157,7 @@ test('Trashing a folder removes its canvas subtree and registrations only after 
   assert.ok(!registry.list().some(item => item.id === folder.id));
 });
 
-test('Chats are added without transcript files; hydration is idempotent and keeps existing files', t => {
+test('Chat history is loaded in memory and only an explicit save creates a Markdown snapshot', t => {
   const root = fixture(t);
   writeFileSync(join(root, 'Existing.md'), '# Original file');
   const board = createBoard(root);
@@ -143,17 +178,46 @@ test('Chats are added without transcript files; hydration is idempotent and keep
   assert.equal(board.getChatFolder(chat.id), root);
   assert.equal(board.exportCanvas().nodes.find(node => node.id === chat.id).type, 'text');
   board.update(chat.id, { x: 123, y: 456 });
-  // Even a previously synced file removed outside the canvas retains its path
-  // reservation, so hydration must not reuse it.
+  // Keep the stale note's path reserved when saving a separate transcript.
   unlinkSync(join(root, 'Existing.md'));
   const hydrated = board.hydrateThread(chat.id, [{ role: 'user', text: 'Hello' }]);
   assert.equal(hydrated.deferredHistory, undefined);
-  assert.equal(hydrated.path, 'Existing 2.md');
+  assert.equal(hydrated.path, undefined);
   assert.equal(hydrated.x, 123);
-  assert.match(readFileSync(join(root, hydrated.path), 'utf8'), /Hello/u);
+  assert.equal(hydrated.messages[0].text, 'Hello');
   assert.deepEqual(board.hydrateThread(chat.id, []), hydrated);
-  board.appendMessage(chat.id, { role: 'assistant', text: 'Answer' });
-  assert.match(readFileSync(join(root, hydrated.path), 'utf8'), /Answer/u);
   assert.equal(board.syncFolder({ threads }).nodes.length, 2);
   assert.equal(board.get().nodes.filter(node => node.kind === 'chat').length, 1);
+  const snapshot = board.saveChatTranscript(chat.id);
+  assert.equal(snapshot.path, 'Existing 2.md');
+  board.appendMessage(chat.id, { role: 'assistant', text: 'Answer' });
+  const markdown = readFileSync(join(root, snapshot.path), 'utf8');
+  assert.match(markdown, /Hello/u);
+  assert.doesNotMatch(markdown, /Answer/u);
+  const persisted = readFileSync(join(root, stateFileName), 'utf8');
+  assert.doesNotMatch(persisted, /Hello|Answer|A project conversation/u);
+  const reopened = createBoard(root);
+  assert.equal(reopened.getNode(chat.id).deferredHistory, true);
+  assert.equal(reopened.getNode(chat.id).path, undefined);
+});
+
+test('Legacy transcripts stay in place and stored attachments match their native turn', t => {
+  const root = fixture(t);
+  const chat = seedLegacyChat(root, { threadId: 'legacy-thread', messages: [{ role: 'user', text: 'Old question' }] });
+  const transcript = readFileSync(join(root, chat.path), 'utf8');
+  const board = createBoard(root);
+  const oldMessage = { role: 'user', text: 'Old question', turnId: 'old-turn' };
+  board.hydrateThread(chat.id, [oldMessage]);
+  board.update(chat.id, { title: 'Updated title' });
+  const image = { name: 'plot.png', path: `chat-images-${chat.id}/plot.png` };
+  writeFileSync(join(board.getChatImageFolder(chat.id), image.name), 'plot');
+  board.appendMessage(chat.id, { role: 'user', text: 'New question', images: [image], turnId: 'new-turn' });
+  assert.equal(readFileSync(join(root, chat.path), 'utf8'), transcript);
+  assert.equal(board.getNode(chat.id).path, chat.path);
+  assert.doesNotMatch(readFileSync(join(root, stateFileName), 'utf8'), /New question/u);
+  const reopened = createBoard(root);
+  const importedTurn = { role: 'user', text: 'Outside Orbiwise', turnId: 'external-turn' };
+  const hydrated = reopened.hydrateThread(chat.id, [oldMessage, importedTurn,
+    { role: 'user', text: 'New question\n\n[Изображение]', inputText: 'New question', turnId: 'new-turn' }]);
+  assert.deepEqual(hydrated.messages, [oldMessage, importedTurn, { role: 'user', text: 'New question', turnId: 'new-turn', images: [image] }]);
 });

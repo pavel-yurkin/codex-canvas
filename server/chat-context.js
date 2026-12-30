@@ -1,15 +1,23 @@
+import { dirname, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { linkedSources } from '../src/chat-sources.js'
 import { address } from '../src/sheet-grid.js'
 import { spreadsheetExtension } from '../src/spreadsheets.js'
 import { decodeMarkdown, readMarkdownFile } from './canvas-items.js'
-import { dirname, relative, resolve } from 'node:path'
 import { maxImageBytes, maxImageCount, maxTotalBytes, readLocalImage } from './images.js'
+import { portablePath } from './folder-layout.js'
 import { loadSpreadsheet } from './spreadsheets.js'
 
 const textFile = /\.(?:txt|csv|tsv|json|jsonl|yaml|yml|toml|xml|html?|css|scss|js|mjs|jsx|ts|tsx|py|rb|rs|go|java|swift|cpp|hpp|c|h|sql|sh|vue|svelte|rst|tex)$/i
 const maxTextLength = 24_000
 const maxSourceTextLength = 6_000
-const contextHeader = 'Connected canvas sources (reference JSON):'
+const xlsxEditor = {
+  command: [
+    process.platform === 'win32' ? 'python' : 'python3', '-I', '-S', '-B', '-X', 'utf8',
+    portablePath(fileURLToPath(new URL('./xlsx-worker.py', import.meta.url))),
+  ],
+}
+export const contextHeader = 'Connected canvas sources (reference JSON):'
 
 function clipText(value, limit) {
   const text = typeof value === 'string' ? value.trim() : ''
@@ -90,7 +98,7 @@ export async function collectLinkedContext(board, chatId, chatFolder, uploads, r
       case 'markdown':
         try {
           const { path, markdown } = board.getMarkdown(node.id)
-          source.path = relative(chatFolder, resolve(root, path))
+          source.path = portablePath(relative(chatFolder, resolve(root, path)))
           Object.assign(source, clipText(markdown, textLimit))
         } catch {
           source.unavailable = true
@@ -100,7 +108,7 @@ export async function collectLinkedContext(board, chatId, chatFolder, uploads, r
         if (node.archived && node.artifactPath) {
           try {
             const { path, markdown } = board.getMarkdown(node.id)
-            source.path = relative(chatFolder, resolve(root, path))
+            source.path = portablePath(relative(chatFolder, resolve(root, path)))
             source.summary = true
             Object.assign(source, clipText(markdown, textLimit))
             break
@@ -120,10 +128,11 @@ export async function collectLinkedContext(board, chatId, chatFolder, uploads, r
       case 'file':
         try {
           const path = kind === 'folder' ? board.getFolderPath(node.id) : board.getReferencePath(node.id).absolute
-          source.path = relative(chatFolder, path)
+          source.path = portablePath(relative(chatFolder, path))
           // Keep indirect file references path-only.
           if (kind !== 'file' || !direct.has(node.id)) break
           if (spreadsheetExtension(path) === '.xlsx') {
+            source.xlsxEditor = xlsxEditor
             try {
               Object.assign(source, await workbookPreview(board, node.id, textLimit))
             } catch {
@@ -146,7 +155,7 @@ export async function collectLinkedContext(board, chatId, chatFolder, uploads, r
       case 'image':
         try {
           const file = board.getCanvasFile(node.id)
-          source.path = relative(chatFolder, file.absolute)
+          source.path = portablePath(relative(chatFolder, file.absolute))
           if (uploads.length + images.length >= maxImageCount || remainingImageBytes <= 0) {
             source.truncated = true
             break
@@ -172,6 +181,7 @@ export async function collectLinkedContext(board, chatId, chatFolder, uploads, r
 
   return {
     images,
+    sourceTitles: sources.map(source => source.title),
     text: sources.length
       ? `${contextHeader}\n${JSON.stringify({ sources, truncated })}`
       : '',

@@ -148,7 +148,7 @@ function restorePosition(id, length) {
   return EditorView.scrollIntoView(Math.min(saved.anchor, length), { y: 'start', yMargin: saved.margin });
 }
 
-export default function MarkdownInput({ id, chat, session, raw, readOnly, formats, transform, onChange, noteLinks, ref }) {
+export default function MarkdownInput({ id, chat, session, raw, readOnly, autoFocus, formats, transform, onChange, noteLinks, ref }) {
   const parent = useRef(null);
   const activeView = useRef(null);
   const preview = useMemo(() => liveMarkdown({
@@ -200,6 +200,10 @@ export default function MarkdownInput({ id, chat, session, raw, readOnly, format
     if (editability.get(view.state) !== editable) effects.push(editability.reconfigure(editable));
     if (effects.length) view.dispatch({ effects });
   }, [session, preview, raw, readOnly]);
+
+  useLayoutEffect(() => {
+    if (autoFocus) activeView.current?.focus();
+  }, [autoFocus]);
 
   return <div ref={parent} className="md-editor-input" />;
 }

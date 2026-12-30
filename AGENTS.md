@@ -21,6 +21,7 @@ Orbiwise is a local visual workspace for Codex chats, Markdown, drawing, XLSX wo
 | HTTP and storage | `server/index.js` routes API requests. `server/static-files.js` streams the build, handles MP4 byte ranges and caches versioned Vite assets. `server/board.js` owns board mutations and file operations. `server/workspaces.js` owns workspace discovery and creation. |
 | Codex integration | `server/codex.js` starts the signed-in Codex CLI app server over stdio. `server/chat-context.js` assembles sources connected to a chat. The Node API streams chat events as NDJSON to `src/board.js`. |
 | macOS launcher | `macos/launcher.swift` embeds the web UI in WKWebView and manages the user LaunchAgent. `macos/install-launcher.sh` installs the app under `~/Applications`. |
+| Windows launcher | `windows/WorkspaceWindow.cs` embeds the web UI in WebView2. `windows/Install-Orbiwise.ps1` builds the app and creates a desktop shortcut. `windows/Start-Orbiwise.ps1` starts the local server for the selected checkout. |
 
 The frontend uses React, React Flow, and Vite. The server uses Node.js ES modules.
 
@@ -41,10 +42,11 @@ The frontend uses React, React Flow, and Vite. The server uses Node.js ES module
 - `PATCH /nodes/visibility` accepts `{ ids, hidden }` within the workspace API. Hiding drops incident edges. `DELETE /nodes/:id/file` requires the confirmed relative `path`. Keep this separate from folder deletion and workspace link removal. Restore affected layouts if the Trash operation fails.
 - `DELETE /chat/:id` requires the confirmed `path`, `artifactPath` and `threadId` with explicit nulls for missing fields. Only move local chat files. Preserve Codex history and skip the workspace's private `removedThreadIds` during sync.
 - Tab layouts, pins and recent closures are stored per workspace in local storage. `src/canvas-session.js` validates the saved view against visible nodes. `src/viewport-session.js` tracks camera transforms without rerendering the workspace. Skip automatic fitting for restored views, including late arrivals from chat sync and drawing loads. `src/view-state.js` stores per-item reading positions and display options. `src/workspace-session.js` keeps drafts, chat settings and attachment bytes in IndexedDB across restarts. An archived chat's tab shows its Markdown summary under the same node ID.
-- `POST /chat/:id/fork` accepts `{}` within the workspace API. It returns the new node, copied incoming edges, expanded frames and, if history was loaded, the updated source. The Codex fork has a separate thread ID and shares the working folder. Empty local chats need no Codex call. The board owns the new transcript and copies of sent attachments.
+- `POST /chat/:id/fork` accepts `{}` within the workspace API. It returns the new node, copied incoming edges, expanded frames and, if history was loaded, the updated source. The Codex fork has a separate thread ID and shares the working folder. Empty local chats need no Codex call. The board owns copies of sent attachments.
 - The relationship graph combines canvas edges and Markdown links. Graph positions are stored in browser local storage, with separate positions for grouped and ungrouped views.
 - Route board-specific requests through `src/workspace-api.js`. Requests for selected folders use `/api/workspaces/:id/…`. Unscoped board routes are for legacy clients and can initialize the old folder. Health checks and listing workspaces must stay read-only.
-- Markdown saves include a file version to detect concurrent edits. Archiving writes a summary in the chat's folder and moves the transcript and attachments into `chat_archive/`.
+- Codex stores conversation history. The board loads it on demand and keeps it in memory. `POST /chat/:id/export` accepts `{}` and writes a Markdown snapshot only when requested. Preserve older transcript files and history fallback data.
+- Markdown saves include a file version to detect concurrent edits. Archiving explicitly writes a summary in the chat's folder and can move existing local transcript files and attachments into `chat_archive/`.
 - Use temporary workspace folders for tests that change files and for demo screenshots. Keep local board and Codex session data out of commits.
 
 ## Build and verify

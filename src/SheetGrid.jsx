@@ -1,27 +1,34 @@
 import { memo, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Table2 } from 'lucide-react';
+import { ImagePlus, Table2 } from 'lucide-react';
+import { calculateSpreadsheet } from './spreadsheet-formulas.js';
 import { readViewState, saveViewState } from './view-state.js';
+import { maxSpreadsheetImageBytes } from './spreadsheets.js';
 import {
   address, asText, columnName, copyRange, keyFor, maxCellLength, maxChanges,
-  indexCells, maxCols, maxRows, parseAddress, parseTSV, pendingNumber, selectionRange, tooManyCells,
+  indexCells, maxCols, maxRows, parseAddress, parseTSV, pendingNumber, selectionRange,
+  sheetRowHeight, sheetRowLayout, tooManyCells,
 } from './sheet-grid.js';
 import './sheet-grid.css';
 
-const rowHeight = 28;
 const colWidth = 136;
-const heading = 28;
+const heading = sheetRowHeight;
+const imageTypes = ['image/png', 'image/jpeg'];
+const imageData = /^data:image\/(?:png|jpeg|gif|webp|bmp);base64,/u;
+const imageLabel = cell => 'Изображение в ' + cell;
 const origin = { row: 0, col: 0 };
 const format = new Intl.NumberFormat('ru', { maximumFractionDigits: 8 });
 const clamp = (value, limit) => Math.min(limit - 1, Math.max(0, value));
 
-function useViewport(scroll) {
+function useViewport(scroll, layout) {
   const [view, setView] = useState({ row: 0, col: 0, rows: 25, cols: 10 });
   useLayoutEffect(() => {
     const element = scroll.current;
     function measure() {
-      const row = Math.max(0, Math.floor(element.scrollTop / rowHeight) - 3);
+      const first = layout.at(element.scrollTop);
+      const last = layout.at(element.scrollTop + Math.max(0, element.clientHeight - heading));
+      const row = Math.max(0, first - 3);
       const col = Math.max(0, Math.floor(element.scrollLeft / colWidth) - 1);
-      const rows = Math.ceil(element.clientHeight / rowHeight) + 7;
+      const rows = last - row + 4;
       const cols = Math.ceil(element.clientWidth / colWidth) + 3;
       setView(last => last.row === row && last.col === col && last.rows === rows && last.cols === cols
         ? last : { row, col, rows, cols });
@@ -34,18 +41,19 @@ function useViewport(scroll) {
       observer.disconnect();
       element.removeEventListener('scroll', measure);
     };
-  }, [scroll]);
+  }, [scroll, layout]);
   return view;
 }
 
-function readValue(values, edits, row, col, formula = false) {
-  const key = keyFor(row, col);
-  if (edits.has(key)) return edits.get(key);
+function readValue({ values, edits, images, formulas }, key, formula = false) {
+  if (images.has(key)) return undefined;
+  if (!formula && formulas.has(key)) return formulas.get(key);
+  if (edits.has(key)) return edits.get(key).value;
   const cell = values.get(key);
   return formula ? cell?.[3] ?? cell?.[2] : cell?.[2] ?? cell?.[3];
 }
 
-function summary(values, edits, range) {
+function summary(data, range) {
   if (range.size === 1) return '';
   const count = 'Ячеек ' + format.format(range.size);
   if (range.size > maxChanges) return count;
@@ -53,8 +61,9 @@ function summary(values, edits, range) {
   let numbers = 0;
   for (let row = range.top; row <= range.bottom; row++) {
     for (let col = range.left; col <= range.right; col++) {
-      const value = readValue(values, edits, row, col);
-      const number = edits.has(keyFor(row, col)) ? pendingNumber(value) : value;
+      const key = keyFor(row, col);
+      const value = readValue(data, key);
+      const number = typeof value === 'number' ? value : data.edits.has(key) ? pendingNumber(value) : undefined;
       if (!Number.isFinite(number)) continue;
       total += number;
       numbers++;
@@ -65,34 +74,39 @@ function summary(values, edits, range) {
 
 // Reuse existing rows when scrolling, moving the selection or editing a
 // different row. Compare only the visible columns of a changed edit map.
-const Row = memo(function Row({ row, columns, values, edits, gutter, left, right, current }) {
+const Row = memo(function Row({ row, columns, data, top, height, gutter, left, right, current }) {
   return (
-    <div role="row" aria-rowindex={row + 1} className="sheet-row" style={{ top: heading + row * rowHeight }}>
+    <div role="row" aria-rowindex={row + 1} className="sheet-row" style={{ top, '--sheet-row': height + 'px' }}>
       <div role="rowheader" data-row={row} data-active={left >= 0} style={{ width: gutter }}>{row + 1}</div>
       {columns.map(col => {
         const key = keyFor(row, col);
-        const value = readValue(values, edits, row, col);
+        const cell = address({ row, col });
+        const image = data.images.get(key);
+        const value = readValue(data, key);
         const text = asText(value);
         return (
-          <div key={col} role="gridcell" data-cell={address({ row, col })} aria-colindex={col + 1}
-            data-current={current === col} data-pending={edits.has(key)}
+          <div key={col} role="gridcell" data-cell={cell} aria-colindex={col + 1}
+            data-current={current === col} data-pending={data.edits.has(key)} data-image={Boolean(image)}
             aria-selected={col >= left && col <= right}
-            data-number={typeof value === 'number' || (edits.has(key) && pendingNumber(text) !== undefined)}
-            style={{ left: gutter + col * colWidth }} title={text}>{text}</div>
+            data-number={typeof value === 'number' || (data.edits.has(key) && pendingNumber(text) !== undefined)}
+            style={{ left: gutter + col * colWidth }} title={image ? imageLabel(cell) : text}>
+            {image ? <img src={image} alt={imageLabel(cell)} draggable={false} /> : text}
+          </div>
         );
       })}
     </div>
   );
 }, (a, b) => {
-  if (a.row !== b.row || a.columns !== b.columns || a.values !== b.values || a.gutter !== b.gutter ||
-      a.left !== b.left || a.right !== b.right || a.current !== b.current) return false;
-  return a.edits === b.edits || a.columns.every(col => {
+  if (a.row !== b.row || a.columns !== b.columns || a.data.values !== b.data.values || a.gutter !== b.gutter ||
+      a.top !== b.top || a.height !== b.height || a.left !== b.left || a.right !== b.right || a.current !== b.current) return false;
+  return a.data === b.data || a.columns.every(col => {
     const key = keyFor(a.row, col);
-    return a.edits.get(key) === b.edits.get(key);
+    return a.data.edits.get(key) === b.data.edits.get(key) &&
+      a.data.images.get(key) === b.data.images.get(key) && a.data.formulas.get(key) === b.data.formulas.get(key);
   });
 });
 
-const Cells = memo(function Cells({ values, edits, view, rows, cols, gutter, range, active }) {
+const Cells = memo(function Cells({ data, layout, view, rows, cols, gutter, range, active }) {
   const columns = useMemo(() => {
     const list = [];
     for (let col = view.col; col < Math.min(view.col + view.cols, cols); col++) list.push(col);
@@ -101,7 +115,8 @@ const Cells = memo(function Cells({ values, edits, view, rows, cols, gutter, ran
   const visible = [];
   for (let row = view.row; row < Math.min(view.row + view.rows, rows); row++) {
     const selected = row >= range.top && row <= range.bottom;
-    visible.push(<Row key={row} row={row} columns={columns} values={values} edits={edits} gutter={gutter}
+    visible.push(<Row key={row} row={row} columns={columns} data={data} gutter={gutter}
+      top={heading + layout.top(row)} height={layout.height(row)}
       left={selected ? range.left : -1} right={selected ? range.right : -1} current={row === active.row ? active.col : -1} />);
   }
   return (
@@ -135,15 +150,19 @@ function AddressBox({ range, jump, focusGrid }) {
 }
 
 export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange, readOnly,
-  initialSheet = 0, onSheetChange, onEditingChange, focused }) {
-  const [index, setIndex] = useState(initialSheet);
+  initialSheet = 0, initialCell, onSheetChange, onEditingChange, focused }) {
+  const [index, setIndex] = useState(initialCell?.sheet ?? initialSheet);
   const sheet = clamp(index, sheets.length);
+  useLayoutEffect(() => { onSheetChange?.(sheet); }, [sheet, onSheetChange]);
   const current = sheets[sheet];
   const scroll = useRef(null);
   const keys = useRef(null);
   const editor = useRef(null);
-  const view = useViewport(scroll);
+  const imageInput = useRef(null);
+  const imageTarget = useRef(null);
+  const imageReaders = useRef(new Map());
   const [active, setActive] = useState(() => {
+    if (initialCell) return { row: clamp(initialCell.row, maxRows), col: clamp(initialCell.col, maxCols) };
     const saved = viewId && readViewState('cell', viewId);
     if (saved?.sheet !== sheet) return origin;
     return parseAddress(saved.address) ?? origin;
@@ -169,23 +188,48 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
   const [headerRange, setHeaderRange] = useState(null);
   const range = useMemo(() => headerRange ?? selectionRange(anchor, active), [anchor, active, headerRange]);
   const values = indexCells(current.cells);
-  const { edits, usedRows, usedCols } = useMemo(() => {
+  const calculation = useMemo(() => calculateSpreadsheet(sheets, changes), [sheets, changes]);
+  const formulas = useMemo(() => {
+    const result = new Map();
+    const prefix = sheet + ':';
+    for (const [cell, value] of calculation) {
+      if (!cell.startsWith(prefix)) continue;
+      const [row, col] = cell.slice(prefix.length).split(':').map(Number);
+      result.set(keyFor(row, col), value);
+    }
+    return result;
+  }, [calculation, sheet]);
+  const { edits, images, usedRows, usedCols } = useMemo(() => {
     const edits = new Map();
+    const images = new Map();
     let usedRows = Math.max(1, current.rows);
     let usedCols = Math.max(1, current.cols);
+    for (const [row, col, source] of current.images ?? []) {
+      if (!imageData.test(source)) continue;
+      images.set(keyFor(row, col), source);
+      usedRows = Math.max(usedRows, row + 1);
+      usedCols = Math.max(usedCols, col + 1);
+    }
     for (const change of changes) {
       if (change.sheet !== sheet) continue;
-      edits.set(keyFor(change.row, change.col), change.value);
+      const key = keyFor(change.row, change.col);
+      edits.set(key, change);
+      if (change.image && imageData.test(change.image)) images.set(key, change.image);
+      else images.delete(key);
       usedRows = Math.max(usedRows, change.row + 1);
       usedCols = Math.max(usedCols, change.col + 1);
     }
-    return { edits, usedRows, usedCols };
-  }, [changes, sheet, current.rows, current.cols]);
+    return { edits, images, usedRows, usedCols };
+  }, [changes, sheet, current]);
+  const data = useMemo(() => ({ values, edits, images, formulas }), [values, edits, images, formulas]);
+  const layout = useMemo(() => sheetRowLayout(images), [images]);
+  const view = useViewport(scroll, layout);
   const rows = Math.min(maxRows, Math.max(100, usedRows + 25, headerRange ? range.bottom + 1 : range.bottom + 16));
   const cols = Math.min(maxCols, Math.max(26, usedCols + 5, headerRange ? range.right + 1 : range.right + 4));
   const gutter = Math.max(50, String(rows).length * 8 + 16);
-  const stats = useMemo(() => summary(values, edits, range), [values, edits, range]);
-  const raw = asText(readValue(values, edits, active.row, active.col, true));
+  const stats = useMemo(() => summary(data, range), [data, range]);
+  const activeKey = keyFor(active.row, active.col);
+  const raw = asText(readValue(data, activeKey, true));
   const inline = draft?.source === 'cell';
 
   function focusGrid() {
@@ -199,16 +243,17 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
   useLayoutEffect(() => {
     const area = scroll.current;
     const x = active.col * colWidth;
-    const y = active.row * rowHeight;
+    const y = layout.top(active.row);
+    const height = layout.height(active.row);
     if (x < area.scrollLeft) area.scrollLeft = x;
     else if (x + gutter + colWidth > area.scrollLeft + area.clientWidth) {
       area.scrollLeft = x + gutter + colWidth - area.clientWidth;
     }
     if (y < area.scrollTop) area.scrollTop = y;
-    else if (y + heading + rowHeight > area.scrollTop + area.clientHeight) {
-      area.scrollTop = y + heading + rowHeight - area.clientHeight;
+    else if (y + heading + height > area.scrollTop + area.clientHeight) {
+      area.scrollTop = y + heading + height - area.clientHeight;
     }
-  }, [active, sheet, gutter, inline]);
+  }, [active, sheet, gutter, inline, layout]);
   useLayoutEffect(() => {
     if (!inline) return;
     const field = editor.current;
@@ -240,15 +285,31 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
     setDraft(null);
     onEditingChange?.(false);
     if (!cancel && item.value !== item.original) {
-      onChange([{ sheet: item.sheet, row: item.row, col: item.col, value: item.value }]);
+      changeCells([{ sheet: item.sheet, row: item.row, col: item.col, value: item.value }]);
     }
   }
-  useImperativeHandle(ref, () => ({ commit: () => finish() }));
+  useImperativeHandle(ref, () => ({
+    commit: () => finish(),
+    hasPendingImages: () => imageReaders.current.size > 0,
+    async waitForImages() {
+      while (imageReaders.current.size) {
+        await Promise.all(Array.from(imageReaders.current.values(), entry => entry.done));
+      }
+    },
+  }));
   // A workspace keyboard shortcut can unmount the grid before the browser
   // dispatches blur. Hand the last edit to the parent in that case as well.
   const commitOnExit = useRef(null);
   useLayoutEffect(() => { commitOnExit.current = finish; });
   useLayoutEffect(() => () => commitOnExit.current?.(), []);
+  useLayoutEffect(() => {
+    const readers = imageReaders.current;
+    return () => {
+      const pending = [...readers.values()];
+      readers.clear();
+      for (const { reader } of pending) reader.abort();
+    };
+  }, []);
 
   function select(point, extend = false) {
     const next = { row: clamp(point.row, maxRows), col: clamp(point.col, maxCols) };
@@ -293,7 +354,7 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
     } else {
       // Selecting a column must not scroll to the millionth row.
       const area = scroll.current;
-      select({ row: Number(row ?? Math.ceil(area.scrollTop / rowHeight)),
+      select({ row: Number(row ?? layout.at(area.scrollTop)),
         col: Number(col ?? Math.ceil(area.scrollLeft / colWidth)) });
       setHeaderRange(selectionRange({ row: Number(row ?? 0), col: Number(col ?? 0) },
         { row: Number(row ?? (rows - 1)), col: Number(col ?? (cols - 1)) }));
@@ -304,28 +365,97 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
     select(parseAddress(event.target.dataset.cell), true);
   }
 
+  function changeCells(batch) {
+    for (const { sheet, row, col } of batch) {
+      const key = sheet + ':' + keyFor(row, col);
+      const pending = imageReaders.current.get(key);
+      imageReaders.current.delete(key);
+      pending?.reader.abort();
+    }
+    return onChange(batch);
+  }
+
   function clear() {
     if (readOnly) return;
     if (range.size > maxChanges) return setError(tooManyCells);
     const batch = [];
     for (let row = range.top; row <= range.bottom; row++) {
       for (let col = range.left; col <= range.right; col++) {
-        if (asText(readValue(values, edits, row, col, true))) batch.push({ sheet, row, col, value: '' });
+        const key = keyFor(row, col);
+        if (images.has(key) || asText(readValue(data, key, true)) || imageReaders.current.has(sheet + ':' + key)) {
+          batch.push({ sheet, row, col, value: '' });
+        }
       }
     }
-    if (batch.length) onChange(batch);
+    if (batch.length) changeCells(batch);
   }
   function copy(event) {
     if (event.target === editor.current) return;
     event.preventDefault();
     try {
-      event.clipboardData.setData('text/plain', copyRange(range, (row, col) => readValue(values, edits, row, col)));
+      let containsImage = false;
+      const text = copyRange(range, (row, col) => {
+        const key = keyFor(row, col);
+        containsImage ||= images.has(key);
+        return readValue(data, key);
+      });
+      if (event.type === 'cut' && containsImage) {
+        setError('Вырезание изображений недоступно. Удали изображение клавишей Delete.');
+        return;
+      }
+      event.clipboardData.setData('text/plain', text);
       if (event.type === 'cut') clear();
     } catch (reason) { setError(reason.message); }
   }
+  function insertImage(file, target) {
+    if (readOnly || !file) return;
+    if (!imageTypes.includes(file.type)) return setError('Выбери изображение PNG или JPEG.');
+    if (!file.size || file.size > maxSpreadsheetImageBytes) return setError('Изображение должно быть не больше 4 МБ.');
+    finish();
+    setError('');
+    const key = target.sheet + ':' + keyFor(target.row, target.col);
+    const reader = new FileReader();
+    const previous = imageReaders.current.get(key);
+    const done = new Promise(resolve => {
+      reader.onloadend = () => {
+        try {
+          if (imageReaders.current.get(key)?.reader !== reader) return;
+          imageReaders.current.delete(key);
+          if (typeof reader.result !== 'string' || !imageData.test(reader.result)) {
+            setError('Не удалось прочитать изображение.');
+          } else {
+            onChange([{ ...target, value: '', image: reader.result }]);
+          }
+        } finally { resolve(); }
+      };
+    });
+    imageReaders.current.set(key, { reader, done });
+    previous?.reader.abort();
+    reader.readAsDataURL(file);
+  }
+  function chooseImage() {
+    imageTarget.current = { sheet, ...active };
+    imageInput.current?.click();
+  }
+  function receiveImage(event) {
+    const file = event.target.files?.[0];
+    const target = imageTarget.current ?? { sheet, ...active };
+    imageTarget.current = null;
+    event.target.value = '';
+    if (file) insertImage(file, target);
+    focusGrid();
+  }
   function paste(event) {
-    if (event.target === editor.current) return;
+    const picture = Array.from(event.clipboardData.files).find(file => file.type.startsWith('image/'));
+    if (picture) {
+      event.preventDefault();
+      event.stopPropagation();
+      insertImage(picture, { sheet, ...active });
+      return;
+    }
+    if (event.target === editor.current || !event.target.closest('.sheet-scroll')) return;
     event.preventDefault();
+    event.stopPropagation();
     if (readOnly) return;
     const text = event.clipboardData.getData('text/plain');
     if (!text) return;
@@ -340,10 +470,27 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
         return { sheet, row, col, value: cell.value };
       });
       if (bottom >= maxRows || right >= maxCols) return setError('Данные выходят за границы листа.');
-      if (onChange(batch) === false) return;
+      if (changeCells(batch) === false) return;
       select({ row: range.top, col: range.left });
       select({ row: bottom, col: right }, true);
     } catch (reason) { setError(reason.message); }
+  }
+  function dragPicture(event) {
+    if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = readOnly ? 'none' : 'copy';
+  }
+  function dropPicture(event) {
+    const files = Array.from(event.dataTransfer.files);
+    if (!files.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (readOnly) return;
+    const cell = parseAddress(event.target.closest('[data-cell]')?.dataset.cell) ?? active;
+    select(cell);
+    insertImage(files.find(file => file.type.startsWith('image/')) ?? files[0], { sheet, ...cell });
+    focusGrid();
   }
   function navigate(event) {
     if (event.target === editor.current || event.nativeEvent.isComposing || event.defaultPrevented) return;
@@ -391,18 +538,25 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
   const inputProps = { maxLength: maxCellLength, rows: 1, spellCheck: false, value: draft?.value ?? raw,
     onChange: type, onKeyDown: editKey, onBlur: () => finish() };
   return (
-    <div className="sheet-grid" style={{ '--sheet-col': colWidth + 'px', '--sheet-row': rowHeight + 'px' }}>
+    <div className="sheet-grid" style={{ '--sheet-col': colWidth + 'px', '--sheet-row': sheetRowHeight + 'px' }}
+      onPaste={paste}>
       <div className="sheet-formula">
         <AddressBox range={range} jump={jump} focusGrid={focusGrid} />
         <span aria-hidden="true">ƒx</span>
         <textarea {...inputProps} aria-label="Значение или формула" readOnly={readOnly}
-          placeholder={readOnly ? 'Только чтение' : 'Значение или формула'} onFocus={() => startEdit('formula')} />
+          placeholder={images.has(activeKey) ? imageLabel(address(active)) : readOnly ? 'Только чтение' : 'Значение или формула'}
+          onFocus={() => startEdit('formula')} />
+        <button type="button" className="icon-btn" aria-label="Вставить изображение в ячейку"
+          title="Вставить изображение PNG или JPEG в ячейку" disabled={readOnly} onClick={chooseImage}>
+          <ImagePlus size={16} aria-hidden="true" />
+        </button>
+        <input ref={imageInput} type="file" accept={imageTypes.join(',')} hidden onChange={receiveImage} />
       </div>
       <div ref={scroll} className="sheet-scroll" role="grid" tabIndex={0} aria-label={current.name}
         aria-readonly={Boolean(readOnly)} aria-rowcount={rows} aria-colcount={cols} aria-multiselectable="true"
         onKeyDown={navigate} onPointerDown={press} onPointerOver={extend} onPointerUp={() => { drag.current = false; }}
         onDoubleClick={event => { if (event.target.dataset.cell) startEdit('cell'); }}
-        onCopy={copy} onCut={copy} onPaste={paste}>
+        onCopy={copy} onCut={copy} onDragOver={dragPicture} onDrop={dropPicture}>
         <textarea ref={keys} className="sheet-keys" aria-label={'Ячейка ' + address(active)}
           tabIndex={-1} defaultValue=" " spellCheck={false}
           onChange={event => {
@@ -410,14 +564,15 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
             startEdit('cell', event.target.value);
             event.target.value = ' ';
           }} />
-        <div className="sheet-surface" style={{ width: gutter + cols * colWidth, height: heading + rows * rowHeight }}>
-          <Cells values={values} edits={edits} view={view} rows={rows} cols={cols} gutter={gutter} range={range} active={active} />
+        <div className="sheet-surface" style={{ width: gutter + cols * colWidth, height: heading + layout.top(rows) }}>
+          <Cells data={data} layout={layout} view={view} rows={rows} cols={cols} gutter={gutter} range={range} active={active} />
           <div className="sheet-range" aria-hidden="true" style={{
-            top: heading + range.top * rowHeight, left: gutter + range.left * colWidth,
-            width: colWidth * (range.right - range.left + 1), height: rowHeight * (range.bottom - range.top + 1),
+            top: heading + layout.top(range.top), left: gutter + range.left * colWidth,
+            width: colWidth * (range.right - range.left + 1), height: layout.top(range.bottom + 1) - layout.top(range.top),
           }} />
           {inline && <textarea ref={editor} {...inputProps} className="sheet-editor" aria-label={'Изменить ' + address(active)}
-            style={{ top: heading + active.row * rowHeight, left: gutter + active.col * colWidth }} />}
+            style={{ top: heading + layout.top(active.row), left: gutter + active.col * colWidth,
+              '--sheet-row': layout.height(active.row) + 'px' }} />}
         </div>
       </div>
       <div className="sheet-bottom">
@@ -426,7 +581,6 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
             onClick={() => {
               finish();
               setIndex(i);
-              onSheetChange?.(i);
               select(origin);
               focusGrid();
             }}>{item.name}</button>)}

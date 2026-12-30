@@ -150,6 +150,10 @@ export function showsChatComposer(node) {
   return node.kind === 'chat' && !node.archived && !node.deferredHistory && node.width >= 320 && node.height >= 240;
 }
 
+export function canSaveChatTranscript(node) {
+  return node.kind === 'chat' && Boolean(node.threadId || node.messages?.length);
+}
+
 export function dimensions(kind, parent) {
   if (kind === 'spreadsheet') return spreadsheetSize;
   if (kind === 'presentation') return presentationSize;

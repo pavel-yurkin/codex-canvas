@@ -1,11 +1,12 @@
 import { isSpreadsheet } from './spreadsheets.js';
 import { isPresentation } from './presentations.js';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArchiveRestore, ArrowUpRight, ChevronRight, EyeOff, File, FileText, Folder,
+import { ArchiveRestore, ArrowLeft, ArrowUpRight, ChevronRight, EyeOff, File, FileText, Folder,
   FolderOpen, Image, LayoutDashboard, MessageSquare, Pencil, Plus, Presentation, Table2, RefreshCw, StickyNote, X } from 'lucide-react';
 import { CardRemovalActions, isContextMenuKey } from './CanvasContextMenu.jsx';
 import { canDeleteCard, isRemovalKey } from './canvas-removal.js';
 import { canvasStroke } from './canvas-colors.js';
+import { fileManager } from './platform.js';
 import { readViewState, saveViewState, trackPosition } from './view-state.js';
 
 const nodeDetails = {
@@ -228,7 +229,8 @@ function FolderNavigator({ board, notes, history, openChat, refresh, ...tree }) 
 }
 
 export default memo(function Inspector({ board, title, node, run, visible, close, closeNavigator, open,
-  onOpenMarkdown, onContextMenu, onOpenFolder, onNewFolder, onVisibility, onRemove, create, reveal, rename, reopen, folder, importPresentation }) {
+  onOpenMarkdown, onContextMenu, onOpenFolder, onNewFolder, onVisibility, onRemove, create, reveal, rename, reopen,
+  folder, importPresentation, previousFolder, onBack, backDisabled }) {
   const [collapsed, setCollapsed] = useState(() => readCollapsedFolders(board.root));
   const navigator = useRef(null);
   const treeReady = !node && folder.notes.status !== 'loading' && folder.history.status !== 'loading';
@@ -298,17 +300,24 @@ export default memo(function Inspector({ board, title, node, run, visible, close
   const { Icon, label } = node ? detailsFor(node) : {};
   const artifact = node?.archived && node.artifactPath;
   const filePath = artifact || node?.path;
+  const backLabel = previousFolder && `Назад: ${previousFolder.title}`;
   return (
     <aside id="canvas-inspector" className={`inspector${visible ? ' inspector-visible' : ''}`}
       aria-label={node ? node.title : 'Папки и карточки'}>
       <header className="navigator-head">
+        {previousFolder && (
+          <button type="button" className="icon-btn" title={backLabel} aria-label={backLabel}
+            onClick={onBack} disabled={backDisabled}>
+            <ArrowLeft size={17} aria-hidden="true" />
+          </button>
+        )}
         <h2 className="navigator-breadcrumb">
           <Folder size={15} aria-hidden="true" /><strong>{title}</strong>
         </h2>
         <button type="button" className="icon-btn" title="Импортировать презентацию" aria-label="Импортировать презентацию" onClick={importPresentation}>
           <Presentation size={17} />
         </button>
-        <button type="button" className="icon-btn" title="Показать папку в Finder" aria-label="Показать папку в Finder" onClick={() => reveal()}>
+        <button type="button" className="icon-btn" title={`Показать папку в ${fileManager}`} aria-label={`Показать папку в ${fileManager}`} onClick={() => reveal()}>
           <FolderOpen size={17} />
         </button>
         {!node && (
@@ -358,7 +367,7 @@ export default memo(function Inspector({ board, title, node, run, visible, close
                     <ArchiveRestore size={15} /> Вернуть в работу
                   </button>
                 )}
-                {artifact ? (
+                {artifact && node.path ? (
                   <button type="button" className="button outline" title={node.path} onClick={() => reveal(node.id, false)}>
                     <FileText size={15} /> Переписка
                   </button>
@@ -380,7 +389,7 @@ export default memo(function Inspector({ board, title, node, run, visible, close
         <div ref={navigator} className="navigator-body" {...folderArea(null)}>
           <button className="root-folder" title={board.root} onClick={() => reveal()} type="button">
             <span className="root-folder-icon"><FolderOpen size={19} strokeWidth={1.7} /></span>
-            <span><strong>{board.root?.split(/[\\/]/).filter(Boolean).at(-1) || 'Рабочая папка'}</strong><small>Показать в Finder</small></span>
+            <span><strong>{board.root?.split(/[\\/]/).filter(Boolean).at(-1) || 'Рабочая папка'}</strong><small>Показать в {fileManager}</small></span>
             <ArrowUpRight size={15} />
           </button>
           <FolderNavigator {...tree} {...folder} board={board} />

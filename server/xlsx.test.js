@@ -1,9 +1,103 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { blankWorkbook, editAndReadWorkbook, editWorkbook, readWorkbook } from './xlsx.js'
 
 const edit = (row, col, value, sheet = 0) => ({ sheet, row, col, value })
+const redPixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4yMAARAAIgAHj6JENKwAAAABJRU5ErkJggg=='
+const greenPixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGNg+MUARAAG3QH1LFN0AQAAAABJRU5ErkJggg=='
+const picture = (row, col, image = redPixel) => ({ ...edit(row, col, ''), image })
+
+function excelImageCells(bytes) {
+  const python = process.platform === 'win32' ? 'python.exe' : 'python3'
+  return JSON.parse(execFileSync(python, ['-I', '-S', '-c', [
+    'import base64, io, json, posixpath, sys, zipfile',
+    'from xml.etree import ElementTree as ET',
+    'archive = zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))',
+    'xml = lambda path: ET.fromstring(archive.read(path))',
+    'relations = {part.get("Type").rsplit("/",1)[-1]: "xl/" + part.get("Target") for part in xml("xl/_rels/workbook.xml.rels")}',
+    'meta = xml(relations["sheetMetadata"])',
+    'rich = "http://schemas.microsoft.com/office/spreadsheetml/2017/richdata"',
+    'doc = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"',
+    'assert xml(relations["rdRichValueTypes"]).tag.endswith("}rvTypesInfo")',
+    'types = meta.find("{*}metadataTypes")',
+    'value_metadata = meta.find("{*}valueMetadata")',
+    'structures = xml(relations["rdRichValueStructure"])',
+    'values = xml(relations["rdRichValue"])',
+    'links = xml(relations["richValueRel"])',
+    'link_dir, link_name = posixpath.split(relations["richValueRel"])',
+    'targets = {node.get("Id"): node.get("Target") for node in xml(f"{link_dir}/_rels/{link_name}.rels")}',
+    'result = {}',
+    'for cell in xml(relations["worksheet"]).iterfind(".//{*}c[@vm]"):',
+    '    assert cell.get("t") == "e" and cell.findtext("{*}v") == "#VALUE!"',
+    '    record = value_metadata[int(cell.get("vm")) - 1][0]',
+    '    assert types[int(record.get("t")) - 1].get("name") == "XLRICHVALUE"',
+    '    future = meta.find("{*}futureMetadata[@name=\'XLRICHVALUE\']")',
+    '    ref = future[int(record.get("v"))].find(".//{" + rich + "}rvb")',
+    '    value = values[int(ref.get("i"))]',
+    '    shape = structures[int(value.get("s"))]',
+    '    assert shape.get("t") == "_localImage" and shape[0].get("n") == "_rvRel:LocalImageIdentifier"',
+    '    rel_id = links[int(value[0].text)].get("{" + doc + "}id")',
+    '    image_path = posixpath.normpath(posixpath.join(link_dir, targets[rel_id]))',
+    '    assert image_path.startswith("xl/media/")',
+    '    result[cell.get("r")] = base64.b64encode(archive.read(image_path)).decode("ascii")',
+    'assert not any(path.startswith("xl/drawings/") for path in archive.namelist())',
+    'print(json.dumps(result))',
+  ].join('\n')], { input: bytes }))
+}
+
+test('XLSX pictures use Excel cell metadata and survive save, reopen, replacement and clear', async () => {
+  const first = await editAndReadWorkbook(await blankWorkbook(), [
+    edit(0, 0, '10'), edit(1, 0, '=A1+1'), picture(2, 1), picture(4, 2),
+  ])
+  assert.deepEqual(first.result.sheets[0].images, [[2, 1, redPixel], [4, 2, redPixel]])
+  assert.deepEqual(first.result.sheets[0].cells, [[0, 0, 10], [1, 0, '=A1+1', '=A1+1']])
+  assert.deepEqual(excelImageCells(first.updated), { B3: redPixel.split(',')[1], C5: redPixel.split(',')[1] })
+  assert.equal((await readWorkbook(first.updated, { preview: true })).sheets[0].images, undefined)
+
+  const second = await editAndReadWorkbook(first.updated, [edit(2, 1, 'replaced'), picture(4, 2, greenPixel), picture(8, 3)])
+  assert.deepEqual(second.result.sheets[0].images, [[4, 2, greenPixel], [8, 3, redPixel]])
+  assert.deepEqual(excelImageCells(second.updated), { C5: greenPixel.split(',')[1], D9: redPixel.split(',')[1] })
+  const cleared = await editWorkbook(second.updated, [edit(4, 2, '')])
+  assert.deepEqual((await readWorkbook(cleared)).sheets[0].images, [[8, 3, redPixel]])
+  assert.deepEqual(excelImageCells(cleared), { D9: redPixel.split(',')[1] })
+  await assert.rejects(editWorkbook(cleared, [picture(0, 1, 'data:image/svg+xml;base64,YQ==')]), { status: 400 })
+  await assert.rejects(editWorkbook(cleared, [picture(0, 1, 'data:image/png;base64,YQ==')]), { status: 400 })
+  await assert.rejects(editWorkbook(cleared, [{ ...picture(0, 1), value: 'also text' }]), { status: 400 })
+})
+
+test('Named XLSX edits preserve formulas and Excel cell images and reject stale versions', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'orbiwise-xlsx-edit-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const name = 'Книга с картинкой.xlsx'
+  const patch = 'Правки.json'
+  const original = await editWorkbook(await blankWorkbook(), [edit(0, 0, '10'), edit(1, 0, '=A1+1'), picture(2, 1)])
+  await writeFile(join(folder, name), original)
+  await writeFile(join(folder, patch), '\uFEFF' + JSON.stringify([edit(0, 0, '37'), edit(0, 1, 'Готово')]))
+
+  const python = process.platform === 'win32' ? 'python.exe' : 'python3'
+  const worker = fileURLToPath(new URL('./xlsx-worker.py', import.meta.url))
+  const run = (...args) => JSON.parse(execFileSync(python, ['-I', '-S', '-B', '-X', 'utf8', worker, ...args], {
+    cwd: folder, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  }))
+  const before = run('inspect', name)
+  assert.deepEqual(before.sheets[0].imageCells, [[2, 1]])
+  assert.equal(before.sheets[0].images, undefined)
+  const after = run('apply', name, before.version, patch)
+  assert.notEqual(after.version, before.version)
+  const inspected = run('inspect', name)
+  assert.equal(inspected.version, after.version)
+  assert.deepEqual(inspected.sheets[0].cells, [[0, 0, 37], [0, 1, 'Готово'], [1, 0, '=A1+1', '=A1+1']])
+  const edited = await readFile(join(folder, name))
+  assert.deepEqual(excelImageCells(edited), { B3: redPixel.split(',')[1] })
+  assert.throws(() => run('apply', name, before.version, patch), error => JSON.parse(error.stderr).status === 409)
+  assert.deepEqual(await readFile(join(folder, name)), edited)
+  assert.deepEqual((await readdir(folder)).sort(), [name, patch])
+})
 
 test('XLSX sparse edits distinguish numbers, formula text, booleans, Unicode and literal identifiers', async () => {
   const blank = await blankWorkbook()
@@ -31,7 +125,8 @@ test('XLSX sparse edits distinguish numbers, formula text, booleans, Unicode and
 // Build the OOXML fixture by hand using only the standard ZIP library.
 // Its first sheet is prefixed, the second is in a default XML namespace.
 function fixture(bytes, transform) {
-  return execFileSync('python3', ['-I', '-S', '-c', [
+  const python = process.platform === 'win32' ? 'python.exe' : 'python3'
+  return execFileSync(python, ['-I', '-S', '-c', [
     'import io,sys,zipfile',
     'z = zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))',
     'files = {name:z.read(name).decode() for name in z.namelist()}',

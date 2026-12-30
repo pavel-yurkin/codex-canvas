@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -7,6 +7,7 @@ import { createBoard, stateFileName } from '../server/board.js'
 import { parsePresentationImport } from '../server/canvas-items.js'
 import { collectLinkedContext } from '../server/chat-context.js'
 import { isPresentation, maxPresentationBytes, presentationSize } from '../src/presentations.js'
+import { tryFileSymlink } from './fs-fixtures.js'
 
 // Only the container markers belong to the import layer. Rendering is tested
 // separately with complete documents.
@@ -82,7 +83,7 @@ test('Discovery gives new presentations preview space while preserving existing 
   mkdirSync(join(root, 'Folder'))
   writeFileSync(join(root, 'Folder', 'new.PDF'), examples.pdf)
   writeFileSync(join(root, 'Generic.csv'), 'a,b')
-  symlinkSync(join(root, old.path), join(root, 'symlink.pptx'))
+  tryFileSymlink(t, join(root, old.path), join(root, 'symlink.pptx'))
   const { nodes } = board.syncFolder()
   assert.deepEqual(board.getNode(old.id), old)
   assert.equal(nodes.length, 4)

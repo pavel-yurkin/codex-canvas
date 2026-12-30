@@ -3,6 +3,7 @@ import Brand from './Brand.jsx';
 import ThemeSwitcher, { useAppearance } from './ThemeSwitcher.jsx';
 import ThemeScene from './ThemeScene.jsx';
 import { useFolderActions } from './useFolderActions.jsx';
+import { isWindows } from './platform.js';
 import { workspaceCatalog, workspacePageURL } from './workspace-api.js';
 import { setFolderHidden } from './workspace-menu.js';
 import './workspace-start.css';
@@ -76,7 +77,7 @@ export default function WorkspaceStart({ workspaces = [], error }) {
                 </button>
               </div>
               <div className="start-links">
-                {nativePicker && <button type="button" disabled={creating} onClick={() => showForm('folder')}>
+                {nativePicker && <button type="button" disabled={creating && !isWindows} onClick={() => showForm('folder')}>
                   <SquareTerminal size={14} /> Ввести путь
                 </button>}
                 <button type="button" disabled={creating} onClick={() => showForm('analytics')}>

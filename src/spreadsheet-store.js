@@ -3,6 +3,7 @@ import { api } from './board.js';
 import { workspaceId } from './workspace-api.js';
 import { readViewState } from './view-state.js';
 import { keyFor, maxChanges, maxCols, maxRows } from './sheet-grid.js';
+import { maxSpreadsheetSaveBytes } from './spreadsheets.js';
 
 // Inactive tabs are unmounted by WorkspaceView. Keep a single edit history per
 // open book so that moving or splitting a tab never loses the current edit.
@@ -21,6 +22,7 @@ function changed() {
 
 const clean = { changes: [], past: [], future: [], error: '', saving: false, loading: false };
 const keyOf = edit => edit.sheet * maxRows * maxCols + keyFor(edit.row, edit.col);
+const oversizedSave = body => new Blob([JSON.stringify(body)]).size > maxSpreadsheetSaveBytes;
 function isDirty(state) {
   return Boolean(state?.changes.length || state?.saving);
 }
@@ -35,8 +37,9 @@ export function checkSheets(ids = documents.keys()) {
   // its last keystrokes to the session before a reload.
   let dirty = false;
   for (const id of ids) {
-    documents.get(id)?.grid.current?.commit();
-    if (sheetDirty(id)) dirty = true;
+    const doc = documents.get(id);
+    doc?.commit();
+    if (sheetDirty(id) || doc?.hasPendingImages()) dirty = true;
   }
   if (dirty) throw new Error('В таблице есть правки. Сохрани их или отмени перед закрытием.');
 }
@@ -49,11 +52,22 @@ export function releaseSheets(openIds) {
   }
 }
 
+export function refreshOpenSheets(ids) {
+  for (const id of ids) documents.get(id)?.refresh();
+}
+
 function createDocument(id) {
   const events = new Set();
+  const grids = new Set();
   const path = '/spreadsheets/' + id;
   const key = 'orbiwise:sheet:' + workspaceId + ':' + id;
   let draftTimer;
+  let pendingRefresh = false;
+  function flushRefresh() {
+    if (!pendingRefresh) return;
+    pendingRefresh = false;
+    if (documents.get(id) === doc) doc.refresh();
+  }
   function writeDraft() {
     clearTimeout(draftTimer);
     draftTimer = undefined;
@@ -67,7 +81,16 @@ function createDocument(id) {
     state: { ...clean, book: null, index: 0, initialized: false },
     subscribe(callback) { events.add(callback); return () => events.delete(callback); },
     snapshot: () => doc.state,
-    grid: { current: null },
+    registerGrid(grid) {
+      grids.add(grid);
+      return () => { grids.delete(grid); };
+    },
+    commit() {
+      for (const grid of grids) grid.commit();
+    },
+    hasPendingImages() {
+      return Array.from(grids).some(grid => grid.hasPendingImages());
+    },
     flushDraft() { if (draftTimer !== undefined) writeDraft(); },
     update(next) {
       const prev = doc.state;
@@ -82,12 +105,26 @@ function createDocument(id) {
       for (const listener of events) listener();
       if (isDirty(prev) !== isDirty(state) || prev.saving !== state.saving || prev.book !== state.book) changed();
     },
-    async load({ discard = false } = {}) {
+    refresh() {
+      const { book, loading, saving } = doc.state;
+      if (loading || saving) {
+        pendingRefresh = true;
+        return;
+      }
+      if (!book || isDirty(doc.state) || doc.hasPendingImages()) return;
+      doc.commit();
+      doc.load({ skipUnchanged: true });
+    },
+    async load({ discard = false, skipUnchanged = false } = {}) {
       const prev = doc.state;
       if (prev.loading || prev.saving || (isDirty(prev) && !discard)) return;
       doc.update({ initialized: true, loading: true, error: '' });
       try {
         const book = await api(path);
+        if (skipUnchanged && prev.book?.version === book.version) {
+          doc.update({ loading: false, error: prev.error });
+          return;
+        }
         const saved = prev.book ? prev.index : readViewState('cell', id)?.sheet;
         const index = Number.isInteger(saved) && saved >= 0 && saved < book.sheets.length ? saved : 0;
         let draft;
@@ -104,6 +141,8 @@ function createDocument(id) {
         }
       } catch (error) {
         doc.update({ loading: false, error: error.message });
+      } finally {
+        flushRefresh();
       }
     },
     edit(edits) {
@@ -116,25 +155,41 @@ function createDocument(id) {
         doc.update({ error: 'Сохрани текущие правки. За раз можно изменить до 5000 ячеек.' });
         return false;
       }
-      doc.update({ changes: [...next.values()], past: [...past.slice(-39), changes], future: [] });
+      const updated = [...next.values()];
+      if (edits.some(edit => edit.image) && oversizedSave({ version: book.version, changes: updated })) {
+        doc.update({ error: 'Сохрани таблицу перед добавлением следующих изображений.' });
+        return false;
+      }
+      doc.update({ changes: updated, past: [...past.slice(-39), changes], future: [], error: '' });
       return true;
     },
     history(redo) {
-      doc.grid.current?.commit();
+      doc.commit();
       const { changes, past, future, saving, loading } = doc.state;
       if (saving || loading) return;
       if (redo && future.length) doc.update({ changes: future.at(-1), future: future.slice(0, -1), past: [...past, changes] });
       if (!redo && past.length) doc.update({ changes: past.at(-1), past: past.slice(0, -1), future: [...future, changes] });
     },
     async save() {
-      doc.grid.current?.commit();
+      doc.commit();
+      const pending = Array.from(grids).filter(grid => grid.hasPendingImages());
+      if (pending.length) await Promise.all(pending.map(grid => grid.waitForImages()));
       const { book, changes, loading, saving } = doc.state;
       if (!changes.length || saving || loading || !book) return;
+      const body = { version: book.version, changes };
+      if (oversizedSave(body)) {
+        doc.update({ error: 'Правки превышают 8 МБ. Уменьши их объём и сохрани таблицу.' });
+        return;
+      }
       doc.update({ saving: true, error: '' });
       try {
-        const updated = await api(path, 'PUT', { version: book.version, changes });
+        const updated = await api(path, 'PUT', body);
         doc.update({ ...clean, book: updated });
-      } catch (error) { doc.update({ saving: false, error: error.message }); }
+      } catch (error) {
+        doc.update({ saving: false, error: error.message });
+      } finally {
+        flushRefresh();
+      }
     },
   };
   return doc;

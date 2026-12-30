@@ -3,6 +3,7 @@ import { accessSync, constants } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { maxSpreadsheetSaveBytes } from '../src/spreadsheets.js'
 
 const worker = fileURLToPath(new URL('./xlsx-worker.py', import.meta.url))
 const MiB = 1024 * 1024
@@ -15,12 +16,15 @@ function python() {
     join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin'),
     '/opt/homebrew/bin', '/usr/local/bin', ...(process.env.PATH ?? '').split(delimiter), '/usr/bin',
   ]
+  const names = process.platform === 'win32' ? ['python.exe', 'python3.exe'] : ['python3']
   for (const dir of paths.filter(isAbsolute)) {
-    const path = join(dir, 'python3')
-    try {
-      accessSync(path, constants.X_OK)
-      return path
-    } catch { /* Continue to the system Python. */ }
+    for (const name of names) {
+      const path = join(dir, name)
+      try {
+        accessSync(path, constants.X_OK)
+        return path
+      } catch { /* Continue to the system Python. */ }
+    }
   }
   throw problem(503, 'Для работы с XLSX нужен Python 3.9 или новее.')
 }
@@ -74,7 +78,11 @@ async function applyEdits(bytes, changes, mode) {
   if (!Array.isArray(changes) || !changes.length || changes.length > 5000) {
     throw problem(400, 'Выбери от 1 до 5000 ячеек для изменения.')
   }
-  return run(mode, bytes, JSON.stringify(changes))
+  const updates = JSON.stringify(changes)
+  if (Buffer.byteLength(updates) > maxSpreadsheetSaveBytes) {
+    throw problem(413, 'Слишком большой объём изменений. Сохрани их в несколько приёмов.')
+  }
+  return run(mode, bytes, updates)
 }
 
 export async function editWorkbook(bytes, changes) {

@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process'
+import { lstatSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { homedir } from 'node:os'
@@ -12,15 +13,18 @@ import {
 import { createCodexBridge, modelSpeedTier, summaryFormatVersion } from './codex.js'
 import { collectLinkedContext } from './chat-context.js'
 import { validateChatModel } from './chat-options.js'
+import { chatTitleInput, cleanGeneratedTitle, fallbackChatTitle, needsChatTitle } from './chat-title.js'
 import { sendChatVisualization } from './chat-visualization.js'
+import { portablePath } from './folder-layout.js'
 import { collectMarkdownLinks } from './markdown-links.js'
 import { isPresentation, maxPresentationBytes } from '../src/presentations.js'
 import { createPresentationRenderer } from './presentation-renderer.js'
-import { maxSpreadsheetBytes } from '../src/spreadsheets.js'
+import { maxSpreadsheetBytes, maxSpreadsheetSaveBytes } from '../src/spreadsheets.js'
 import { createSpreadsheet, loadSpreadsheet, saveSpreadsheet } from './spreadsheets.js'
 import { hasDrawing, patchDrawing, readDrawing } from './drawing.js'
 import { serveBuild } from './static-files.js'
 import { createWorkspaceRegistry } from './workspaces.js'
+import { chooseWindowsFolder, openWindowsCodexThread, openWindowsFolder, recycleWindowsItem, showWindowsItem } from './windows-shell.js'
 import {
   createGeneratedImageCache, decodeGeneratedRaster, imageRequestAllowance,
   parseImageUploads, readLocalImage, removeImageUploads, saveImageUploads,
@@ -37,6 +41,7 @@ const catalogWrites = new WeakMap()
 const codexHome = resolve(process.env.CODEX_HOME ?? resolve(homedir(), '.codex'))
 const generatedCache = createGeneratedImageCache(codex)
 const openFinder = promisify(execFile)
+const windows = process.platform === 'win32'
 const maxBodySize = 512 * 1024
 const maxMarkdownBodySize = maxBodySize + 6 * maxMarkdownBytes
 const editableFields = ['title', 'parentId', 'x', 'y', 'width', 'height', 'archived', 'text', 'color']
@@ -139,18 +144,52 @@ function requireIdleChat(running, id) {
   }
 }
 
-function updateNode({ board, running }, id, input) {
+async function updateNode({ board, running }, id, input) {
   const patch = Object.fromEntries(editableFields.filter(key => Object.hasOwn(input, key)).map(key => [key, input[key]]))
-  const node = getNode(board, id)
-  const changesFolder = ['parentId', 'title'].some(key => Object.hasOwn(patch, key) && patch[key] !== node[key])
-  if (changesFolder && running.size > 0) {
-    throw new HttpError(409, 'Дождись ответа Codex, прежде чем менять папки.')
+  function applyPatch() {
+    const node = getNode(board, id)
+    const changesFolder = ['parentId', 'title'].some(key => Object.hasOwn(patch, key) && patch[key] !== node[key])
+    if (changesFolder && running.size > 0) {
+      throw new HttpError(409, 'Дождись ответа Codex, прежде чем менять папки.')
+    }
+    return board.update(id, patch)
   }
-  return board.update(id, patch)
+  if (patch.title === undefined || getNode(board, id).kind !== 'chat') return applyPatch()
+  return withThreadCatalog(board, async () => {
+    const node = applyPatch()
+    if (!node.threadId) return node
+    try {
+      await codex.renameThread(node.threadId, node.title)
+      return node
+    } catch {
+      return { ...node, titleSyncError: 'Название сохранено в Orbiwise. Не удалось обновить его в Codex.' }
+    }
+  })
+}
+
+async function applyAutomaticChatTitle(board, node, { threadId, threadName, folder, context }) {
+  const nativeTitle = typeof threadName === 'string'
+    ? Array.from(threadName.replace(/[\p{Cc}]/gu, ' ').trim()).slice(0, 100).join('')
+    : ''
+  const existingTitle = nativeTitle !== node.title && nativeTitle
+  const title = existingTitle || cleanGeneratedTitle(await codex.generateTitle({ threadId, folder, context }).catch(() => null))
+    || fallbackChatTitle(context)
+  const current = getChat(board, node.id)
+  if (current.threadId !== threadId || current.title !== node.title || !needsChatTitle(current)) return current
+
+  let updated
+  try {
+    updated = board.update(node.id, { title })
+  } catch {
+    // Title generation cannot turn a successfully saved answer into an error.
+    return current
+  }
+  if (!existingTitle) await codex.renameThread(threadId, updated.title).catch(() => {})
+  return updated
 }
 
 async function sendChat(req, res, id, workspace) {
-  const { board, root, running, id: workspaceId } = workspace
+  const { board, running, id: workspaceId } = workspace
   const { text = '', images = [], model, effort, serviceTier, approvalPolicy = 'never', mode = 'default' } = await readJson(
     req, maxBodySize + imageRequestAllowance,
   )
@@ -181,7 +220,8 @@ async function sendChat(req, res, id, workspace) {
   }
 
   let attachments = []
-  let saved = false
+  let accepted = false
+  let submitted
   let threadId = chat.threadId
   running.add(id)
   try {
@@ -198,31 +238,26 @@ async function sendChat(req, res, id, workspace) {
       }
       turnModel = selected.model || selected.id
     }
-    await hydrateProjectChat(workspace, id)
+    const hydrated = await hydrateProjectChat(workspace, id)
     const folder = board.getChatFolder(id)
     const context = await collectLinkedContext(board, id, folder, uploads, async node => {
-      const thread = await codex.readThread(node.threadId)
-      const chat = await projectChat(root, thread, workspaces.privateRoots(root))
-      if (!chat || chat.folder !== node.workingDirectory) throw new HttpError(404, 'Связанный чат недоступен.')
-      return codex.readThreadMessages(thread)
+      return codex.readThreadMessages(await readBoardThread(workspace, node))
     })
     if (uploads.length) {
       attachments = await saveImageUploads(uploads, board.getChatImageFolder(id), board.getChatTranscriptFolder(id))
     }
     const message = { role: 'user', text }
     if (attachments.length) message.images = attachments.map(({ image }) => image)
-    const node = board.appendMessage(id, message)
-    saved = true
+    const automatic = needsChatTitle(hydrated)
     res.writeHead(200, {
       'Content-Type': 'application/x-ndjson; charset=utf-8',
       'Cache-Control': 'no-store',
       'X-Accel-Buffering': 'no',
     })
-    publish({ type: 'node', node })
-    const { text: answer } = await codex.run({
+    const { text: answer, threadName } = await codex.run({
       threadId,
       folder,
-      title: chat.title,
+      title: automatic ? undefined : hydrated.title,
       prompt: text,
       context: context.text,
       model: turnModel,
@@ -233,7 +268,14 @@ async function sendChat(req, res, id, workspace) {
       images: [...attachments.map(({ file }) => file), ...context.images],
       onThread: value => {
         threadId = value
-        publish({ type: 'node', node: board.update(id, { threadId }) })
+        const linked = board.update(id, { threadId })
+        const node = linked.deferredHistory ? board.hydrateThread(id, hydrated.messages) : linked
+        publish({ type: 'thread', node })
+      },
+      onTurnStarted: turnId => {
+        accepted = true
+        submitted = board.appendMessage(id, { ...message, turnId })
+        publish({ type: 'node', node: submitted })
       },
       onText: text => publish({ type: 'delta', text }),
       onStatus: text => publish({ type: 'status', text }),
@@ -241,9 +283,15 @@ async function sendChat(req, res, id, workspace) {
       onApproval: approval => publish({ type: 'approval', approval }),
       onQuestion: question => publish({ type: 'question', question }),
     })
-    const updated = answer?.trim()
+    let updated = answer?.trim()
       ? board.appendMessage(id, { role: 'assistant', text: answer })
       : getNode(board, id)
+    if (automatic && needsChatTitle(updated) && threadId) {
+      const first = submitted.messages.find(entry => entry.role === 'user')
+      const input = chatTitleInput(first.text, context.sourceTitles, Boolean(first.images?.length))
+      publish({ type: 'status', text: 'Подбираем название чата…' })
+      updated = await applyAutomaticChatTitle(board, updated, { threadId, threadName, folder, context: input })
+    }
     publish({ type: 'done', node: updated })
   } catch (error) {
     if (!res.headersSent) {
@@ -255,7 +303,7 @@ async function sendChat(req, res, id, workspace) {
       publish({ type: 'error', message: error.message || 'Не удалось получить ответ Codex.' })
     }
   } finally {
-    if (!saved) await removeImageUploads(attachments)
+    if (!accepted) await removeImageUploads(attachments)
     if (threadId) generatedCache.delete(workspaceId, threadId)
     running.delete(id)
     if (res.headersSent && !res.destroyed) {
@@ -392,6 +440,20 @@ async function convertChat(req, res, id, workspace) {
   }
 }
 
+async function exportChat(req, res, id, workspace) {
+  const { board, running } = workspace
+  await readJson(req)
+  getChat(board, id)
+  requireIdleChat(running, id)
+  running.add(id)
+  try {
+    await hydrateProjectChat(workspace, id, { refresh: true })
+    if (!res.destroyed) sendJson(res, 201, board.saveChatTranscript(id))
+  } finally {
+    running.delete(id)
+  }
+}
+
 async function finderPath(boardRoot, candidate) {
   let actual
   try {
@@ -407,32 +469,50 @@ async function finderPath(boardRoot, candidate) {
   return actual
 }
 
+async function openLocalPath(path, select = false) {
+  if (!windows) return openFinder('/usr/bin/open', select ? ['-R', path] : [path])
+  try {
+    await (select ? showWindowsItem(path) : openWindowsFolder(path))
+  } catch {
+    throw new HttpError(500, 'Не удалось открыть путь в Проводнике.')
+  }
+}
+
 async function reveal(req, res, { board, root: boardRoot }) {
   const { id, artifact } = await readJson(req)
-  if (process.platform !== 'darwin') {
-    throw new HttpError(501, 'Открытие папки доступно только на macOS.')
+  if (!windows && process.platform !== 'darwin') {
+    throw new HttpError(501, 'Открытие папки доступно на Windows и macOS.')
   }
   const node = id ? getNode(board, id) : null
   if (node?.kind === 'folder' || node?.kind === 'file') {
     const { absolute } = board.getReferencePath(id)
-    await openFinder('/usr/bin/open', ['-R', absolute])
+    await openLocalPath(absolute, true)
     return sendJson(res, 200, { path: absolute })
   }
   const nodePath = node?.archived && artifact !== false ? node.artifactPath ?? node.path : node?.path
   const candidate = nodePath ? resolve(boardRoot, nodePath) : node ? null : boardRoot
   const path = candidate && await finderPath(boardRoot, candidate)
   if (path) {
-    await openFinder('/usr/bin/open', node && node.kind !== 'frame' ? ['-R', path] : [path])
+    await openLocalPath(path, Boolean(node && node.kind !== 'frame'))
     return sendJson(res, 200, { path })
   }
   if (node?.kind === 'chat') {
     const folder = candidate && await finderPath(boardRoot, dirname(candidate))
     if (folder) {
-      await openFinder('/usr/bin/open', [folder])
+      await openLocalPath(folder)
       return sendJson(res, 200, { path: folder })
     }
     if (node.threadId) {
-      await openFinder('/usr/bin/open', ['codex://threads/' + encodeURIComponent(node.threadId)])
+      const uri = 'codex://threads/' + encodeURIComponent(node.threadId)
+      if (windows) {
+        try {
+          await openWindowsCodexThread(uri)
+        } catch {
+          throw new HttpError(500, 'Не удалось открыть чат в приложении Codex.')
+        }
+      } else {
+        await openLocalPath(uri)
+      }
       return sendJson(res, 200, { opened: 'codex' })
     }
   }
@@ -445,7 +525,7 @@ function pathWithin(root, path) {
 }
 
 async function projectChat(root, thread, excludedRoots, directories) {
-  if (typeof thread.id !== 'string' || !/^[\w-]{1,128}$/u.test(thread.id)
+  if (typeof thread?.id !== 'string' || !/^[\w-]{1,128}$/u.test(thread.id)
     || typeof thread.cwd !== 'string' || !isAbsolute(thread.cwd)) return null
   let actual = directories?.get(thread.cwd)
   if (actual === undefined) {
@@ -463,14 +543,33 @@ async function projectChat(root, thread, excludedRoots, directories) {
     : ''
   const label = (typeof thread.name === 'string' && thread.name.trim()) || preview || 'Чат Codex'
   const title = Array.from(label.replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim()).slice(0, 100).join('')
-  return { id: thread.id, title: title || 'Чат Codex', folder, updatedAt: thread.updatedAt, preview }
+  return { id: thread.id, title: title || 'Чат Codex', folder: portablePath(folder), updatedAt: thread.updatedAt, preview }
 }
 
-// Folder cards require only thread metadata. Read and persist the full history
-// once a chat is opened, used or converted, sharing concurrent load requests.
-async function hydrateProjectChat({ board, root }, id) {
+async function readBoardThread({ root }, node) {
+  const thread = await codex.readThread(node.threadId)
+  if (thread?.id !== node.threadId) throw new HttpError(404, 'Этот чат больше не относится к выбранной папке.')
+  const excludedRoots = workspaces.privateRoots(root)
+  const chat = await projectChat(root, thread, excludedRoots)
+  if (chat && (node.workingDirectory === undefined || chat.folder === node.workingDirectory)) return thread
+
+  // Renaming a folder can leave the stored Codex cwd pointing at its old
+  // location until the next turn. Keep history reachable for this known card.
+  const { cwd } = thread
+  if (!chat && typeof cwd === 'string' && isAbsolute(cwd) && pathWithin(root, cwd)
+    && relative(root, cwd).split(sep).every(isProjectSegment) && !excludedRoots.some(path => pathWithin(path, cwd))) {
+    const missing = await realpath(cwd).then(() => false, error => error.code === 'ENOENT')
+    if (missing) return thread
+  }
+  throw new HttpError(404, 'Этот чат больше не относится к выбранной папке.')
+}
+
+// Folder cards store only thread metadata. Read the native history on demand
+// and share concurrent requests, leaving the workspace files alone.
+async function hydrateProjectChat(workspace, id, { refresh = false } = {}) {
+  const { board } = workspace
   const node = getChat(board, id)
-  if (!node.deferredHistory) return node
+  if (!node.threadId || (!node.deferredHistory && !refresh)) return node
   let requests = hydratingChats.get(board)
   if (!requests) {
     requests = new Map()
@@ -478,12 +577,9 @@ async function hydrateProjectChat({ board, root }, id) {
   }
   if (!requests.has(id)) {
     const request = (async () => {
-      const thread = await codex.readThread(node.threadId)
-      const chat = await projectChat(root, thread, workspaces.privateRoots(root))
-      if (!chat || chat.folder !== node.workingDirectory) {
-        throw new HttpError(404, 'Этот чат больше не относится к выбранной папке.')
-      }
-      return board.hydrateThread(id, await codex.readThreadMessages(thread))
+      const thread = await readBoardThread(workspace, node)
+      const messages = await codex.readThreadMessages(thread, { includeTurnIds: true })
+      return board.hydrateThread(id, messages, { refresh })
     })().finally(() => requests.delete(id))
     requests.set(id, request)
   }
@@ -491,20 +587,28 @@ async function hydrateProjectChat({ board, root }, id) {
 }
 
 async function chooseProjectFolder(res) {
-  if (process.platform !== 'darwin') throw new HttpError(501, 'Введи путь к папке вручную.')
+  if (!windows && process.platform !== 'darwin') throw new HttpError(501, 'Введи путь к папке вручную.')
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  if (windows) res.once('close', cancel)
   try {
+    if (windows) return sendJson(res, 200, { path: await chooseWindowsFolder(controller.signal) })
     const { stdout } = await openFinder('/usr/bin/osascript', [
       '-e', 'POSIX path of (choose folder with prompt "Выбери папку для Orbiwise")',
     ])
     sendJson(res, 200, { path: stdout.replace(/\r?\n$/u, '') })
   } catch (error) {
+    if (controller.signal.aborted) return
     if (error.stderr?.includes('(-128)')) return sendJson(res, 200, { path: null })
     throw new HttpError(500, 'Не удалось открыть окно выбора папки. Введи путь вручную.')
+  } finally {
+    if (windows) res.off('close', cancel)
   }
 }
 
 function moveToTrash(path) {
-  if (process.platform !== 'darwin') throw new HttpError(501, 'Перемещение в Корзину доступно на macOS.')
+  if (windows) return recycleWindowsItem(path)
+  if (process.platform !== 'darwin') throw new HttpError(501, 'Перемещение в Корзину доступно на Windows и macOS.')
   const script = `
     ObjC.import('Foundation')
     function run(args) {
@@ -520,6 +624,29 @@ function moveToTrash(path) {
   } catch {
     throw new HttpError(409, 'macOS не удалось переместить объект в Корзину.')
   }
+}
+
+async function trashFolder(workspaceId, nodeId) {
+  if (!windows) return workspaces.trash(workspaceId, moveToTrash, nodeId)
+
+  let target
+  const move = path => {
+    const identity = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+    if (!identity?.isDirectory() || (target && (target.path !== path || target.dev !== identity.dev || target.ino !== identity.ino))) {
+      throw new HttpError(409, 'Папка изменилась. Обнови канвас и повтори.')
+    }
+    target ??= { path, dev: identity.dev, ino: identity.ino }
+    return moveToTrash(path)
+  }
+
+  try {
+    return workspaces.trash(workspaceId, move, nodeId)
+  } catch (error) {
+    if (error.code !== 'RECYCLE_IN_USE' || !target) throw error
+    const released = await codex.releaseIdleFolderThreads(target.path).catch(() => false)
+    if (released !== true) throw error
+  }
+  return workspaces.trash(workspaceId, move, nodeId)
 }
 
 async function servePresentation(res, board, id, page, query) {
@@ -568,7 +695,7 @@ async function sheetApi(req, res, { path, searchParams, workspace }) {
     return sendJson(res, 200, await loadSpreadsheet(board(), id, searchParams.get('preview') === '1'))
   }
   if (id && req.method === 'PUT') {
-    return sendJson(res, 200, await saveSpreadsheet(board, id, await readJson(req, 8 * 1024 * 1024)))
+    return sendJson(res, 200, await saveSpreadsheet(board, id, await readJson(req, maxSpreadsheetSaveBytes)))
   }
   throw new HttpError(404, 'Запрос к таблице не найден.')
 }
@@ -585,7 +712,7 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
   const [, deckId, page] = path.match(/^\/api\/presentations\/([\w-]+)(?:\/(\d+))?$/) ?? []
   const [, markdownId] = path.match(/^\/api\/markdown\/([\w-]+)$/) ?? []
   const [, itemId, itemAction] = path.match(/^\/api\/nodes\/([\w-]+)\/(markdown|image|file)$/) ?? []
-  const [, chatId, chatAction] = path.match(/^\/api\/chat\/([\w-]+)\/(send|stop|approval|questions|convert|fork|artifact|activity|history|image|generated-images|generated-image|visualization)$/) ?? []
+  const [, chatId, chatAction] = path.match(/^\/api\/chat\/([\w-]+)\/(send|stop|approval|questions|convert|export|fork|artifact|activity|history|image|generated-images|generated-image|visualization)$/) ?? []
 
   if (method === 'GET' && path === '/api/board') {
     const current = board.syncFolder({ excludedRoots: workspaces.privateRoots(boardRoot) })
@@ -631,7 +758,7 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
     const excludedRoots = workspaces.privateRoots(boardRoot)
     const chat = await projectChat(boardRoot, thread, excludedRoots)
     if (!chat) throw new HttpError(404, 'Этот чат не относится к выбранной папке.')
-    const messages = await codex.readThreadMessages(thread)
+    const messages = await codex.readThreadMessages(thread, { includeTurnIds: true })
     const { nodes } = workspaces.open(workspace.id).board.syncFolder({ threads: [chat], excludedRoots })
     const imported = nodes.find(node => node.kind === 'chat' && node.threadId === id)
     if (!imported) throw new HttpError(404, 'Папка чата не найдена.')
@@ -693,7 +820,7 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
     sendJson(res, 200, board.setNodeVisibility(ids, hidden))
   } else if (method === 'PATCH' && nodeMatch) {
     const patch = await readJson(req)
-    sendJson(res, 200, updateNode(workspace, nodeMatch[1], patch))
+    sendJson(res, 200, await updateNode(workspace, nodeMatch[1], patch))
   } else if (method === 'DELETE' && chatMatch) {
     const expected = await readJson(req)
     const id = chatMatch[1]
@@ -708,7 +835,7 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
     sendJson(res, 200, { board: board.get() })
   } else if (method === 'DELETE' && nodeMatch) {
     await readJson(req)
-    workspaces.trash(workspace.id, moveToTrash, nodeMatch[1])
+    await trashFolder(workspace.id, nodeMatch[1])
     sendJson(res, 200, { board: board.get(), workspaces: workspaces.list() })
   } else if (method === 'PUT' && path === '/api/edges') {
     const { edges, compact } = await readJson(req)
@@ -750,6 +877,8 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
     sendJson(res, 200, { resolved: true })
   } else if (method === 'POST' && chatAction === 'convert') {
     await convertChat(req, res, chatId, workspace)
+  } else if (method === 'POST' && chatAction === 'export') {
+    await exportChat(req, res, chatId, workspace)
   } else if (method === 'GET' && chatAction === 'artifact') {
     sendJson(res, 200, board.getArtifact(chatId))
   } else if (method === 'GET' && chatAction === 'activity') {
@@ -811,7 +940,7 @@ async function routeApi(req, res, { pathname, searchParams }) {
   const workspaceDelete = pathname.match(/^\/api\/workspaces\/([\w-]+)$/)
   if (req.method === 'DELETE' && workspaceDelete) {
     await readJson(req)
-    workspaces.trash(workspaceDelete[1], moveToTrash)
+    await trashFolder(workspaceDelete[1])
     return sendJson(res, 200, { workspaces: workspaces.list() })
   }
   const scope = pathname.match(/^\/api\/workspaces\/([\w-]+)(\/.*)$/)

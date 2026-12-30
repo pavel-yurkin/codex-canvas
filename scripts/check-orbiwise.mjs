@@ -2,7 +2,7 @@
 import { strict as assert } from 'node:assert'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, writeFile, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, writeFile, readFile, readdir, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -11,27 +11,49 @@ import { chromium, webkit } from 'playwright-core'
 const tmp = await realpath(await mkdtemp(join(tmpdir(), 'orbiwise-ui-')))
 const cli = join(tmp, 'mock.mjs')
 const log = join(tmp, 'turn.json')
+const titleTurnLog = join(tmp, 'title-turn.json')
+const namesLog = join(tmp, 'thread-names.jsonl')
+const generatedTitle = 'Подготовка маршрута по карте'
 const fixture = `#!/usr/bin/env node
 import { createInterface } from 'node:readline'
-import { writeFileSync } from 'node:fs'
+import { appendFileSync, writeFileSync } from 'node:fs'
 const send = value => console.log(JSON.stringify(value))
+const threads = new Map()
 for await (const line of createInterface({input:process.stdin})) {
   const { id, method, params } = JSON.parse(line)
   if (id === undefined) continue
   let result = {data:[]}
-  if (method === 'thread/start') result = { thread: { id: 'temporary-thread' } }
+  if (method === 'thread/start') {
+    const thread = { id: 'temporary-thread-' + (threads.size + 1), cwd: params.cwd, name: null,
+      ephemeral: params.ephemeral, turns: [] }
+    threads.set(thread.id, thread)
+    result = { thread }
+  }
+  if (method === 'thread/read' || method === 'thread/resume') result = { thread: threads.get(params.threadId) }
+  if (method === 'thread/name/set') {
+    threads.get(params.threadId).name = params.name
+    appendFileSync(process.env.TEST_THREAD_NAMES, JSON.stringify(params) + '\\n')
+    result = {}
+  }
+  const generatingTitle = method === 'turn/start' && threads.get(params.threadId)?.ephemeral
   if (method === 'turn/start') {
-    writeFileSync(process.env.TEST_LOG, JSON.stringify(params))
+    writeFileSync(generatingTitle ? process.env.TEST_TITLE_TURN : process.env.TEST_LOG, JSON.stringify(params))
     result = { turn: { id: 'sample-turn' } }
   }
   send({ id, result })
-  if (method === 'turn/start') send({ method:'turn/completed', params:{threadId:params.threadId,
-    turn:{ ...result.turn, status:'completed', items:[{type:'agentMessage', id:'reply', text:'Готово. См. [[Карта]].'}] }} })
+  if (method === 'turn/start') {
+    const answer = {type:'agentMessage', id:'reply', phase:'final_answer',
+      text: generatingTitle ? ${JSON.stringify(JSON.stringify({ title: generatedTitle }))} : 'Готово. См. [[Карта]].'}
+    const turn = {...result.turn, status:'completed', items:[{type:'userMessage', content:params.input}, answer]}
+    threads.get(params.threadId).turns.push(turn)
+    send({ method:'turn/completed', params:{threadId:params.threadId, turn} })
+  }
 }
 `
 await writeFile(cli, fixture, { mode: 0o700 })
 const server = spawn(process.execPath, ['server/index.js'], {
-  env: { ...process.env, PORT: '0', CODEX_HOME: tmp, TEST_LOG: log, CANVAS_CODEX_BIN: cli,
+  env: { ...process.env, PORT: '0', CODEX_HOME: tmp, TEST_LOG: log, TEST_TITLE_TURN: titleTurnLog,
+    TEST_THREAD_NAMES: namesLog, CANVAS_CODEX_BIN: cli,
     CANVAS_VAULT_DIR: join(tmp, 'legacy'), CANVAS_WORKSPACES_DIR: join(tmp, 'storage') },
   stdio: ['ignore', 'pipe', 'inherit'],
 })
@@ -119,7 +141,11 @@ try {
   await page.locator('.chat-expanded').waitFor()
   const chat = (await request(scope + '/board')).nodes.find(n=>n.kind==='chat')
   await waitWrite(async () => {
-    await tool('Связь').click()
+    const connectionTool = tool('Связь')
+    assert.equal(await connectionTool.getAttribute('aria-keyshortcuts'), 'C')
+    await connectionTool.focus()
+    await page.keyboard.press('KeyC')
+    await connectionTool.and(page.locator('[aria-pressed="true"]')).waitFor()
     await card(chat).click()
     await card(a).click()
   })
@@ -142,6 +168,8 @@ try {
   await page.locator('.chat-tab textarea').fill('Собери план прогулки.')
   await page.locator('.chat-tab .editor-send').click()
   await page.locator('.chat-tab .message.assistant').getByRole('link',{name:'Карта'}).waitFor()
+  await page.locator('.chat-tab').getByRole('button', { name: 'Отправить', exact: true }).waitFor()
+  await page.locator('.chat-tab').getByRole('heading', { name: 'План поездки', exact: true }).waitFor()
   const turn = JSON.parse(await readFile(log,'utf8'))
   assert.match(turn.input[0].text, /Две остановки/)
   assert.match(turn.input[0].text, /старого порта/)
@@ -212,6 +240,141 @@ try {
   await button('Сохранить').click()
   await card(a).getByRole('link',{name:'Новый маршрут'}).waitFor()
   assert.match(await content(), /Новый маршрут/)
+
+  const plans = await request(scope + '/nodes', { kind: 'frame', title: 'Планы', x: 1030, y: 30, width: 460, height: 330 })
+  const january = await request(scope + '/nodes', { kind: 'frame', title: 'Январь', parentId: plans.id, x: 36, y: 65, width: 340, height: 220 })
+  const folder = name => page.locator('.board-flow .frame-heading').getByText(name, { exact: true })
+  const activeFolder = name => button(`Папка «${name}»`).waitFor()
+  const backButtons = name => ({
+    sidebar: page.locator('#canvas-inspector').getByRole('button', { name: `Назад: ${name}`, exact: true }),
+    header: page.locator('.app-header').getByRole('button', { name: `Назад: ${name}`, exact: true }),
+  })
+  const newChat = page.getByRole('dialog', { name: 'Новый чат', exact: true })
+  async function doubleClickFolderBody(item, horizontalFraction) {
+    const box = await card(item).locator('.frame').boundingBox()
+    assert.ok(box, 'The folder frame must be visible')
+    await page.mouse.dblclick(box.x + box.width * horizontalFraction, box.y + box.height * 0.65)
+  }
+  const viewport = page.locator('.board-flow .react-flow__viewport')
+  await page.reload()
+  await button('Показать всю доску').click()
+  await page.waitForTimeout(330)
+  const camera = await viewport.evaluate(el => el.style.transform)
+  const blankPoint = await page.locator('.board-flow .react-flow__pane').evaluate(pane => {
+    const { left, top, width, height } = pane.getBoundingClientRect()
+    const nodes = [...document.querySelectorAll('.board-flow .react-flow__node')].map(node => node.getBoundingClientRect())
+    for (const [horizontal, vertical] of [[0.08, 0.08], [0.92, 0.08], [0.08, 0.85], [0.92, 0.85]]) {
+      const x = left + width * horizontal
+      const y = top + height * vertical
+      if (document.elementFromPoint(x, y) === pane && !nodes.some(box =>
+        x >= box.left && x <= box.right && y >= box.top && y <= box.bottom)) return [x, y]
+    }
+    return null
+  })
+  assert.ok(blankPoint, 'The board must have a blank area outside its cards and folders')
+  await page.mouse.dblclick(...blankPoint)
+  await newChat.waitFor()
+  assert.equal(await newChat.locator('p').textContent(), 'Корень папки')
+  await newChat.getByRole('button', { name: 'Отмена', exact: true }).click()
+
+  await doubleClickFolderBody(plans, 0.9)
+  await activeFolder('Планы')
+  assert.equal(await newChat.count(), 0)
+  await backButtons('Идеи').sidebar.waitFor()
+  await backButtons('Идеи').header.waitFor()
+  await page.reload()
+  await backButtons('Идеи').header.waitFor()
+  await folder('Январь').dblclick()
+  await activeFolder('Январь')
+  await backButtons('Планы').header.waitFor()
+  await backButtons('Планы').sidebar.click()
+  await activeFolder('Планы')
+  await folder('Январь').waitFor()
+  await backButtons('Идеи').header.click()
+  await activeFolder('Идеи')
+  await card(a).locator('.note-overview').waitFor()
+  await page.getByRole('tab', { name: 'Билеты', exact: true }).waitFor()
+  assert.equal(await viewport.evaluate(el => el.style.transform), camera)
+  assert.equal(await page.getByRole('button', { name: /^Назад: / }).count(), 0)
+
+  await doubleClickFolderBody(january, 0.5)
+  await activeFolder('Январь')
+  assert.equal(await newChat.count(), 0)
+  await backButtons('Идеи').sidebar.click()
+  await activeFolder('Идеи')
+
+  await button('Новая вкладка').click()
+  await button('Новый чат').click()
+  const [createdChat] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith(scope + '/nodes') && response.request().method() === 'POST'),
+    button('Создать').click(),
+  ])
+  const autoChat = await createdChat.json()
+  assert.ok(createdChat.ok(), JSON.stringify(autoChat))
+  const autoTab = page.locator(`.chat-tab[data-chat-id="${autoChat.id}"]`)
+  const chatHeading = title => autoTab.getByRole('heading', { name: title, exact: true })
+  const readAutoChat = async () => (await request(scope + '/board')).nodes.find(node => node.id === autoChat.id)
+  const renameButton = container => container.getByRole('button', { name: 'Переименовать чат', exact: true })
+  async function renameChat(container, from, to) {
+    await renameButton(container).click()
+    const input = page.locator('#item-name')
+    assert.equal(await input.inputValue(), from)
+    await input.fill(to)
+    await button('Сохранить').click()
+    await input.waitFor({ state: 'detached' })
+  }
+
+  await autoTab.locator('.context-add').click()
+  await page.getByLabel('Поиск источников').fill('Карта')
+  await page.getByRole('checkbox', { name: /Карта/ }).click()
+  await waitWrite(() => button('Связать').click())
+  await autoTab.getByText('Контекст · 1').waitFor()
+  const firstRequest = 'Помоги разобраться, как организовать нашу прогулку в субботу.'
+  await autoTab.locator('textarea').fill(firstRequest)
+  await autoTab.getByRole('button', { name: 'Отправить', exact: true }).click()
+  await chatHeading(generatedTitle).waitFor()
+  await autoTab.getByRole('button', { name: 'Отправить', exact: true }).waitFor()
+  const named = await readAutoChat()
+  assert.equal(named.title, generatedTitle)
+  const titleTurnText = await readFile(titleTurnLog, 'utf8')
+  const titleTurn = JSON.parse(titleTurnText)
+  assert.notEqual(titleTurn.threadId, named.threadId)
+  assert.equal(titleTurn.input.length, 1)
+  assert.deepEqual(JSON.parse(titleTurn.input[0].text), { firstRequest, sourceTitles: ['Карта'] })
+
+  const tabTitle = 'Субботняя прогулка'
+  const cardTitle = 'Маршрут субботней прогулки'
+  await renameChat(autoTab, generatedTitle, tabTitle)
+  await chatHeading(tabTitle).waitFor()
+  await autoTab.getByRole('button', { name: 'Показать карточку на канвасе', exact: true }).click()
+  await renameChat(card(autoChat), tabTitle, cardTitle)
+  assert.equal(await card(autoChat).locator('[data-canvas-title]').textContent(), cardTitle)
+  await page.getByRole('tab', { name: cardTitle, exact: true }).click()
+  await page.reload()
+  await chatHeading(cardTitle).waitFor()
+  await autoTab.locator('textarea').fill('Уточни, сколько времени займёт маршрут.')
+  await autoTab.getByRole('button', { name: 'Отправить', exact: true }).click()
+  await autoTab.locator('.message.assistant').nth(1).waitFor()
+  await autoTab.getByRole('button', { name: 'Отправить', exact: true }).waitFor()
+  assert.equal((await readAutoChat()).title, cardTitle)
+  assert.equal(await readFile(titleTurnLog, 'utf8'), titleTurnText)
+  const names = (await readFile(namesLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(names.filter(item => item.threadId === named.threadId).map(item => item.name), [generatedTitle, tabTitle, cardTitle])
+
+  const markdownFiles = async () => (await readdir(workspace.root)).filter(name => name.endsWith('.md')).sort()
+  assert.deepEqual(await markdownFiles(), ['Карта.md', 'Новый маршрут.md'])
+  const [exported] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith(`/chat/${autoChat.id}/export`) && response.request().method() === 'POST'),
+    autoTab.getByRole('button', { name: 'Сохранить переписку в .md', exact: true }).click(),
+  ])
+  assert.equal(exported.status(), 201)
+  const { path: transcript } = await exported.json()
+  const savedText = await readFile(join(workspace.root, transcript), 'utf8')
+  assert.ok(savedText.includes(firstRequest) && savedText.includes('Уточни, сколько времени займёт маршрут.'))
+  assert.doesNotMatch(savedText, /Connected canvas sources/u)
+  assert.deepEqual(await markdownFiles(), ['Карта.md', 'Новый маршрут.md', transcript].sort())
+  await chatHeading(cardTitle).waitFor()
+
   await page.locator('.workspace-switcher-trigger').click()
   await button('Закрыть папку').click()
   await page.locator('.workspace-start').waitFor()
@@ -230,7 +393,7 @@ try {
   await page.waitForTimeout(360)
   await shot('example-graph')
   assert.deepEqual(errors, [])
-  console.log('Themes, workspace creation, drag-to-card, backlinks, reverse chat link, tabs, splits, context picker, CLI turn, graph, unlink, reload and export passed')
+  console.log('Themes, workspace creation, backlinks, tabs, splits, Codex chat history, explicit Markdown export, chat titles, graph and folder navigation passed')
 } catch(error) {
   if (page) {
     await page.screenshot({path:join(tmpdir(), 'orbiwise-failure.png')}).catch(()=>{})

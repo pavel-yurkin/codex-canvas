@@ -16,8 +16,8 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const previews = new Map()
 function rememberPreview(version, { sheets }) {
   if (previews.has(version)) return
-  const sample = sheets.map(({ cells, ...sheet }) => ({
-    ...sheet, cells: cells.filter(([row, col]) => row < 8 && col < 8),
+  const sample = sheets.map(({ name, rows, cols, cells }) => ({
+    name, rows, cols, cells: cells.filter(([row, col]) => row < 8 && col < 8),
   }))
   const json = JSON.stringify(sample)
   if (json.length > 65536) return

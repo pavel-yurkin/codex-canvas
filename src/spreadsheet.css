@@ -19,9 +19,25 @@
 .spreadsheet-mini th { color: var(--accent-text); background: var(--accent-wash); text-align: center; font: 10px var(--mono); }
 .spreadsheet-mini tr:last-child td { border-bottom: 0; }
 .spreadsheet-mini tr > :last-child { border-right: 0; }
+.spreadsheet-mini[data-editable="true"] td { cursor: cell; }
+.spreadsheet-mini[data-editable="true"] td:hover { background: var(--accent-wash); }
 .spreadsheet-caption { display: flex; align-items: center; gap: 10px; padding: 1px 3px; font-size: 11px; color: var(--muted); }
 .spreadsheet-caption span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spreadsheet-caption b { color: var(--accent-text); }
+.spreadsheet-card-actions { display: flex; align-items: center; gap: 3px; margin-left: auto; }
+.spreadsheet-card-actions .image-open-button { margin-left: 0; }
+.canvas-sheet-editor {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  container: canvas-sheet / size;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+}
 .spreadsheet-tab {
   display: flex; flex-direction: column; height: 100%; min-height: 0; width: 100%; min-width: 0; overflow: hidden;
   color: var(--ink); background: var(--panel);
@@ -35,3 +51,20 @@
 .spreadsheet-actions > .button { min-height: 30px; text-decoration: none; font-size: 11px; padding: 6px 9px; gap: 5px; }
 .spreadsheet-hint, .spreadsheet-error { font-size: 11px; color: var(--muted); padding: 2px 12px 8px; border-bottom: 1px solid var(--line); }
 .spreadsheet-error { color: var(--negative); overflow-wrap: anywhere; }
+.spreadsheet-tab-on-card .spreadsheet-actions { gap: 2px; padding: 2px 4px; flex-wrap: nowrap; }
+.spreadsheet-tab-on-card .spreadsheet-actions > .icon-btn { width: 26px; height: 24px; flex: 0 0 26px; }
+.spreadsheet-tab-on-card .spreadsheet-actions > .button { margin-left: auto; min-height: 24px; padding: 3px 6px; white-space: nowrap; }
+.spreadsheet-tab-on-card :is(.sheet-formula, .sheet-bottom) { min-height: 28px; gap: 4px; padding: 2px 4px; }
+.spreadsheet-tab-on-card :is(.sheet-address, .sheet-formula textarea) { height: 24px; padding: 2px 4px; }
+.spreadsheet-tab-on-card .sheet-address { width: 64px; }
+.spreadsheet-tab-on-card .sheet-formula > .icon-btn { width: 24px; height: 24px; }
+.spreadsheet-tab-on-card .sheet-tabs > button { padding: 4px 8px; }
+@container canvas-sheet (max-width: 212px) {
+  .spreadsheet-tab-on-card .spreadsheet-actions > .button span { display: none; }
+}
+@container canvas-sheet (max-height: 108px) {
+  .spreadsheet-tab-on-card :is(.sheet-formula, .sheet-bottom) { display: none; }
+}
+@container canvas-sheet (max-height: 72px) {
+  .spreadsheet-tab-on-card .spreadsheet-actions { display: none; }
+}

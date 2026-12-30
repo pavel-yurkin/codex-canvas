@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -50,8 +50,8 @@ test('forking a deferred chat preserves the source and resumes only the new Code
         const fork = { ...thread, id: 'fork-' + threads.size }
         threads.set(fork.id, fork)
         result = { thread: fork }
-        // Simulate a file moved outside Orbis between preflight and persistence.
-        if (existsSync(temp + '/move-source')) renameSync(cwd + '/Тема.md', temp + '/moved.md')
+        // Simulate the working folder moving after preflight but before persistence.
+        if (existsSync(temp + '/move-source')) renameSync(cwd, temp + '/moved-folder')
       }
       if (method === 'thread/name/set') thread.name = params.name
       if (method === 'thread/archive') threads.delete(params.threadId)
@@ -67,7 +67,8 @@ test('forking a deferred chat preserves the source and resumes only the new Code
   `)
   server = spawn(process.execPath, [fileURLToPath(new URL('../server/index.js', import.meta.url))], {
     env: { ...process.env, PORT: '0', CODEX_HOME: temp, CANVAS_VAULT_DIR: join(temp, 'legacy'),
-      CANVAS_WORKSPACES_DIR: join(temp, 'boards'), CANVAS_CODEX_BIN: launcher, CANVAS_TEST_NODE: process.execPath,
+      CANVAS_WORKSPACES_DIR: join(temp, 'boards'),
+      CANVAS_CODEX_BIN: process.platform === 'win32' ? script : launcher, CANVAS_TEST_NODE: process.execPath,
       CANVAS_TEST_FAKE: script, CANVAS_TEST_CWD: folder },
     stdio: ['ignore', 'pipe', 'inherit'],
   })
@@ -112,9 +113,9 @@ test('forking a deferred chat preserves the source and resumes only the new Code
   assert.equal(source.deferredHistory, undefined)
   assert.deepEqual(source.messages.map(m => m.text), ['Question', 'Answer'])
   assert.deepEqual(node.messages, source.messages)
-  assert.notEqual(node.path, source.path)
-  const initialText = await readFile(join(project, source.path), 'utf8')
-  assert.equal(await readFile(join(project, node.path), 'utf8'), initialText)
+  assert.equal(source.path, undefined)
+  assert.equal(node.path, undefined)
+  assert.deepEqual(await readdir(folder), [])
   const [second] = await Promise.all([fork(source), json('/project/chats')])
   assert.equal(second.source, undefined)
   assert.equal(second.node.title, 'Тема · копия 2')
@@ -134,13 +135,13 @@ test('forking a deferred chat preserves the source and resumes only the new Code
 
   await writeFile(join(temp, 'move-source'), '')
   await fork(source, 409)
-  await rename(join(temp, 'moved.md'), join(project, source.path))
+  await rename(join(temp, 'moved-folder'), folder)
   const { chats } = await json('/project/chats')
   assert.deepEqual(chats.map(chat => chat.id), ['origin', 'fork-1', 'fork-2'])
   const board = await json('/board')
   assert.deepEqual(board.nodes.filter(n => n.threadId).map(n => n.id), [origin.id, node.id, second.node.id])
   assert.deepEqual(board.nodes.find(n => n.id === origin.id), source)
-  assert.equal(await readFile(join(project, source.path), 'utf8'), initialText)
+  assert.deepEqual(await readdir(folder), [])
   const calls = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
   const ids = method => calls.filter(call => call.method === method).map(call => call.params.threadId)
   assert.deepEqual(ids('thread/fork'), ['origin', 'origin', 'origin'])

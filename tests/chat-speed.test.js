@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import { modelSpeedTier } from '../server/codex.js'
+import { createCodexBridge, modelSpeedTier } from '../server/codex.js'
 
 test('Fast and Ultrafast are independent capabilities in modern and legacy catalogs', () => {
   const legacy = { additionalSpeedTiers: ['fast', 'ultrafast'] }
@@ -22,6 +22,59 @@ test('Fast and Ultrafast are independent capabilities in modern and legacy catal
   assert.equal(modelSpeedTier({ additionalSpeedTiers: ['fast'] }, 'ultrafast'), undefined)
   assert.equal(modelSpeedTier({}, 'fast'), undefined)
   assert.equal(modelSpeedTier(undefined, 'ultrafast'), undefined)
+})
+
+test('Windows folder cleanup unloads only idle threads in the folder and allows resuming them', {
+  skip: process.platform !== 'win32', timeout: 10_000,
+}, async t => {
+  const temp = await mkdtemp(join(tmpdir(), 'canvas-chat-unload-'))
+  const fake = join(temp, 'mock.mjs')
+  const log = join(temp, 'closed.txt')
+  const codex = createCodexBridge({ binary: fake })
+  t.after(() => rm(temp, { recursive: true, force: true, maxRetries: 5 }))
+  try {
+    await writeFile(fake, `
+      import { appendFileSync } from 'node:fs'
+      import { createInterface } from 'node:readline'
+      const send = value => console.log(JSON.stringify(value))
+      const loaded = new Set()
+      for await (const line of createInterface({ input: process.stdin })) {
+        const { id, method, params } = JSON.parse(line)
+        if (id === undefined) continue
+        let result = {}
+        if (method === 'thread/resume') {
+          loaded.add(params.threadId)
+          result = { thread: { id: params.threadId } }
+        }
+        if (method === 'turn/start') result = { turn: { id: 'turn-' + id } }
+        if (method === 'thread/unsubscribe') result = { status: loaded.delete(params.threadId) ? 'unsubscribed' : 'notLoaded' }
+        send({ id, result })
+        if (method === 'turn/start') setTimeout(() => send({ method: 'turn/completed', params: {
+          threadId: params.threadId, turn: { ...result.turn, status: 'completed', items: [] }
+        } }), 100)
+        if (result.status === 'unsubscribed') setTimeout(() => {
+          appendFileSync(${JSON.stringify(log)}, params.threadId + '\\n')
+          send({ method: 'thread/closed', params: { threadId: params.threadId } })
+        }, 10)
+      }
+    `)
+    const folder = join(temp, 'project')
+    const run = (threadId, folder, onTurnStarted) => codex.run({ threadId, folder, prompt: 'test', onTurnStarted })
+    await run('nested', join(folder, 'child'))
+    await run('sibling', join(temp, 'project-other'))
+    let release
+    await run('active', folder, () => { release = codex.releaseIdleFolderThreads(folder) })
+    assert.equal(await release, true)
+    assert.equal(await readFile(log, 'utf8'), 'nested\n')
+    assert.equal(await codex.releaseIdleFolderThreads(folder), true)
+    assert.equal(await readFile(log, 'utf8'), 'nested\nactive\n')
+    assert.equal(await codex.releaseIdleFolderThreads(folder), false)
+    await run('nested', join(folder, 'child'))
+    assert.equal(await codex.releaseIdleFolderThreads(folder), true)
+    assert.equal(await readFile(log, 'utf8'), 'nested\nactive\nnested\n')
+  } finally {
+    codex.close()
+  }
 })
 
 test('chat API validates speed before saving and switches Fast, Ultrafast and standard on resumed turns', { timeout: 15_000 }, async t => {
@@ -42,6 +95,7 @@ test('chat API validates speed before saving and switches Fast, Ultrafast and st
   await writeFile(fake, `
     import { appendFileSync } from 'node:fs'
     import { createInterface } from 'node:readline'
+    if (process.platform === 'win32' && process.env.CODEX_WINDOWS_REGISTERED_CORE) process.exit(1)
     const send = value => console.log(JSON.stringify(value))
     for await (const line of createInterface({ input: process.stdin })) {
       const { id, method, params } = JSON.parse(line)
@@ -66,7 +120,9 @@ test('chat API validates speed before saving and switches Fast, Ultrafast and st
   `)
   server = spawn(process.execPath, [fileURLToPath(new URL('../server/index.js', import.meta.url))], {
     env: { ...process.env, PORT: '0', CODEX_HOME: temp, CANVAS_VAULT_DIR: root, CANVAS_WORKSPACES_DIR: join(temp, 'boards'),
-      CANVAS_CODEX_BIN: launcher, CANVAS_TEST_NODE: process.execPath, CANVAS_TEST_FAKE: fake, CANVAS_TEST_LOG: log },
+      CODEX_WINDOWS_REGISTERED_CORE: '1',
+      CANVAS_CODEX_BIN: process.platform === 'win32' ? fake : launcher,
+      CANVAS_TEST_NODE: process.execPath, CANVAS_TEST_FAKE: fake, CANVAS_TEST_LOG: log },
     stdio: ['ignore', 'pipe', 'inherit'],
   })
   const lines = createInterface({ input: server.stdout })
