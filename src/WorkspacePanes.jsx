@@ -1,14 +1,22 @@
 import { useEffect, useMemo } from 'react';
 import WorkspaceView from './WorkspaceView.jsx';
 import { CANVAS_TAB_ID } from './workspace-tabs.js';
+import { checkSheets, releaseSheets, sheetDirty, sheetSaving, useSpreadsheetStatus } from './spreadsheet-store.js';
 
 // Listen before CodeMirror and the composer consume key events. Native macOS menu
 // commands use the same DOM events and therefore the same unsaved-file checks.
 export default function WorkspacePanes({ workspace, dispatch, title, items, editor, running, canvas,
-  renderChat, onPick, disabled }) {
+  renderChat, renderPresentation, renderSpreadsheet, onSheetError, onPick, onChatShortcut, disabled }) {
   const { focusedPane, panes, ratio, closed, pinned } = workspace;
-  const { requestClose, renderDocument, isDirty, isSaving } = editor;
+  const { renderDocument, isDirty, isSaving } = editor;
   const byId = useMemo(() => new Map(items.map(item => [item.id, item])), [items]);
+  useSpreadsheetStatus();
+  useEffect(() => { releaseSheets(new Set(panes.flatMap(pane => pane.tabs))); }, [panes]);
+  function requestClose(ids) {
+    try { checkSheets(Array.isArray(ids) ? ids : [ids]); }
+    catch (error) { return onSheetError(error.message); }
+    editor.requestClose(ids);
+  }
 
   useEffect(() => {
     if (disabled) return;
@@ -17,6 +25,14 @@ export default function WorkspacePanes({ workspace, dispatch, title, items, edit
         || document.querySelector('dialog[open], [aria-modal="true"]')) return;
       const focused = panes.find(pane => pane.id === focusedPane);
       const { code, shiftKey } = event;
+      // Only Command takes over the first four numbers. Ctrl+1…9 still
+      // addresses every tab, including while a composer or editor has focus.
+      if (event.metaKey && !event.ctrlKey && !shiftKey && (/^Digit[1-4]$/.test(code) || code === 'Comma')) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) onChatShortcut(code === 'Comma' ? null : Number(code.at(-1)) - 1);
+        return;
+      }
       const cycle = code === 'Tab' || (shiftKey && ['BracketLeft', 'BracketRight'].includes(code));
       const number = !shiftKey && /^Digit[1-9]$/.test(code);
       const reopen = shiftKey && code === 'KeyT';
@@ -43,19 +59,26 @@ export default function WorkspacePanes({ workspace, dispatch, title, items, edit
     }
     window.addEventListener('keydown', handleKey, true);
     return () => window.removeEventListener('keydown', handleKey, true);
-  }, [panes, focusedPane, pinned, dispatch, requestClose, disabled]);
+  }, [panes, focusedPane, pinned, dispatch, requestClose, onChatShortcut, disabled]);
 
   function describe(id) {
     if (id === CANVAS_TAB_ID) return { id, title, kind: 'canvas' };
     const item = byId.get(id) ?? { id, title: editor.draftTitle(id) || 'Загрузка…', kind: 'markdown' };
-    const state = item.kind === 'chat' ? { running: Boolean(running[id]) } : { dirty: isDirty(id), saving: isSaving(id) };
+    const state = item.kind === 'chat' ? { running: Boolean(running[id]) }
+      : item.kind === 'spreadsheet' ? { dirty: sheetDirty(id), saving: sheetSaving(id) }
+      : { dirty: isDirty(id), saving: isSaving(id) };
     return { ...item, ...state, pinned: pinned.includes(id) };
   }
 
   return (
     <WorkspaceView panes={panes.map(pane => ({ ...pane, tabs: pane.tabs.map(describe) }))}
       items={items} focusedPane={focusedPane} canvas={canvas} ratio={ratio}
-      renderDocument={id => byId.get(id)?.kind === 'chat' ? renderChat(id) : renderDocument(id)}
+      renderDocument={id => {
+        const kind = byId.get(id)?.kind;
+        if (kind === 'spreadsheet') return renderSpreadsheet(id);
+        if (kind === 'presentation') return renderPresentation(id);
+        return kind === 'chat' ? renderChat(id) : renderDocument(id);
+      }}
       onPick={onPick} onFocusPane={paneId => dispatch({ type: 'focus', paneId })}
       onRatioChange={value => dispatch({ type: 'ratio', value })}
       onSelect={(paneId, tabId) => dispatch({ type: 'select', paneId, tabId })}

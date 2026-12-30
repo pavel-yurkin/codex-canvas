@@ -259,13 +259,16 @@
 .md-editor-discard { background: var(--negative-wash); color: var(--negative); }
 .md-editor-discard:hover { border-color: var(--negative); }
 
-@container markdown-editor (max-width: 540px) {
+@container markdown-editor (max-width: 650px) {
+  .md-discuss span { display: none; }
+}
+@container markdown-editor (max-width: 586px) {
   .md-editor-toolbar { gap: 6px; padding-inline: 7px; }
   .md-editor-formats { gap: 1px; }
   .md-editor-tool { width: 28px; }
   .md-editor-markup span, .md-editor-save span { display: none; }
 }
-@container markdown-editor (max-width: 370px) {
+@container markdown-editor (max-width: 408px) {
   .md-editor-toolbar { flex-wrap: wrap; }
   .md-editor-formats { flex: 1 1 100%; flex-wrap: wrap; }
 }

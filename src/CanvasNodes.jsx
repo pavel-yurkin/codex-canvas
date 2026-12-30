@@ -1,18 +1,19 @@
+import ConnectionHandles from './ConnectionHandles.jsx';
 import { memo, useCallback, useContext, useRef } from 'react';
-import { Handle, NodeResizer, Position, useStore } from '@xyflow/react';
+import { NodeResizer, useStore } from '@xyflow/react';
 import { ArrowUpRight, FileText, Folder, Link2, Maximize2, MessageSquare, Minimize2, MoreHorizontal, PanelsTopLeft } from 'lucide-react';
 import ArtifactPreview from './ArtifactPreview.jsx';
 import { ChatContent, ChatDraftsContext, ChatRunActions, ForkChatButton, exampleForChat, useChatData } from './ChatPanel.jsx';
 import { ExampleDialogue } from './ChatTranscript.jsx';
 import { DirectoryEntryNode, ImageNode, MarkdownNode, StickyNode, WorkspaceNode } from './MediaNodes.jsx';
 import { showsChatComposer } from './board.js';
+import { chatPreviewText } from './chat-markup.js';
 
 export function FrameNode({ data, selected }) {
   const { node, target, linkStart } = data;
   return (
     <section className={`frame frame-tone-${node.depth % 3}${target ? ' frame-target' : ''}${selected || linkStart ? ' frame-selected' : ''}`}>
-      <Handle type="target" id="in" position={Position.Left} className="frame-link-handle" />
-      <Handle type="source" id="out" position={Position.Right} className="frame-link-handle" />
+      <ConnectionHandles frame />
       <div className="frame-heading">
         <Folder size={17} strokeWidth={1.8} />
         <span>{node.title}</span>
@@ -36,7 +37,7 @@ const ChatCard = memo(function ChatCard({ data, selected, draft }) {
   const distant = useStore(state => state.transform[2] < (example ? 0.48 : 0.55));
   const promptTemplate = typeof node.promptTemplate === 'string' ? node.promptTemplate.trim() : '';
   const preview = lastMessage?.text || node.preview || example?.answer || (!lastMessage ? promptTemplate : '');
-  const latest = preview.replace(/[#*_`]/g, '').replace(/\s+/g, ' ');
+  const latest = chatPreviewText(preview).replace(/[#*_`]/g, '').replace(/\s+/g, ' ');
   const artifact = node.archived && node.artifactPath;
   const converting = run?.kind === 'convert';
   const status = example ? (draft ? 'Пример · есть черновик' : 'Пример диалога')
@@ -48,8 +49,7 @@ const ChatCard = memo(function ChatCard({ data, selected, draft }) {
   return (
     <article className={`chat-card${selected || linkStart ? ' chat-selected' : ''}${node.archived ? ' chat-archived' : ''}${expanded ? ' chat-expanded' : inline ? ' chat-inline' : artifact ? ' chat-archive-preview' : distant && !selected ? ' chat-distant' : ''}`}
       aria-label={node.title} data-example={example && !expanded ? true : undefined}>
-      <Handle type="target" id="in" position={Position.Left} />
-      <Handle type="source" id="out" position={Position.Right} />
+      <ConnectionHandles />
       <div className="chat-card-heading">
         <span className="chat-card-icon"><Icon size={16} strokeWidth={2} /></span>
         <strong title={node.title}>{node.title}</strong>
@@ -91,7 +91,7 @@ const ChatCard = memo(function ChatCard({ data, selected, draft }) {
         )}
       </div>
       {artifact ? <ArtifactPreview key={artifact + ':' + data.markdownRevision} id={node.id} openNote={data.openNote} /> : expanded || inline ? (
-        <ChatContent data={data} inline={inline} />
+        <ChatContent data={data} inline={inline} autoFocus={data.autoFocus} />
       ) : (
         <>
           {example && node.height >= 136 ? (
@@ -128,10 +128,10 @@ function resizableCard(Card, minWidth, minHeight) {
     return (
       <>
         <Card data={data} selected={selected} />
-        <NodeResizer isVisible={selected && !data.placing && !data.expanded}
+        {selected && !data.placing && !data.expanded && <NodeResizer
           handleClassName="canvas-resize-handle" lineClassName="canvas-resize-line"
           minWidth={minWidth} minHeight={archive ? 220 : minHeight}
-          onResize={resize} onResizeEnd={resizeEnd} />
+          onResize={resize} onResizeEnd={resizeEnd} />}
       </>
     );
   }, sameCardContent);

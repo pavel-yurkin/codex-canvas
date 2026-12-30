@@ -1,8 +1,10 @@
+import { isSpreadsheet } from './spreadsheets.js';
+import { isPresentation } from './presentations.js';
 import { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { ArchiveRestore, ArrowUpRight, Columns2, Copy, Eye, EyeOff, FolderOpen, PanelsTopLeft, Trash2, Unlink2 } from 'lucide-react';
+import { ArchiveRestore, ArrowUpRight, Columns2, Copy, Eye, EyeOff, FolderOpen, FolderPlus, Maximize, MessageSquarePlus, PanelsTopLeft, Pencil, Trash2, Unlink2 } from 'lucide-react';
 import { CanvasColorPalette } from './CanvasColorPalette.jsx';
-import { canHideCard, canTrashFile } from './canvas-removal.js';
+import { canHideCard, planCardRemoval } from './canvas-removal.js';
 import './canvas-menu.css';
 
 const margin = 8;
@@ -11,10 +13,11 @@ export function isContextMenuKey(event) {
   return event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
 }
 
-export function CardRemovalActions({ nodes, onVisibility, onTrashFile, closeMenu }) {
+export function CardRemovalActions({ nodes, onVisibility, onRemove, closeMenu }) {
   const single = nodes.length === 1 ? nodes[0] : null;
   if (!nodes.length || !nodes.every(canHideCard) || (!single && nodes.some(node => node.hidden))) return null;
   const restore = single?.hidden;
+  const { deleting, label } = planCardRemoval(nodes);
   const Icon = restore ? Eye : EyeOff;
   const button = closeMenu
     ? { className: 'canvas-context-menu-item', role: 'menuitem', tabIndex: -1 }
@@ -23,20 +26,20 @@ export function CardRemovalActions({ nodes, onVisibility, onTrashFile, closeMenu
     <div className={closeMenu ? 'canvas-context-menu-group' : 'inspect-removal'} role="group" aria-label="Действия с карточками">
       <button type="button" {...button} onClick={() => { closeMenu?.(); onVisibility(nodes, !restore); }}>
         <Icon size={closeMenu ? 16 : 14} aria-hidden="true" />
-        {restore ? 'Вернуть на канвас' : 'Убрать с канваса…'}
+        {restore ? 'Вернуть на канвас' : 'Скрыть с канваса…'}
       </button>
-      {canTrashFile(single) && (
-        <button type="button" {...button} data-trash onClick={() => { closeMenu?.(); onTrashFile(single); }}>
+      {deleting && (
+        <button type="button" {...button} data-trash onClick={() => { closeMenu?.(); onRemove(nodes); }}>
           <Trash2 size={closeMenu ? 16 : 14} aria-hidden="true" />
-          Удалить файл…
+          {label}…
         </button>
       )}
     </div>
   );
 }
 
-export default function CanvasContextMenu({ menu, nodes, edge, onColor, reveal, openFolder, trashFolder, openTab, openBesideCanvas, reopen,
-  openWorkspaceLink, copyWorkspaceLink, removeWorkspaceLink, onVisibility, onTrashFile, close }) {
+export default function CanvasContextMenu({ menu, nodes, edge, onColor, discuss, rename, reveal, openFolder, trashFolder, openPresentation, openTab, openBesideCanvas, reopen,
+  openWorkspaceLink, copyWorkspaceLink, removeWorkspaceLink, onVisibility, onRemove, close }) {
   const menuRef = useRef(null);
   const grouped = nodes.length > 1;
   const actions = menu.picker || (grouped && !edge) ? [] : nodes;
@@ -92,23 +95,41 @@ export default function CanvasContextMenu({ menu, nodes, edge, onColor, reveal, 
 
   return createPortal(
     <div ref={menuRef} className="canvas-context-menu" role="menu"
-      aria-label={edge ? 'Элементы связи' : grouped ? 'Выделенные элементы' : nodes[0]?.title}
+      aria-label={edge ? 'Элементы связи' : grouped ? 'Выделенные элементы' : nodes[0]?.title ?? 'Действия в папке'}
       onContextMenu={event => event.preventDefault()}
       onKeyDown={navigate}
       onBlur={event => {
         if (menu.picker && event.relatedTarget === menu.anchor) return;
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) close();
       }}>
-      <CanvasColorPalette menu items={edge ? [edge] : nodes} edge={edge}
+      {nodes.length > 0 && <CanvasColorPalette menu items={edge ? [edge] : nodes} edge={edge}
         onChange={color => {
           if (menu.picker) menu.anchor.focus({ preventScroll: true });
           close();
           onColor(color);
-        }} />
+        }} />}
+      {!menu.picker && !edge && nodes.length > 0 && nodes.every(item => !item.hidden && item.kind !== 'workspace' && !item.historyOnly && !item.folderOnly && !item.id.startsWith('file-'))
+        && <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
+          onClick={() => discuss(nodes)}>
+          <MessageSquarePlus size={16} aria-hidden="true" /> Обсудить с Codex
+        </button>}
+      {menu.createFolder && (
+        <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
+          onClick={() => { close(); menu.createFolder(); }}>
+          <FolderPlus size={16} aria-hidden="true" />
+          {nodes.length ? 'Создать подпапку' : 'Создать папку'}
+        </button>
+      )}
       {actions.map(node => (
         <div key={node.id} className="canvas-context-menu-group" role="group" aria-label={grouped ? node.title : undefined}>
           {grouped && <div className="canvas-context-menu-label" title={node.title}>{node.title}</div>}
-          {(node.kind === 'chat' || node.kind === 'markdown') && <>
+          {isPresentation(node) && (
+            <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
+              onClick={() => openPresentation(node.id)}>
+              <Maximize size={16} aria-hidden="true" /> На весь экран
+            </button>
+          )}
+          {(node.kind === 'chat' || node.kind === 'markdown' || isSpreadsheet(node) || isPresentation(node)) && <>
             <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
               onClick={() => openTab(node.id)}>
               <PanelsTopLeft size={16} aria-hidden="true" /> Открыть в отдельной вкладке
@@ -118,6 +139,12 @@ export default function CanvasContextMenu({ menu, nodes, edge, onColor, reveal, 
               <Columns2 size={16} aria-hidden="true" /> Открыть рядом с канвасом
             </button>
           </>}
+          {!edge && !node.imported && (isPresentation(node) || isSpreadsheet(node) || ['markdown', 'image', 'chat', 'sticky', 'frame'].includes(node.kind)) && (
+            <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
+              onClick={() => { close(); rename(node); }}>
+              <Pencil size={16} aria-hidden="true" /> Переименовать
+            </button>
+          )}
           {node.kind === 'chat' && node.archived && (
             <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
               onClick={() => { close(); reopen(node); }}>
@@ -170,7 +197,7 @@ export default function CanvasContextMenu({ menu, nodes, edge, onColor, reveal, 
         </div>
       ))}
       {!menu.picker && !edge && (
-        <CardRemovalActions nodes={nodes} onVisibility={onVisibility} onTrashFile={onTrashFile} closeMenu={close} />
+        <CardRemovalActions nodes={nodes} onVisibility={onVisibility} onRemove={onRemove} closeMenu={close} />
       )}
     </div>,
     document.body,

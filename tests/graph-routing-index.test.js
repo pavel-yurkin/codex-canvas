@@ -33,6 +33,17 @@ test('routes across card partitions keep the same detours and straight connectio
   }
 });
 
+test('a large folder with negative coordinates keeps the full-scan paths across strips', () => {
+  const frames = [{ id: 'f', x: -1150, y: -1080, width: 2500, height: 2100 }];
+  const cards = Array.from({ length: 144 }, (_, i) =>
+    card('n' + i, i % 12 * 200 - 990, Math.floor(i / 12) * 160 - 916, 'f'));
+  const routes = routeGraphEdges(cards, frames, [link('n0', 'n143'), link('n2', 'n134'), link('n72', 'n83')], 14);
+  assert.deepEqual(coordinates(routes.get('n0-n143')),
+    [[-990, -916], [-856, -916], [-856, 824], [1210, 824], [1210, 844]]);
+  assert.deepEqual(coordinates(routes.get('n2-n134')), [[-590, -916], [-524, -916], [-524, 844], [-590, 844]]);
+  assert.deepEqual(coordinates(routes.get('n72-n83')), [[-990, 44], [-990, 24], [1210, 24], [1210, 44]]);
+});
+
 test('a vertical segment on a clearance boundary is legal but still has a sharing cost', () => {
   const frames = [{ id: 'middle', x: 110, y: 250, width: 140, height: 150 }];
   const cards = [card('a', 180, 0), card('b', 180, 660), card('c', 100, -240), card('d', 100, 990)];

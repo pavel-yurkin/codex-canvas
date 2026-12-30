@@ -1,0 +1,36 @@
+.chat-content .chat-context { display: flex; align-items: flex-start; gap: 7px; }
+.chat-content .chat-context:has(> :only-child) { background: var(--panel); }
+.chat-context details { min-width: 0; flex: 1; }
+.chat-context summary { min-height: 23px; }
+.chat-context details[open] summary::after { transform: rotate(90deg); }
+.chat-context .context-add, .chat-context .context-source {
+  display: inline-flex; gap: 5px; align-items: center; padding: 3px 6px; min-height: 23px;
+  border: 0; border-radius: 6px; color: var(--accent-text); background: transparent; font-size: inherit; font-weight: 580;
+}
+.chat-context .context-add { background: var(--raised); }
+.chat-context .context-source { flex: 1; color: var(--link-text); text-align: left; min-width: 0; overflow-wrap: anywhere; }
+.chat-context .icon-btn { width: 23px; height: 23px; }
+.chat-context button:hover { background: var(--hover); color: var(--ink); }
+.chat-context li { padding-block: 1px; }
+.source-dialog {
+  width: min(460px, 94vw); max-height: 90dvh; padding: 18px; border-radius: 16px; border: 1px solid var(--line-strong);
+  background: var(--panel); color: var(--ink); box-shadow: var(--shadow-lg); font-size: 13px;
+}
+.source-dialog::backdrop { background: #0008; }
+.source-dialog :is(header, footer), .source-search, .source-list button { display: flex; align-items: center; gap: 9px; }
+.source-dialog h2 { font-size: 17px; margin-right: auto; }
+.source-dialog p { margin: 10px 0 16px; font-size: 12px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.source-search { padding: 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--base); }
+.source-search:focus-within { border-color: var(--accent); }
+.source-search input { width: 100%; background: none; border: 0; color: inherit; outline: none; }
+.source-list { max-height: min(350px, 43dvh); overflow: auto; margin: 8px -4px; }
+.source-list button { text-align: left; padding: 9px; width: 100%; color: var(--content); background: none; border: 0; border-radius: 7px; }
+.source-list button:hover { background: var(--hover); }
+.source-list button[aria-checked=true] { color: var(--accent-text); background: var(--accent-wash); }
+.source-list button > span:first-of-type, .source-list small { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.source-list button > svg { flex: none; }
+.source-list small { margin-top: 3px; color: var(--quiet); font-size: 11px; }
+.source-check { flex: none; display: grid; place-items: center; width: 17px; height: 17px; border: 1px solid var(--line-active); border-radius: 5px; margin-left: auto; }
+.source-list button[aria-checked=true] .source-check { color: var(--accent-ink); background: var(--accent); }
+.source-dialog footer { border-top: 1px solid var(--line); padding-top: 14px; }
+.source-dialog footer > span { margin-right: auto; font-size: 12px; color: var(--muted); }

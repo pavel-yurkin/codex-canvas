@@ -1,0 +1,40 @@
+.chat-visualization {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(100%, 28rem);
+  margin-block: 12px;
+  padding: 11px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--link-text);
+  font-size: .94em;
+  font-weight: 600;
+  text-align: left;
+}
+
+.chat-visualization:hover { background: var(--hover); border-color: var(--link-text); }
+.chat-visualization span { flex: 1; min-width: 0; }
+.chat-visualization small,
+.chat-visualization-dialog strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-visualization small { color: var(--muted); font-weight: 450; }
+.chat-visualization-dialog {
+  width: min(94vw, 1280px);
+  height: 90dvh;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  color: var(--ink);
+  background: var(--panel);
+}
+.chat-visualization-dialog[open] { display: flex; flex-direction: column; }
+.chat-visualization-dialog::backdrop { background: #000a; }
+.chat-visualization-dialog header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 13px; }
+.chat-visualization-dialog header button { margin-left: auto; }
+.chat-visualization-dialog iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: white; }

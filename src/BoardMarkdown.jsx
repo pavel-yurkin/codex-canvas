@@ -1,8 +1,12 @@
 import { createContext, useContext } from 'react';
 import Markdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import ChatFormula from './ChatFormula.jsx';
+import ChatVisualization from './ChatVisualization.jsx';
 import ChatImage, { canvasImagePath, canvasImageUrl } from './ChatImage.jsx';
-import { isMarkdownFileLink, parseWikiLink } from './note-links.js';
+import { remarkChatMarkup } from './chat-markup.js';
+import { chatReference, isBoardLink } from './connections.js';
+import { parseWikiLink } from './note-links.js';
 
 const localImageExtension = /\.(?:png|jpe?g|gif|webp|avif|bmp)(?:[?#].*)?$/i;
 const wikiLinks = /\[\[[^\[\]\r\n]+\]\]/gu;
@@ -70,27 +74,35 @@ function remarkWikiLinks() {
 }
 
 function noteLinkTitle(reference) {
+  if (chatReference(reference)) return 'Открыть чат в отдельной вкладке';
   let label = reference;
   try { label = decodeURIComponent(reference); } catch { /* The filename can contain literal percent signs. */ }
   return `Открыть файл «${label}»`;
 }
 
-export default function BoardMarkdown({ children, chatId, markdownId, onOpenNote }) {
+export default function BoardMarkdown({ children, chatId, chatRole, streaming, markdownId, onOpenNote }) {
   const collection = markdownId ? 'nodes' : 'chat';
   const imageId = markdownId || chatId;
   const localImagePrefix = canvasImagePath(collection, imageId) + '?';
+  const plugins = [remarkGfm];
+  if (onOpenNote) plugins.push(remarkWikiLinks);
+  if (chatRole && /[\\$\uE200]/u.test(children)) {
+    plugins.push([remarkChatMarkup, { source: children, assistant: chatRole === 'assistant', chatId, streaming }]);
+  }
   return (
-    <Markdown remarkPlugins={onOpenNote ? [remarkGfm, remarkWikiLinks] : [remarkGfm]} urlTransform={(url, key) => {
-      if (key === 'src' || localImageExtension.test(url)) return canvasImageUrl(collection, imageId, url);
+    <Markdown remarkPlugins={plugins} urlTransform={(url, key) => {
+      if (key === 'src' || (!markdownId && localImageExtension.test(url))) return canvasImageUrl(collection, imageId, url);
       return defaultUrlTransform(url);
     }} components={{
+      'orbis-formula': ChatFormula,
+      'orbis-visualization': ChatVisualization,
       img: ({ src, alt }) => <MarkdownImage src={src} alt={alt} linked={false} />,
       a: ({ node, href, children: label, ...props }) => {
         if (href?.startsWith(localImagePrefix)) {
           return <MarkdownImage src={href} alt={typeof label === 'string' ? label : undefined} />;
         }
         const wikiReference = node?.properties?.dataCanvasNoteReference;
-        const reference = onOpenNote && (wikiReference ?? (href && isMarkdownFileLink(href) ? href : null));
+        const reference = onOpenNote && (wikiReference ?? (href && isBoardLink(href) ? href : null));
         if (reference) {
           return <a href={href} title={noteLinkTitle(reference)} onClick={event => {
             event.preventDefault();

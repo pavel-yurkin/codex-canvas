@@ -1,9 +1,12 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { isSpreadsheet } from './spreadsheets.js';
+import { isPresentation } from './presentations.js';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArchiveRestore, ArrowUpRight, ChevronRight, EyeOff, File, FileText, Folder,
-  FolderOpen, Image, LayoutDashboard, MessageSquare, Pencil, Plus, RefreshCw, StickyNote, X } from 'lucide-react';
+  FolderOpen, Image, LayoutDashboard, MessageSquare, Pencil, Plus, Presentation, Table2, RefreshCw, StickyNote, X } from 'lucide-react';
 import { CardRemovalActions, isContextMenuKey } from './CanvasContextMenu.jsx';
-import { canTrashFile, isRemovalKey } from './canvas-removal.js';
+import { canDeleteCard, isRemovalKey } from './canvas-removal.js';
 import { canvasStroke } from './canvas-colors.js';
+import { readViewState, saveViewState, trackPosition } from './view-state.js';
 
 const nodeDetails = {
   workspace: { Icon: LayoutDashboard, label: 'Доска' },
@@ -19,6 +22,8 @@ const nodeDetails = {
 };
 
 function detailsFor(node) {
+  if (isSpreadsheet(node)) return { Icon: Table2, label: 'Таблица' };
+  if (isPresentation(node)) return { Icon: Presentation, label: 'Презентация' };
   return nodeDetails[node.archived ? node.artifactPath ? 'artifact' : 'archive' : node.kind] ?? nodeDetails.file;
 }
 
@@ -50,15 +55,15 @@ function Tree({ parentId, level = 0, ...tree }) {
     const label = `${expanded ? 'Свернуть' : 'Развернуть'} папку «${node.title}»`;
     const boardContext = !node.folderOnly && !node.historyOnly && !node.vaultNote ? onContextMenu : null;
     const restoreLabel = `Вернуть «${node.title}» на канвас`;
-    const restoreOnClick = node.hidden && !markdown && node.kind !== 'chat';
+    const restoreOnClick = node.hidden && !markdown && !isSpreadsheet(node) && !isPresentation(node) && node.kind !== 'chat';
     const rowEvents = {
-      onContextMenu: boardContext && (event => boardContext(event, node.id)),
+      onContextMenu: boardContext && (event => boardContext(event, node)),
       onKeyDown(event) {
-        if (boardContext && isRemovalKey(event) && (!node.hidden || canTrashFile(node))) {
+        if (boardContext && isRemovalKey(event) && (!node.hidden || canDeleteCard(node))) {
           event.preventDefault();
           event.stopPropagation();
-          onRemove(node);
-        } else if (isContextMenuKey(event)) boardContext?.(event, node.id);
+          onRemove([node]);
+        } else if (isContextMenuKey(event)) boardContext?.(event, node);
         else if (hasChildren && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
           event.preventDefault();
           setExpanded(node.id, event.key === 'ArrowRight');
@@ -77,7 +82,8 @@ function Tree({ parentId, level = 0, ...tree }) {
           ) : <span className="tree-indent" aria-hidden="true" />}
           {node.folderOnly && !hasChildren
             ? <span className="tree-entry" title={node.path}><Icon size={15} aria-hidden="true" /><span>{node.title}</span></span>
-            : <button type="button" className="tree-entry" title={restoreOnClick ? restoreLabel : node.path ?? node.title}
+            : <button type="button" className="tree-entry" id={'tree-entry-' + node.id}
+              title={restoreOnClick ? restoreLabel : node.path ?? node.title}
               disabled={node.historyOnly && Boolean(openingThread)} onClick={() => {
               if (markdown) onOpenMarkdown(node.id);
               else if (restoreOnClick) onVisibility([node], false);
@@ -96,7 +102,7 @@ function Tree({ parentId, level = 0, ...tree }) {
             </button>
           )}
           {isFolder(node) && node.path && onOpenFolder && (
-            <button type="button" className="tree-open-folder" title="Открыть папку в Orbis"
+            <button type="button" className="tree-open-folder" title="Открыть папку в Orbiwise"
               aria-label={`Открыть папку «${node.title}»`} onClick={() => onOpenFolder(node.path)}>
               <ArrowUpRight size={14} aria-hidden="true" />
             </button>
@@ -113,7 +119,13 @@ function Tree({ parentId, level = 0, ...tree }) {
 }
 
 function FolderNavigator({ board, notes, history, openChat, refresh, ...tree }) {
-  const [expanded, setExpandedFolders] = useState(new Set());
+  const [expanded, setExpandedFolders] = useState(() => {
+    const saved = readViewState('tree', 'expanded');
+    return new Set(Array.isArray(saved) ? saved.filter(id => typeof id === 'string') : []);
+  });
+  useEffect(() => {
+    saveViewState('tree', 'expanded', expanded.size ? [...expanded] : null);
+  }, [expanded]);
   const [opening, setOpening] = useState(null);
   const childrenByParent = useMemo(() => {
     const relativePath = value => board.root.startsWith('/') ? value : value.replaceAll('\\', '/');
@@ -216,8 +228,24 @@ function FolderNavigator({ board, notes, history, openChat, refresh, ...tree }) 
 }
 
 export default memo(function Inspector({ board, title, node, run, visible, close, closeNavigator, open,
-  onOpenMarkdown, onContextMenu, onOpenFolder, onVisibility, onTrashFile, onRemove, create, reveal, rename, reopen, folder }) {
+  onOpenMarkdown, onContextMenu, onOpenFolder, onNewFolder, onVisibility, onRemove, create, reveal, rename, reopen, folder, importPresentation }) {
   const [collapsed, setCollapsed] = useState(() => readCollapsedFolders(board.root));
+  const navigator = useRef(null);
+  const treeReady = !node && folder.notes.status !== 'loading' && folder.history.status !== 'loading';
+  useLayoutEffect(() => {
+    const panel = navigator.current;
+    if (!panel || !treeReady) return;
+    const saved = readViewState('tree', 'scroll');
+    if (Number.isFinite(saved)) panel.scrollTop = saved;
+    return trackPosition(panel, 'tree', 'scroll', () => panel.scrollTop || null);
+  }, [treeReady]);
+  const createdFolder = useRef(null);
+  useEffect(() => {
+    if (!createdFolder.current) return;
+    document.getElementById('tree-entry-' + createdFolder.current)?.focus();
+    createdFolder.current = null;
+  }, [board.nodes, collapsed]);
+
   const childrenByParent = useMemo(() => {
     const indexed = new Map();
     for (const item of board.nodes) {
@@ -245,8 +273,28 @@ export default memo(function Inspector({ board, title, node, run, visible, close
     });
   }
 
+  function newFolderAction(parentId) {
+    return () => onNewFolder(parentId, item => {
+      createdFolder.current = item.id;
+      if (parentId) setExpanded(parentId, true);
+    });
+  }
+
+  function folderArea(parentId) {
+    function showMenu(event) {
+      if (event.target.closest('.tree-row, button, a, input, textarea, select, [contenteditable]')) return;
+      onContextMenu(event, null, newFolderAction(parentId));
+    }
+    return {
+      tabIndex: 0,
+      onContextMenu: showMenu,
+      onKeyDown: event => { if (isContextMenuKey(event)) showMenu(event); },
+    };
+  }
+
   const tree = { childrenByParent, isExpanded: id => !collapsed.has(id), setExpanded, open, onOpenMarkdown,
-    onContextMenu, onOpenFolder, onVisibility, onRemove };
+    onContextMenu: (event, item) => onContextMenu(event, item.id, item.kind === 'frame' ? newFolderAction(item.id) : undefined),
+    onOpenFolder, onVisibility, onRemove };
   const { Icon, label } = node ? detailsFor(node) : {};
   const artifact = node?.archived && node.artifactPath;
   const filePath = artifact || node?.path;
@@ -257,6 +305,9 @@ export default memo(function Inspector({ board, title, node, run, visible, close
         <h2 className="navigator-breadcrumb">
           <Folder size={15} aria-hidden="true" /><strong>{title}</strong>
         </h2>
+        <button type="button" className="icon-btn" title="Импортировать презентацию" aria-label="Импортировать презентацию" onClick={importPresentation}>
+          <Presentation size={17} />
+        </button>
         <button type="button" className="icon-btn" title="Показать папку в Finder" aria-label="Показать папку в Finder" onClick={() => reveal()}>
           <FolderOpen size={17} />
         </button>
@@ -285,7 +336,7 @@ export default memo(function Inspector({ board, title, node, run, visible, close
             <span>{filePath}</span><ArrowUpRight size={13} />
           </button>}
           {isFolder(node) ? (
-            <div className="frame-inspector">
+            <div className="frame-inspector" {...(node.kind === 'frame' && folderArea(node.id))}>
               <div className="frame-actions">
                 <button type="button" className="button primary" onClick={() => onOpenFolder(node.path)}><FolderOpen size={16} /> Открыть папку</button>
                 {node.kind === 'frame' && <>
@@ -317,8 +368,8 @@ export default memo(function Inspector({ board, title, node, run, visible, close
                   </a>
                 )}
               </div>}
-              <CardRemovalActions nodes={[node]} onVisibility={onVisibility} onTrashFile={onTrashFile} />
-              <div className="frame-inspector">
+              <CardRemovalActions nodes={[node]} onVisibility={onVisibility} onRemove={onRemove} />
+              <div className="frame-inspector" {...folderArea(node.parentId)}>
                 <h3>В этой папке</h3>
                 <Tree {...tree} parentId={node.parentId} selectedId={node.id} />
               </div>
@@ -326,7 +377,7 @@ export default memo(function Inspector({ board, title, node, run, visible, close
           )}
         </>
       ) : (
-        <div className="navigator-body">
+        <div ref={navigator} className="navigator-body" {...folderArea(null)}>
           <button className="root-folder" title={board.root} onClick={() => reveal()} type="button">
             <span className="root-folder-icon"><FolderOpen size={19} strokeWidth={1.7} /></span>
             <span><strong>{board.root?.split(/[\\/]/).filter(Boolean).at(-1) || 'Рабочая папка'}</strong><small>Показать в Finder</small></span>

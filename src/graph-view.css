@@ -138,17 +138,12 @@
 .relationship-node[data-kind="folder"] { --relationship-color: #e6ca82; }
 .relationship-node[data-kind="file"] { --relationship-color: var(--content); }
 
-.relationship-node .relationship-handle {
-  top: 14px;
-  right: auto;
-  left: 50%;
-  width: 1px;
-  min-width: 1px;
-  height: 1px;
-  min-height: 1px;
-  transform: translate(-50%, -50%);
-  opacity: 0;
+.relationship-lines {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
   pointer-events: none;
+  fill: none;
 }
 .relationship-dot-track {
   display: grid;
@@ -178,7 +173,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.relationship-node-dim { opacity: .46; }
+.relationship-graph[data-dimmed=true] .relationship-node-normal:not(:hover) { opacity: .46; }
 .relationship-node:hover,
 .relationship-graph .react-flow__node-relationship:focus-visible .relationship-node { opacity: 1; }
 .relationship-node-active .relationship-dot,
@@ -218,3 +213,31 @@
   font-size: 14px;
   pointer-events: none;
 }
+
+.relationship-graph:is([data-detail=compact], [data-detail=overview]) .relationship-node-label {
+  visibility: hidden;
+}
+.relationship-graph[data-detail=overview] .relationship-dot {
+  transform: scale(2);
+  background: var(--dot-fill);
+}
+.relationship-graph[data-detail=overview] .relationship-node,
+.relationship-graph[data-detail=overview] .relationship-dot {
+  transition: none;
+}
+.relationship-graph[data-detail=overview] .relationship-edge { opacity: .4; }
+.relationship-graph[data-detail=overview] .relationship-edge-dim { opacity: .35; }
+.relationship-selected-label {
+  pointer-events: none;
+  padding: 3px 8px;
+  max-width: 20em;
+  border-radius: 6px;
+  border: 1px solid var(--line-active);
+  background: var(--accent-wash);
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.relationship-graph[data-detail=full] .relationship-selected-label { display: none; }

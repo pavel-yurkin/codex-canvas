@@ -1,5 +1,7 @@
 import { readdirSync, realpathSync } from 'node:fs'
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { isPresentation, presentationSize } from '../src/presentations.js'
+import { isSpreadsheet, spreadsheetSize } from '../src/spreadsheets.js'
 import { isProjectSegment } from './canvas-items.js'
 
 const dimensions = {
@@ -101,7 +103,8 @@ export function placeFolderEntries(nodes, entries, nested) {
   titleOrder ??= new Intl.Collator(undefined, { numeric: true })
   const originX = nested ? 28 : 40
   const originY = nested ? 62 : 40
-  const sized = entries.map(entry => ({ ...dimensions[entry.kind], ...entry }))
+  const sized = entries.map(entry => ({ ...(isPresentation(entry) ? presentationSize
+    : isSpreadsheet(entry) ? spreadsheetSize : dimensions[entry.kind]), ...entry }))
   const area = sized.reduce((sum, { width, height }) => sum + (width + gap) * (height + gap), 0)
   const rowWidth = sized.reduce((size, node) => Math.max(size, node.width), Math.max(nested ? 720 : 1200, Math.sqrt(area) * 1.4))
   let x = originX

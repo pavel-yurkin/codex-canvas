@@ -50,7 +50,7 @@ export function isMarkdownFileLink(reference) {
   return !externalReference.test(destination) && markdownExtension.test(destination);
 }
 
-export function extractNoteLinks(markdown, tree = parsedMarkdown.parse(markdown)) {
+export function extractNoteLinks(markdown, tree = parsedMarkdown.parse(markdown), inlineUrls) {
   const references = new Set();
   const ignored = [];
   tree.iterate({
@@ -64,6 +64,7 @@ export function extractNoteLinks(markdown, tree = parsedMarkdown.parse(markdown)
         const url = cursor.node.getChild('URL');
         if (url) {
           const value = unescapeMarkdown(markdown.slice(url.from, url.to)).replace(/^<(.*)>$/u, '$1');
+          inlineUrls?.add(value);
           if (isMarkdownFileLink(value)) references.add(value);
           ignored.push({ from, to });
           return false;

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { getNodesBounds, useStore } from '@xyflow/react';
-import { Ban, Check, Trash2 } from 'lucide-react';
+import { Ban, Check, EyeOff, Trash2 } from 'lucide-react';
+import { planCardRemoval } from './canvas-removal.js';
 import { canvasColors, canvasTint, isCanvasColor } from './canvas-colors.js';
 import './canvas-colors.css';
 
@@ -97,6 +98,8 @@ export function CanvasColorPalette({ items, edge, onChange, menu = false }) {
 // Follow the selection at a constant screen size, including inside nested frames.
 export function SelectionColors({ items, edgePoint, onChange, onRemove, minimap, footer }) {
   const palette = useRef(null);
+  const removal = onRemove && planCardRemoval(items);
+  const RemovalIcon = removal?.deleting ? Trash2 : EyeOff;
   const [size, setSize] = useState({ width: 238, height: 40, floor: 84 });
   const anchor = useStore(({ nodeLookup, transform, userSelectionActive, width, height }) => {
     if (userSelectionActive || items.some(item => nodeLookup.get(item.id)?.dragging)) return null;
@@ -135,8 +138,8 @@ export function SelectionColors({ items, edgePoint, onChange, onRemove, minimap,
   return (
     <div ref={palette} className="canvas-selection-colors" style={anchor ?? { visibility: 'hidden' }}>
       <CanvasColorPalette items={items} edge={Boolean(edgePoint)} onChange={onChange} />
-      {onRemove && <button type="button" className="icon-btn selection-remove" title="Убрать с канваса… (Delete)"
-        aria-label="Убрать с канваса…" onClick={onRemove}><Trash2 size={16} aria-hidden="true" /></button>}
+      {onRemove && <button type="button" className="icon-btn selection-remove" title={removal.label + '… (Delete)'}
+        aria-label={removal.label + '…'} onClick={onRemove}><RemovalIcon size={16} aria-hidden="true" /></button>}
     </div>
   );
 }

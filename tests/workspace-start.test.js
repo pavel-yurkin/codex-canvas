@@ -11,7 +11,7 @@ import { stateFileName } from '../server/board.js'
 import { createWorkspaceRegistry } from '../server/workspaces.js'
 
 async function fixture(t) {
-  const temp = await mkdtemp(join(tmpdir(), 'orbis-start-'))
+  const temp = await mkdtemp(join(tmpdir(), 'orbiwise-start-'))
   t.after(() => rm(temp, { recursive: true, force: true }))
   return { temp, vault: join(temp, 'vault'), storage: join(temp, 'boards') }
 }
@@ -47,7 +47,7 @@ test('scoped health checks verify the directory without creating its board', asy
   const request = await start(t, paths)
   await request('workspaces/default/health', undefined, 404)
   await request('workspaces/missing/health', undefined, 404)
-  assert.deepEqual(await request(`workspaces/${id}/health`), { app: 'codex-canvas', root: await realpath(folder) })
+  assert.deepEqual(await request(`workspaces/${id}/health`), { app: 'orbiwise', root: await realpath(folder) })
   assert.deepEqual(await readdir(folder), [marker])
   assert.deepEqual((await request(`workspaces/${id}/board`)).nodes, [])
   assert.deepEqual((await readdir(folder)).sort(), [marker, stateFileName])
@@ -57,7 +57,7 @@ test('health and folder selection do not initialize the legacy board', async t =
   const { temp, vault, storage } = await fixture(t)
   const request = await start(t, { temp, vault, storage })
   const root = join(await realpath(temp), 'vault')
-  assert.deepEqual(await request('health'), { app: 'codex-canvas', root })
+  assert.deepEqual(await request('health'), { app: 'orbiwise', root })
   assert.deepEqual(await request('workspaces'), { workspaces: [] })
   await request('not-an-api', undefined, 404)
   await request('workspaces/missing/board', undefined, 404)

@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, Columns2, CopyX, FileText, History, LoaderCircle, MessageSquare, MessageSquarePlus,
-  PanelRightClose, PanelsTopLeft, Pin, PinOff, Plus, Search, Square, X } from 'lucide-react';
+  PanelRightClose, PanelsTopLeft, Pin, PinOff, Plus, Presentation, Table2, Search, Square, X } from 'lucide-react';
 import { isContextMenuKey } from './CanvasContextMenu.jsx';
 import { CANVAS_TAB_ID as canvasId } from './workspace-tabs.js';
 import './canvas-menu.css';
@@ -12,7 +12,7 @@ const paneNames = { left: 'Левая панель', right: 'Правая пан
 const columnFor = id => id === 'right' ? 3 : 1;
 const tabIdFor = (prefix, id) => prefix + '-tab-' + id;
 const panelIdFor = (prefix, id) => prefix + '-panel-' + id;
-const tabIcons = { canvas: PanelsTopLeft, chat: MessageSquare, markdown: FileText };
+const tabIcons = { canvas: PanelsTopLeft, chat: MessageSquare, markdown: FileText, presentation: Presentation, spreadsheet: Table2 };
 const canClose = tab => tab.kind !== 'canvas' && !tab.saving && !tab.pinned;
 
 function TabPopup({ popup, setPopup, label, children }) {
@@ -91,7 +91,7 @@ function TabPicker({ items, pick }) {
     <>
       <label className="workspace-tab-search">
         <Search size={16} aria-hidden="true" />
-        <input type="search" value={query} aria-label="Поиск чатов и заметок" placeholder="Поиск чатов и заметок"
+        <input type="search" value={query} aria-label="Поиск чатов, заметок, таблиц и презентаций" placeholder="Поиск чатов, заметок, таблиц и презентаций"
           onChange={event => setQuery(event.target.value)} />
       </label>
       {!term && <button className="canvas-context-menu-item workspace-tab-create" type="button" onClick={() => pick(null)}>

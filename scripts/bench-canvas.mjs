@@ -99,6 +99,9 @@ try {
     ? { contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') }
     : { status: 404 }))
   await page.goto('http://127.0.0.1/?workspace=default')
+  // The replacement fixture shares the 601-card board's saved camera.
+  // Fit these two cards before checking their full image previews.
+  await page.getByRole('button', { name: 'Показать всю доску', exact: true }).click()
   await page.waitForFunction(() => document.querySelectorAll('.image-unavailable').length === 2)
   available = true
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))

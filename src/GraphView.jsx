@@ -1,9 +1,11 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Background, BaseEdge, Handle, Position, ReactFlow, useReactFlow, useStoreApi } from '@xyflow/react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Background, NodeToolbar, ReactFlow, useReactFlow, useStore, useStoreApi, ViewportPortal } from '@xyflow/react';
 import { Folder, FolderTree, RotateCcw } from 'lucide-react';
 import { canvasTint } from './canvas-colors.js';
 import { folderGraphLayout, graphPositions } from './graph-layout.js';
-import { roundedGraphPath, routeGraphEdges } from './graph-routing.js';
+import { graphDetours } from './graph-routing.js';
+import { graphPaths } from './graph-paths.js';
+import { useViewportSession } from './viewport-session.js';
 import './graph-view.css';
 
 const labelByKind = {
@@ -22,6 +24,11 @@ const dotTrackHeight = 28;
 const folderInset = 8;
 const folderHeader = 52;
 const folderNodeId = id => 'relationship-folder:' + id;
+// React Flow subscribes every node to its store. Keep configuration stable
+// so selecting a card does not publish unrelated changes to all of them.
+const panButtons = [0, 1, 2];
+const zoomKeys = ['Meta', 'Control'];
+const ariaLabels = { 'node.a11yDescription.default': 'Пробел подсвечивает связи. Enter открывает карточку на канвасе.' };
 
 export const GRAPH_FIT_OPTIONS = {
   padding: { top: '62px', right: '22px', bottom: '138px', left: '22px' },
@@ -32,12 +39,15 @@ function RelationshipNode({ data }) {
   return (
     <div className={`relationship-node relationship-node-${data.state}`}
       data-kind={data.kind} style={{ '--relationship-tint': data.tint }} title={data.title}>
-      <Handle className="relationship-handle" id="in" type="target" position={Position.Left} isConnectable={false} />
-      <Handle className="relationship-handle" id="out" type="source" position={Position.Right} isConnectable={false} />
       <span className="relationship-dot-track" aria-hidden="true">
         <span className="relationship-dot" style={{ '--relationship-dot-size': data.size + 'px' }} />
       </span>
       <span className="relationship-node-label">{data.title}</span>
+      {data.state === 'active' && (
+        <NodeToolbar isVisible className="relationship-selected-label" offset={6} aria-hidden="true">
+          {data.title}
+        </NodeToolbar>
+      )}
     </div>
   );
 }
@@ -64,28 +74,93 @@ function FolderGroup({ data }) {
   );
 }
 
-const nodeTypes = { relationship: RelationshipNode, folderGroup: FolderGroup };
+// React Flow can change a node's measurements and absolute coordinates
+// without changing the label, tint or selection rendered inside it.
+const sameData = (previous, next) => previous.data === next.data;
+const nodeTypes = { relationship: memo(RelationshipNode, sameData), folderGroup: memo(FolderGroup, sameData) };
 
-function RelationshipEdge({ id, sourceX, sourceY, targetX, targetY, data }) {
-  const route = data?.route;
-  const matches = route && Math.hypot(sourceX - route.first.x, sourceY - route.first.y) <= 2
-    && Math.hypot(targetX - route.last.x, targetY - route.last.y) <= 2;
-  // React Flow moves the endpoints during a drag. Use the saved detour once the
-  // positions match again, so the path never trails behind its endpoints.
-  return <BaseEdge id={id} style={{ '--relationship-tint': data?.tint }}
-    path={matches ? route.path : `M ${sourceX},${sourceY} L ${targetX},${targetY}`} />;
+function useDetours(geometry) {
+  const [result, setResult] = useState(null);
+  const inline = geometry.links.length < 80 || typeof Worker === 'undefined';
+  const immediate = useMemo(() => inline ? graphDetours(geometry) : null, [geometry, inline]);
+  useEffect(() => {
+    if (inline) return;
+    let worker;
+    function finish(detours) {
+      worker?.terminate();
+      setResult({ geometry, detours });
+    }
+    const fallback = () => finish(graphDetours(geometry));
+    try {
+      worker = new Worker(new URL('./graph-routing.worker.js', import.meta.url), { type: 'module' });
+      worker.onmessage = event => finish(event.data);
+      worker.onerror = fallback;
+      worker.postMessage(geometry);
+    } catch {
+      fallback();
+    }
+    return () => worker?.terminate();
+  }, [geometry, inline]);
+  return inline ? immediate : result?.geometry === geometry ? result.detours : null;
 }
 
-const edgeTypes = { relationship: RelationshipEdge };
+function GraphConnections({ geometry, activeId, members }) {
+  const detours = useDetours(geometry);
+  const graphStore = useStoreApi();
+  // Pan and zoom are handled by the enclosing viewport transform. Only a
+  // change to the actual nodes (including dragging a folder) moves endpoints.
+  const nodes = useStore(state => state.nodes);
+  const points = useMemo(() => {
+    const { nodeLookup } = graphStore.getState();
+    const points = new Map();
+    for (const node of nodes) {
+      if (node.type !== 'relationship') continue;
+      const position = nodeLookup.get(node.id)?.internals.positionAbsolute;
+      if (position) points.set(node.id, { x: position.x + nodeWidth / 2, y: position.y + dotTrackHeight / 2 });
+    }
+    return points;
+  }, [graphStore, nodes]);
+  const paths = graphPaths(geometry.links, points, detours, activeId, members);
+  return (
+    <ViewportPortal>
+      <svg className="relationship-lines" aria-hidden="true">
+        {paths.map(({ key, className, tint, path }) => (
+          <g key={key} className={className}>
+            <path className="react-flow__edge-path" style={{ '--relationship-tint': tint }} d={path} />
+          </g>
+        ))}
+      </svg>
+    </ViewportPortal>
+  );
+}
+
+// The note index is refreshed on focus and when the graph opens. If no
+// visible properties changed we can keep the layout and its existing routes.
+function sameGraph(previous, next) {
+  if (previous.boardKey !== next.boardKey || previous.onOpen !== next.onOpen || previous.loading !== next.loading
+    || previous.nodes.length !== next.nodes.length || previous.edges.length !== next.edges.length) return false;
+  return previous.nodes.every((node, i) => {
+    const other = next.nodes[i];
+    return node === other || (node.id === other.id && node.kind === other.kind && node.parentId === other.parentId
+      && node.title === other.title && node.color === other.color && node.archived === other.archived
+      && node.artifactPath === other.artifactPath);
+  }) && previous.edges.every((edge, i) => {
+    const other = next.edges[i];
+    return edge === other || (edge.id === other.id && edge.source === other.source
+      && edge.target === other.target && edge.color === other.color);
+  });
+}
 
 function readArrangement(key) {
   try {
     const saved = JSON.parse(localStorage.getItem(key));
-    if (saved && typeof saved === 'object') return { grouped: saved.grouped ?? {}, free: saved.free ?? {} };
+    if (saved && typeof saved === 'object') {
+      return { grouped: saved.grouped ?? {}, free: saved.free ?? {}, mode: saved.mode === 'free' ? 'free' : 'grouped' };
+    }
   } catch {
     // Graph positions remain usable when browser storage is unavailable.
   }
-  return { grouped: {}, free: {} };
+  return { grouped: {}, free: {}, mode: 'grouped' };
 }
 
 function customPosition(layout, id, parentId, fallback) {
@@ -95,15 +170,28 @@ function customPosition(layout, id, parentId, fallback) {
     : fallback;
 }
 
-export default memo(function GraphView({ boardKey, nodes, edges, onOpen }) {
-  const { fitView } = useReactFlow();
+export default memo(function GraphView({ boardKey, nodes, edges, loading, onOpen }) {
+  const { fitView, setViewport } = useReactFlow();
   const graphStore = useStoreApi();
   const storageKey = 'codex-canvas-graph-layout:' + boardKey;
   const [arrangement, setArrangement] = useState(() => readArrangement(storageKey));
-  const [grouped, setGrouped] = useState(true);
+  const layoutMode = arrangement.mode;
+  const grouped = layoutMode === 'grouped';
+  const viewport = useViewportSession('orbiwise-graph-viewport:' + layoutMode + ':' + boardKey);
+  const waiting = loading && !viewport.defaultViewport;
   const [selection, setSelection] = useState(null);
-  const refit = useRef(false);
-  const layoutMode = grouped ? 'grouped' : 'free';
+  const refit = useRef(null);
+  const graph = useRef(null);
+  // Hide unreadable labels at low zoom without rerendering thousands of nodes
+  // on every wheel or pinch event.
+  useLayoutEffect(() => {
+    const update = ({ transform: [, , zoom] }) => {
+      const detail = zoom < 0.18 ? 'overview' : zoom < 0.5 ? 'compact' : 'full';
+      if (graph.current && graph.current.dataset.detail !== detail) graph.current.dataset.detail = detail;
+    };
+    update(graphStore.getState());
+    return graphStore.subscribe(update);
+  }, [graphStore]);
   const customLayout = arrangement[layoutMode];
   const { positions, groups, folderByCard, folderTints, links, neighbors } = useMemo(() => {
     const { positions, groups } = grouped
@@ -121,7 +209,7 @@ export default memo(function GraphView({ boardKey, nodes, edges, onOpen }) {
     return { positions, groups, folderByCard, folderTints, links, neighbors };
   }, [nodes, edges, grouped]);
 
-  const { folderPositions, cardPositions, detours } = useMemo(() => {
+  const { folderPositions, cardPositions, geometry } = useMemo(() => {
     const folderPositions = new Map(groups.map(group => [
       folderNodeId(group.id), customPosition(customLayout, folderNodeId(group.id), null, { x: group.x, y: group.y }),
     ]));
@@ -147,21 +235,20 @@ export default memo(function GraphView({ boardKey, nodes, edges, onOpen }) {
       const id = folderNodeId(group.id);
       return { id, ...folderPositions.get(id), width: group.width, height: group.height };
     });
-    const detours = new Map();
-    for (const [id, points] of routeGraphEdges(cards, frames, links, dotTrackHeight / 2)) {
-      if (points.length > 2) detours.set(id, { first: points[0], last: points.at(-1), path: roundedGraphPath(points) });
-    }
-    return { folderPositions, cardPositions, detours };
+    return { folderPositions, cardPositions, geometry: { cards, frames, links, dotOffset: dotTrackHeight / 2 } };
   }, [positions, groups, folderByCard, links, customLayout]);
 
   useEffect(() => {
-    if (!refit.current) return;
+    if (!refit.current || waiting) return;
     const frame = requestAnimationFrame(() => {
-      refit.current = false;
-      fitView(GRAPH_FIT_OPTIONS);
+      // defaultViewport only applies on mount. Keep the existing graph mounted
+      // when switching layouts and restore the other camera explicitly.
+      if (refit.current === 'restore' && viewport.defaultViewport) setViewport(viewport.defaultViewport);
+      else fitView(GRAPH_FIT_OPTIONS);
+      refit.current = null;
     });
     return () => cancelAnimationFrame(frame);
-  }, [fitView, grouped, arrangement]);
+  }, [fitView, setViewport, arrangement, waiting, viewport.defaultViewport]);
 
   useEffect(() => {
     try {
@@ -171,11 +258,20 @@ export default memo(function GraphView({ boardKey, nodes, edges, onOpen }) {
     }
   }, [arrangement, storageKey]);
 
+  const highlight = useCallback((kind, id) => {
+    setSelection(current => current?.kind === kind && current.id === id ? null : { kind, id });
+  }, []);
+  const clickNode = useCallback((_, node) => {
+    if (node.type === 'relationship') highlight('card', node.id);
+  }, [highlight]);
+  const openNode = useCallback((_, node) => {
+    if (node.type === 'relationship') onOpen(node.id);
+  }, [onOpen]);
   const activeId = selection?.kind === 'card' && positions.has(selection.id) ? selection.id : null;
   const activeGroup = selection?.kind === 'folder' ? groups.find(group => group.id === selection.id) : null;
-  const selectedMembers = activeGroup ? new Set(activeGroup.cardIds) : null;
+  const selectedMembers = useMemo(() => activeGroup ? new Set(activeGroup.cardIds) : null, [activeGroup]);
   const dimmed = activeId !== null || selectedMembers !== null;
-  const folderNodes = groups.map(group => ({
+  const folderNodes = useMemo(() => groups.map(group => ({
     id: folderNodeId(group.id),
     type: 'folderGroup',
     position: folderPositions.get(folderNodeId(group.id)),
@@ -192,15 +288,11 @@ export default memo(function GraphView({ boardKey, nodes, edges, onOpen }) {
       dimmed: Boolean(activeGroup && activeGroup.id !== group.id),
       onSelect: () => highlight('folder', group.id),
     },
-  }));
-  const cardNodes = nodes.filter(node => positions.has(node.id)).map(node => {
+  })), [groups, folderPositions, folderTints, activeGroup, highlight]);
+  const cardNodes = useMemo(() => nodes.filter(node => positions.has(node.id)).map(node => {
     const folder = folderByCard.get(node.id);
     const parentId = folder ? folderNodeId(folder.id) : null;
     const kind = node.archived && node.artifactPath ? 'archive' : node.kind;
-    const active = node.id === activeId;
-    const adjacent = neighbors.get(activeId)?.has(node.id);
-    const member = selectedMembers?.has(node.id);
-    const state = active ? 'active' : member ? 'member' : adjacent ? 'adjacent' : dimmed ? 'dim' : 'normal';
     return {
       id: node.id,
       type: 'relationship',
@@ -211,41 +303,39 @@ export default memo(function GraphView({ boardKey, nodes, edges, onOpen }) {
         : undefined,
       width: nodeWidth,
       height: nodeHeight,
-      zIndex: active || member ? 4 : adjacent ? 3 : 2,
+      zIndex: 2,
       ariaRole: 'button',
       ariaLabel: `${labelByKind[kind] ?? 'Карточка'}: ${node.title}`,
-      domAttributes: { 'aria-pressed': active, 'aria-keyshortcuts': 'Enter Space' },
+      domAttributes: { 'aria-pressed': false, 'aria-keyshortcuts': 'Enter Space' },
       data: {
         kind,
         title: node.title,
         tint: canvasTint(node.color),
         size: Math.min(26, 14 + neighbors.get(node.id).size * 3),
-        state,
+        state: 'normal',
       },
     };
-  });
-  const relationshipEdges = links.map(edge => {
-    const insideGroup = selectedMembers?.has(edge.source) && selectedMembers.has(edge.target);
-    const touchesGroup = selectedMembers?.has(edge.source) || selectedMembers?.has(edge.target);
-    const highlighted = insideGroup || edge.source === activeId || edge.target === activeId;
-    const subdued = dimmed && !touchesGroup;
+  }), [nodes, positions, folderByCard, cardPositions, neighbors]);
+  const graphNodes = useMemo(() => [...folderNodes, ...cardNodes.map(node => {
+    const active = node.id === activeId;
+    const member = selectedMembers?.has(node.id);
+    const adjacent = neighbors.get(activeId)?.has(node.id);
+    if (!active && !member && !adjacent) return node;
     return {
-      id: edge.id,
-      source: edge.source,
-      target: edge.target,
-      sourceHandle: 'out',
-      targetHandle: 'in',
-      type: 'relationship',
-      data: { route: detours.get(edge.id), tint: canvasTint(edge.color) },
-      className: highlighted ? 'relationship-edge-active' : subdued ? 'relationship-edge-dim' : 'relationship-edge',
-      zIndex: highlighted ? 1 : 0,
+      ...node,
+      zIndex: active || member ? 4 : 3,
+      domAttributes: { ...node.domAttributes, 'aria-pressed': active },
+      data: { ...node.data, state: active ? 'active' : member ? 'member' : 'adjacent' },
     };
-  });
-  const graphNodes = [...folderNodes, ...cardNodes];
+  })], [folderNodes, cardNodes, activeId, selectedMembers, neighbors]);
 
   useLayoutEffect(() => {
-    const { nodeLookup, setNodes } = graphStore.getState();
-    setNodes(graphNodes.map(node => {
+    const { nodes: previous, nodeLookup, setNodes } = graphStore.getState();
+    setNodes(graphNodes.map((node, index) => {
+      // The store adds measurements after mount. Preserve those references
+      // for unchanged cards so a highlight only remeasures affected labels.
+      const measured = previous[index];
+      if (measured?.id === node.id && measured.data === node.data && measured.position === node.position) return measured;
       const current = nodeLookup.get(node.id);
       return current?.dragging && current.parentId === node.parentId
         ? { ...node, position: current.position, dragging: true }
@@ -253,7 +343,8 @@ export default memo(function GraphView({ boardKey, nodes, edges, onOpen }) {
     }));
   }, [graphStore, graphNodes]);
 
-  function rememberPositions(changes) {
+  const clearSelection = useCallback(() => setSelection(null), []);
+  const rememberPositions = useCallback(changes => {
     const finished = changes.filter(change => change.type === 'position' && change.position && !change.dragging);
     if (!finished.length) return;
     const { nodeLookup } = graphStore.getState();
@@ -266,21 +357,17 @@ export default memo(function GraphView({ boardKey, nodes, edges, onOpen }) {
         ])),
       },
     }));
-  }
+  }, [graphStore, layoutMode]);
 
   function resetArrangement() {
-    refit.current = true;
+    refit.current = 'fit';
     setArrangement(current => ({ ...current, [layoutMode]: {} }));
   }
 
-  function highlight(kind, id) {
-    setSelection(current => current?.kind === kind && current.id === id ? null : { kind, id });
-  }
-
   function toggleGrouping() {
-    refit.current = true;
+    refit.current = 'restore';
     setSelection(null);
-    setGrouped(current => !current);
+    setArrangement(current => ({ ...current, mode: current.mode === 'grouped' ? 'free' : 'grouped' }));
   }
 
   function activate(event) {
@@ -294,24 +381,26 @@ export default memo(function GraphView({ boardKey, nodes, edges, onOpen }) {
     else highlight('card', node.dataset.id);
   }
 
+  // Don't fit to a partial index while a folder is opening.
+  if (waiting) return <section ref={graph} className="relationship-graph" aria-label="Граф связей">
+    <p className="relationship-graph-empty" role="status">Загружаем граф…</p>
+  </section>;
+
   return (
-    <section className="relationship-graph" aria-label="Граф связей" onKeyDownCapture={activate}>
-      <ReactFlow id="relationship-flow" defaultNodes={graphNodes} edges={relationshipEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
-        fitView fitViewOptions={GRAPH_FIT_OPTIONS} colorMode="dark" minZoom={0.05} maxZoom={2.25}
+    <section ref={graph} className="relationship-graph" data-dimmed={dimmed} aria-label="Граф связей" onKeyDownCapture={activate}>
+      <ReactFlow id="relationship-flow" defaultNodes={graphNodes} nodeTypes={nodeTypes}
+        {...viewport} fitView={!viewport.defaultViewport} fitViewOptions={GRAPH_FIT_OPTIONS}
+        colorMode="dark" minZoom={0.05} maxZoom={2.25}
         nodesConnectable={false} elementsSelectable={false} edgesFocusable={false}
-        nodeDragThreshold={3} nodeClickDistance={3} panOnDrag={[0, 1, 2]} panOnScroll
-        zoomOnPinch zoomActivationKeyCode={['Meta', 'Control']}
+        nodeDragThreshold={3} nodeClickDistance={3} panOnDrag={panButtons} panOnScroll
+        zoomOnPinch zoomActivationKeyCode={zoomKeys}
         connectOnClick={false} zoomOnDoubleClick={false} deleteKeyCode={null}
         proOptions={{ hideAttribution: true }}
-        ariaLabelConfig={{ 'node.a11yDescription.default': 'Пробел подсвечивает связи. Enter открывает карточку на канвасе.' }}
+        ariaLabelConfig={ariaLabels}
         onNodesChange={rememberPositions}
-        onNodeClick={(_, node) => {
-          if (node.type === 'relationship') highlight('card', node.id);
-        }}
-        onNodeDoubleClick={(_, node) => {
-          if (node.type === 'relationship') onOpen(node.id);
-        }}
-        onPaneClick={() => setSelection(null)}>
+        onNodeClick={clickNode} onNodeDoubleClick={openNode}
+        onPaneClick={clearSelection}>
+        <GraphConnections geometry={geometry} activeId={activeId} members={selectedMembers} />
         <Background gap={32} size={0.8} color="var(--relationship-grid)" />
       </ReactFlow>
       <div className="relationship-tools">
@@ -327,4 +416,4 @@ export default memo(function GraphView({ boardKey, nodes, edges, onOpen }) {
       {!cardNodes.length && <p className="relationship-graph-empty">На доске пока нет карточек</p>}
     </section>
   );
-});
+}, sameGraph);

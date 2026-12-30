@@ -137,6 +137,12 @@ try {
   assert.equal(markdown, edited.replace('\n\n## Итог',
     '\n\n| ID | Столбец 2 | Столбец 3 |\n| --- | --- | --- |\n| 123 |  |  |\n| 456 |  |  |\n\n## Итог'))
   await page.reload()
+  // The reader now reopens around the inserted table at the bottom. CodeMirror
+  // only mounts nearby rows, so return to the header to inspect row three.
+  await page.waitForFunction(() => document.querySelector('.cm-scroller')?.scrollTop > 100 &&
+    document.querySelector('.cm-content')?.innerText.includes('456'))
+  await page.locator('.cm-scroller').evaluate(el => { el.scrollTop = 0 })
+  await page.waitForFunction(() => document.querySelector('.cm-table-row')?.innerText.includes('№'))
   await cell(3, 2).waitFor()
   assert.match(await cell(3, 2).textContent(), /Test \| result/)
   await cell(1, 3).locator('[data-live-note]').click({ modifiers: ['ControlOrMeta'] })

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { createBoard, stateFileName } from './board.js'
-import { workspaceIdPattern as workspaceId } from './canvas-items.js'
+import { isProjectSegment, workspaceIdPattern as workspaceId } from './canvas-items.js'
 import { analyticsDetail, populateAnalyticsExample } from './analytics-example.js'
 
 const markerName = '.codex-canvas-workspace.json'
@@ -15,6 +15,60 @@ function problem(status, message) {
 function within(parent, child) {
   const path = relative(parent, child)
   return !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`)
+}
+
+// Other layouts can be opened or migrated between confirming a path and moving it.
+function checkedFile(source) {
+  const info = lstatSync(source)
+  return () => {
+    const current = lstatSync(source, { throwIfNoEntry: false })
+    if (!current?.isFile() || current.dev !== info.dev || current.ino !== info.ino || realpathSync(source) !== source) {
+      throw problem(409, 'Файл был перемещён или заменён. Обнови канвас.')
+    }
+    return source
+  }
+}
+
+function moveChatFiles(base, files, moveToTrash) {
+  if (!files.length) return
+  if (files.length === 1) return moveToTrash(files[0]())
+
+  // Trash a chat as one recoverable item, preserving transcript-relative links.
+  const first = files[0]()
+  const title = Array.from(basename(first).slice(0, -3)).slice(0, 40).join('')
+  const bundle = mkdtempSync(join(base, 'Чат — ' + title + ' — '))
+  const folders = new Set([bundle])
+  const moved = []
+  try {
+    for (const checked of files) {
+      const source = checked()
+      const target = join(bundle, relative(base, source))
+      const folder = dirname(target)
+      if (!folders.has(folder)) {
+        mkdirSync(folder, { recursive: true, mode: 0o700 })
+        folders.add(folder)
+      }
+      renameSync(source, target)
+      moved.push({ source, target })
+    }
+    moveToTrash(bundle)
+  } catch (error) {
+    for (const { source, target } of moved.reverse()) {
+      try {
+        if (lstatSync(source, { throwIfNoEntry: false })) throw problem(409, 'Путь уже занят.')
+        renameSync(target, source)
+      } catch (failure) {
+        console.error('Не удалось вернуть файл чата из', target, failure.message)
+      }
+    }
+    for (const folder of [...folders].reverse()) {
+      try { rmdirSync(folder) } catch { /* Never discard a file that could not be restored. */ }
+    }
+    if (lstatSync(bundle, { throwIfNoEntry: false })) {
+      throw problem(409, 'Не удалось вернуть все файлы. Проверь папку «' + bundle + '».')
+    }
+    throw error
+  }
 }
 
 function titleOf(value) {
@@ -91,7 +145,8 @@ function markMigrated(workspace) {
 }
 
 function openFolderBoard(workspace) {
-  if (workspace.registrationVersion !== 1) return createBoard(workspace.root, { createDirectory: false })
+  const options = { createDirectory: false, workspaceId: workspace.id }
+  if (workspace.registrationVersion !== 1) return createBoard(workspace.root, options)
   const localFile = join(workspace.root, stateFileName)
   const local = readLayout(localFile)
   let previous = null
@@ -101,7 +156,7 @@ function openFolderBoard(workspace) {
     if (local === null) throw error
     console.warn('Прежнюю раскладку не удалось прочитать. Открываем локальный канвас:', error.message)
   }
-  const board = createBoard(workspace.root, { initialState: previous ?? undefined, createDirectory: false })
+  const board = createBoard(workspace.root, { ...options, initialState: previous ?? undefined })
   if (previous !== null && (local ?? readLayout(localFile)) !== previous) {
     console.warn('В папке уже есть локальный канвас. Сохраняем его; прежняя раскладка остаётся в:', workspace.registration)
   }
@@ -288,7 +343,7 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
       registrationInfo: identity(registration), registrationVersion: 2, running: new Set() }
     try {
       writeFileSync(join(registration, projectMarker), registrationContents(workspace), { flag: 'wx', mode: 0o600 })
-      workspace.board = createBoard(path, { createDirectory: false })
+      workspace.board = createBoard(path, { createDirectory: false, workspaceId: id })
     } catch (error) {
       try { unlinkSync(join(registration, projectMarker)) } catch {}
       try { rmdirSync(registration) } catch {}
@@ -344,7 +399,7 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
       const id = randomUUID()
       try {
         const root = realpathSync(path)
-        const board = createBoard(root, { createDirectory: false })
+        const board = createBoard(root, { createDirectory: false, workspaceId: id })
         if (board.get().nodes.length) throw problem(409, 'Папка уже содержит карточки.')
         newBoard = board
         const workspace = { id, root, info: identity(root), board, running: new Set(), parentWorkspaceId }
@@ -383,23 +438,43 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
     const workspace = open(id, { createLegacy: false })
     const destination = workspace.board.getTrashFilePath(nodeId, expectedPath)
     if (privateRoots(workspace.root).some(root => within(root, destination))) {
-      throw problem(403, 'Этот файл нельзя удалить из Orbis.')
+      throw problem(403, 'Этот файл нельзя удалить из Orbiwise.')
     }
-    const info = lstatSync(destination)
-    trashPath(destination, path => {
-      // Other layouts may have been opened or migrated since the first check.
-      const current = lstatSync(path, { throwIfNoEntry: false })
-      if (!current?.isFile() || current.dev !== info.dev || current.ino !== info.ino || realpathSync(path) !== path) {
-        throw problem(409, 'Файл был перемещён или заменён. Обнови канвас.')
+    const checked = checkedFile(destination)
+    trashPath(destination, () => moveToTrash(checked()), true)
+  }
+
+  function trashChat(id, moveToTrash, nodeId, expected) {
+    const workspace = open(id, { createLegacy: false })
+    const { base, files, attachments } = workspace.board.getTrashChat(nodeId, expected)
+    const parents = [workspace]
+    const sources = [...files]
+    const excluded = privateRoots(workspace.root)
+    for (const file of sources) {
+      if (!within(base, file) || excluded.some(folder => within(folder, file))) {
+        throw problem(403, 'Этот файл чата нельзя удалить из Orbiwise.')
       }
-      moveToTrash(path)
-    }, true)
+    }
+    // Never use the archive exception to reach private data in a parent project.
+    for (const parent of boards.values()) {
+      if (parent !== workspace && !sources.some(file => within(parent.root, file))) continue
+      if (!within(parent.root, base) || (parent.root !== base && !relative(parent.root, base).split(sep).every(isProjectSegment))) {
+        throw problem(403, 'Файлы чата находятся в служебной папке.')
+      }
+      if (parent !== workspace) parents.push(parent)
+    }
+    const checked = sources.map(checkedFile)
+    changeLayouts(parents, parent => parent.board.forgetChatFiles(files, parent === workspace ? nodeId : null),
+      () => moveChatFiles(base, checked, moveToTrash))
+    if (attachments) {
+      try { rmdirSync(attachments) } catch { /* Keep directories with unrelated files. */ }
+    }
   }
 
   function trashPath(destination, moveToTrash, isFile) {
     const container = storage ?? canonicalDestination(workspaceDirectory)
     if (within(destination, root) || within(destination, container) || within(join(container, '.projects'), destination)) {
-      throw problem(403, isFile ? 'Этот файл нельзя удалить из Orbis.' : 'Эту папку нельзя удалить из Orbis.')
+      throw problem(403, isFile ? 'Этот файл нельзя удалить из Orbiwise.' : 'Эту папку нельзя удалить из Orbiwise.')
     }
     const ancestors = []
     const removed = []
@@ -408,24 +483,32 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
       else if (within(folder.root, destination)) ancestors.push(folder)
     }
     if (isFile && removed.length) throw problem(409, 'Файл заменил рабочую папку. Обнови канвас.')
-    if ([...ancestors, ...removed].some(folder => folder.running.size)) {
+    if (removed.some(folder => folder.running.size)) {
+      throw problem(409, 'Дождись завершения запросов Codex в затронутых папках.')
+    }
+    changeLayouts(ancestors, parent => isFile ? parent.board.forgetFile(destination) : parent.board.forgetFolder(destination),
+      () => moveToTrash(destination))
+    for (const folder of removed) boards.delete(folder.id)
+  }
+
+  function changeLayouts(ancestors, change, move) {
+    if (ancestors.some(folder => folder.running.size)) {
       throw problem(409, 'Дождись завершения запросов Codex в затронутых папках.')
     }
     const parents = ancestors.map(folder => open(folder.id))
     const restore = []
     try {
       for (const parent of parents) {
-        const undo = isFile ? parent.board.forgetFile(destination) : parent.board.forgetFolder(destination)
+        const undo = change(parent)
         if (undo) restore.push(undo)
       }
-      moveToTrash(destination)
+      move()
     } catch (error) {
       for (const undo of restore.reverse()) {
         try { undo() } catch (failure) { console.error('Не удалось восстановить раскладку папки:', failure.message) }
       }
       throw error
     }
-    for (const folder of removed) boards.delete(folder.id)
   }
 
   function privateRoots(folder) {
@@ -436,6 +519,6 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
   return {
     legacyRoot: root,
     rootFor: id => lookup(id, false).root,
-    list: () => Array.from(boards.values(), info), create, open, attach, trash, trashFile, addWorkspaceLink, privateRoots,
+    list: () => Array.from(boards.values(), info), create, open, attach, trash, trashFile, trashChat, addWorkspaceLink, privateRoots,
   }
 }

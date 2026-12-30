@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs'
 import { extname } from 'node:path'
+import { maxPresentationBytes, presentationExtension } from '../src/presentations.js'
 import { parseImageUploads } from './images.js'
 
 export const maxMarkdownBytes = 2 * 1024 * 1024
@@ -52,6 +53,39 @@ export function decodeMarkdown(bytes, { ignoreBOM = false } = {}) {
     // Markdown on the board uses UTF-8.
   }
   throw problem(415, 'Markdown-файл должен содержать текст в UTF-8.')
+}
+
+// Check the container and its format-specific markers without unpacking a
+// potentially large slide archive. The renderer handles document-level errors.
+const pptHeader = Buffer.from('d0cf11e0a1b11ae1', 'hex')
+const pptStream = Buffer.from('PowerPoint Document\0', 'utf16le')
+
+function matchesPresentation(extension, bytes) {
+  if (extension === '.pdf') {
+    return bytes.subarray(0, 5).toString('latin1') === '%PDF-' && bytes.subarray(-1024).includes('%%EOF')
+  }
+  if (extension === '.ppt') return bytes.subarray(0, 8).equals(pptHeader) && bytes.includes(pptStream)
+  if (bytes.subarray(0, 4).toString('latin1') !== 'PK\x03\x04' || !bytes.subarray(-65557).includes('PK\x05\x06')) return false
+  if (extension === '.pptx') return bytes.lastIndexOf('ppt/presentation.xml') >= 0 && bytes.lastIndexOf('[Content_Types].xml') >= 0
+  return extension === '.odp' && bytes.includes('application/vnd.oasis.opendocument.presentation') && bytes.lastIndexOf('content.xml') >= 0
+}
+
+export function presentationContent(extension, bytes) {
+  if (!Buffer.isBuffer(bytes) || !bytes.length) throw problem(400, 'Не удалось прочитать презентацию.')
+  if (bytes.length > maxPresentationBytes) throw problem(413, 'Презентация должна быть не больше 64 МБ.')
+  if (!matchesPresentation(extension, bytes)) throw problem(415, 'Проверь формат и содержимое презентации.')
+  return bytes
+}
+
+export function parsePresentationImport({ name, parentId, x, y, width, height }, bytes) {
+  if (typeof name !== 'string' || name.includes('/') || !isProjectSegment(name.trim()) || /[\x00-\x1f\x7f]/u.test(name)) {
+    throw problem(400, 'Некорректное имя презентации.')
+  }
+  const extension = presentationExtension(name)
+  if (!extension) throw problem(415, 'Выбери файл PPTX, PPT, ODP или PDF.')
+  const title = fileTitle(name, '')
+  if (!title) throw problem(400, 'Некорректное имя презентации.')
+  return { kind: 'file', title, extension, bytes: presentationContent(extension, bytes), parentId, x, y, width, height }
 }
 
 export function parseCanvasImport({ kind, name, data, parentId, x, y, width, height, color }) {

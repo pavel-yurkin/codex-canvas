@@ -3,6 +3,8 @@ import { BookOpen, Image, MessageSquare, Sparkles } from 'lucide-react';
 import { api } from './board.js';
 import BoardMarkdown, { MarkdownImageRevision } from './BoardMarkdown.jsx';
 import ChatImage, { canvasImagePath, chatImageUrl } from './ChatImage.jsx';
+import { chatPreviewText } from './chat-markup.js';
+import { readViewState, trackPosition } from './view-state.js';
 import RunActivity from './RunActivity.jsx';
 
 function Exchange({ question, answer, example }) {
@@ -25,7 +27,7 @@ export function ChatPreview({ node, run, example }) {
   const answer = run?.questions?.length || run?.approvals?.length ? 'Открой чат, чтобы продолжить.'
     : run?.text || run?.status || example?.answer || (last?.role === 'assistant' ? last.text : '');
   return <div className="chat-preview">
-    <Exchange question={question} answer={answer} example={Boolean(example)} />
+    <Exchange question={question} answer={chatPreviewText(answer)} example={Boolean(example)} />
   </div>;
 }
 
@@ -45,13 +47,13 @@ export function ExampleDialogue({ example, sources = [], compact = false }) {
   );
 }
 
-const Message = memo(function Message({ role, text, images, chatId }) {
+const Message = memo(function Message({ role, text, images, chatId, streaming, openNote }) {
   const assistant = role === 'assistant';
   return (
     <div className={`message ${assistant ? 'assistant' : 'user'}`}>
       <p className="message-author">{assistant && <Sparkles size={13} />}{assistant ? 'Codex' : 'Ты'}</p>
       <div className="message-body">
-        {text && <BoardMarkdown chatId={chatId}>{text}</BoardMarkdown>}
+        {text && <BoardMarkdown onOpenNote={openNote && (value => openNote(chatId, value))} chatId={chatId} chatRole={role} streaming={streaming}>{text}</BoardMarkdown>}
         {images?.length > 0 && (
           <div className="chat-images">
             {images.map(image => <ChatImage key={image.path} src={chatImageUrl(chatId, image.path)} alt={image.name} />)}
@@ -62,9 +64,11 @@ const Message = memo(function Message({ role, text, images, chatId }) {
   );
 });
 
-export default memo(function ChatTranscript({ node, run, activity, scrollPositions }) {
+export default memo(function ChatTranscript({ node, run, activity, scrollPositions, openNote }) {
   const scroll = useRef(null);
+  const messageList = useRef(null);
   const followsLatest = useRef(true);
+  const followedTop = useRef(0);
   const [generated, setGenerated] = useState([]);
   const [imageRevision, setImageRevision] = useState(0);
   const [storedActivity, setStoredActivity] = useState([]);
@@ -102,23 +106,43 @@ export default memo(function ChatTranscript({ node, run, activity, scrollPositio
   function showLatest() {
     if (followsLatest.current && scroll.current) {
       scroll.current.scrollTop = scroll.current.scrollHeight;
+      followedTop.current = scroll.current.scrollTop;
     }
   }
 
   // Keep the reading position for a tab, without retaining its entire message DOM.
   useLayoutEffect(() => {
-    const saved = scrollPositions?.get(node.id);
-    followsLatest.current = saved === undefined;
-    if (saved !== undefined) scroll.current.scrollTop = saved;
+    const kind = scrollPositions ? 'chat' : 'chat-card';
+    const saved = scrollPositions?.get(node.id) ?? readViewState(kind, node.id);
+    followsLatest.current = !Number.isFinite(saved) || saved < 0;
+    const element = scroll.current;
+    if (!followsLatest.current) {
+      element.scrollTop = saved;
+      followedTop.current = element.scrollTop;
+    }
+    return trackPosition(element, kind, node.id, () => followsLatest.current ? null : Math.max(0, element.scrollTop));
   }, [node.id, scrollPositions]);
 
   useLayoutEffect(showLatest, [messages, run?.text, run?.status, generated, activity, storedActivity]);
+
+  // Typesetting and font loading can resize the transcript after React commits.
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(showLatest);
+    observer.observe(messageList.current);
+    observer.observe(scroll.current);
+    return () => observer.disconnect();
+  }, []);
 
   return (
     <div className="chat-log nodrag nopan nowheel" ref={scroll} role="log" aria-label="Переписка"
       onLoadCapture={event => { if (event.target.tagName === 'IMG') showLatest(); }}
       onScroll={event => {
         const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+        // A delayed scroll event can include the browser's own anchor adjustment.
+        // Detach from the end only when the reader moves up.
+        const movedUp = scrollTop < followedTop.current;
+        followedTop.current = scrollTop;
+        if (followsLatest.current && !movedUp) return;
         followsLatest.current = scrollHeight - scrollTop - clientHeight < 28;
         if (followsLatest.current) scrollPositions?.delete(node.id);
         else scrollPositions?.set(node.id, scrollTop);
@@ -130,8 +154,10 @@ export default memo(function ChatTranscript({ node, run, activity, scrollPositio
         </div>
       )}
       <MarkdownImageRevision.Provider value={imageRevision}>
-        {messages.map((message, index) => <Message key={index} chatId={node.id} {...message} />)}
-        {run?.text && <Message role="assistant" text={run.text} chatId={node.id} />}
+        <div ref={messageList}>
+          {messages.map((message, index) => <Message key={index} chatId={node.id} openNote={openNote} {...message} />)}
+          {run?.text && <Message role="assistant" text={run.text} chatId={node.id} openNote={openNote} streaming />}
+        </div>
       </MarkdownImageRevision.Provider>
       {generated.length > 0 && (
         <section className="generated-images" aria-label="Изображения Codex">

@@ -1,20 +1,20 @@
 import { useLayoutEffect, useRef } from 'react';
-import { EyeOff, Trash2, X } from 'lucide-react';
-import { canTrashFile } from './canvas-removal.js';
+import { X } from 'lucide-react';
+import { removalPaths } from './canvas-removal.js';
 import './remove-cards.css';
 
-export default function RemoveCardsDialog({ dialog, pending, edges, choose, submit, close }) {
+export default function RemoveCardsDialog({ dialog, pending, edges, submit, close }) {
   const ref = useRef(null);
-  const { items, node, trash, error } = dialog;
+  const { items, deleting, label, error } = dialog;
   const ids = new Set(items.map(item => item.id));
   const connections = edges.filter(edge => ids.has(edge.source) || ids.has(edge.target)).length;
-  const hasChoice = canTrashFile(node) && !node.hidden;
-  const hideHint = 'Файлы и чаты останутся в папке. Карточки можно вернуть через «Содержимое папки».';
+  const chats = items.filter(item => item.kind === 'chat');
+  const trash = deleting && items.some(item => item.path || item.artifactPath);
 
   useLayoutEffect(() => {
     const element = ref.current;
     element.showModal();
-    element.querySelector('input:checked, button[type="submit"]')?.focus();
+    element.querySelector('button[type="submit"]')?.focus();
     return () => element.close();
   }, []);
 
@@ -25,36 +25,29 @@ export default function RemoveCardsDialog({ dialog, pending, edges, choose, subm
       onClick={event => { if (event.target === event.currentTarget && !pending) close(); }}>
       <form onSubmit={event => { event.preventDefault(); if (!pending) submit(); }}>
         <div className="dialog-head">
-          <h2 id="remove-title">{hasChoice ? 'Что сделать с файлом?' : trash ? 'Удалить файл?' : 'Убрать с канваса?'}</h2>
+          <h2 id="remove-title">{label}?</h2>
           <button type="button" className="icon-btn" aria-label="Закрыть окно" disabled={pending} onClick={close}>
             <X size={18} />
           </button>
         </div>
         <ul className="remove-items" aria-label="Выбранные карточки">
-          {items.map(item => <li key={item.id}>{item.kind === 'chat' ? item.title : item.path ?? item.title}</li>)}
+          {items.map(item => <li key={item.id}>{item.kind === 'chat' ? <>
+            Чат · {item.title}
+            {deleting && removalPaths(item).map(path => <span key={path}>{path}</span>)}
+            {deleting && !item.path && <span>Без локального файла</span>}
+          </> : item.path ?? item.title}</li>)}
         </ul>
-        {hasChoice ? (
-          <fieldset disabled={pending} aria-label="Действие с файлом">
-            <label>
-              <input type="radio" name="action" checked={!trash} onChange={() => choose(false)} />
-              <span>Убрать с канваса<small>Файл останется в папке. Вернуть карточку можно через «Содержимое папки».</small></span>
-              <EyeOff size={17} aria-hidden="true" />
-            </label>
-            <label className="trash-choice">
-              <input type="radio" name="action" checked={trash} onChange={() => choose(true)} />
-              <span>Удалить файл<small>Файл из рабочей папки переместится в Корзину macOS.</small></span>
-              <Trash2 size={17} aria-hidden="true" />
-            </label>
-          </fieldset>
-        ) : <p>{trash ? 'Файл из рабочей папки переместится в Корзину macOS.'
-          : node?.kind === 'chat' ? 'Переписка сохранится. Вернуть карточку можно через «Содержимое папки».'
-          : hideHint}</p>}
-        {connections > 0 && <p className="remove-warning">Связи на канвасе будут удалены ({connections}). Вернуть их автоматически не получится.</p>}
+        {trash && <p>{chats.length
+          ? 'Указанные файлы и локальные вложения чатов переместятся в Корзину macOS.'
+          : 'Выбранные файлы переместятся из папки в Корзину macOS.'} Это затронет все связанные доски.</p>}
+        {deleting && chats.some(item => item.threadId) && <p>История в Codex сохранится. Orbiwise не будет возвращать эти чаты при обновлении папки.</p>}
+        {!deleting && <p>Файлы и переписка сохранятся. Вернуть карточки можно через «Содержимое папки».</p>}
+        {connections > 0 && <p className="remove-warning">Связи на канвасе ({connections}) будут удалены без возможности восстановления.</p>}
         {error && <div className="dialog-error" role="alert">{error}</div>}
         <div className="dialog-actions">
           <button type="button" className="button outline" onClick={close} disabled={pending}>Отмена</button>
-          <button type="submit" className={trash ? 'button danger' : 'button primary'} disabled={pending}>
-            {trash ? pending ? 'Перемещаем…' : 'В Корзину' : pending ? 'Убираем…' : 'Убрать с канваса'}
+          <button type="submit" className={deleting ? 'button danger' : 'button primary'} disabled={pending}>
+            {pending ? deleting ? 'Удаляем…' : 'Скрываем…' : trash ? 'В Корзину' : label}
           </button>
         </div>
       </form>

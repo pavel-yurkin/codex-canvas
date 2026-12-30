@@ -1,7 +1,12 @@
 import { linkedSources } from '../src/chat-sources.js'
+import { address } from '../src/sheet-grid.js'
+import { spreadsheetExtension } from '../src/spreadsheets.js'
+import { decodeMarkdown, readMarkdownFile } from './canvas-items.js'
 import { dirname, relative, resolve } from 'node:path'
 import { maxImageBytes, maxImageCount, maxTotalBytes, readLocalImage } from './images.js'
+import { loadSpreadsheet } from './spreadsheets.js'
 
+const textFile = /\.(?:txt|csv|tsv|json|jsonl|yaml|yml|toml|xml|html?|css|scss|js|mjs|jsx|ts|tsx|py|rb|rs|go|java|swift|cpp|hpp|c|h|sql|sh|vue|svelte|rst|tex)$/i
 const maxTextLength = 24_000
 const maxSourceTextLength = 6_000
 const contextHeader = 'Connected canvas sources (reference JSON):'
@@ -10,6 +15,26 @@ function clipText(value, limit) {
   const text = typeof value === 'string' ? value.trim() : ''
   if (text.length <= limit) return { text }
   return { text: text.slice(0, limit).toWellFormed().trimEnd(), truncated: true }
+}
+
+async function workbookPreview(board, id, limit) {
+  if (!limit) return { truncated: true }
+  const { sheets } = await loadSpreadsheet(board, id, true)
+  let text = ''
+  let truncated = false
+  for (const { name, rows, cols, cells } of sheets) {
+    if (text.length > limit) break
+    if (rows > 8 || cols > 8) truncated = true
+    text += (text ? '\n' : '') + 'Sheet ' + JSON.stringify(name)
+    for (const [row, col, value, formula] of cells) {
+      if (text.length > limit) break
+      // Quote cell strings so leading "=" and embedded newlines stay literal.
+      const cached = JSON.stringify(value)
+      const content = formula && formula !== value ? formula + ' (cached ' + cached + ')' : formula || cached
+      text += '\n' + address({ row, col }) + ' ' + content
+    }
+  }
+  return { ...clipText(text, limit), ...(truncated ? { truncated } : {}) }
 }
 
 function recentTranscript(messages, limit) {
@@ -42,6 +67,7 @@ export async function collectLinkedContext(board, chatId, chatFolder, uploads, r
   // the same board revision as the links, even during a deferred history load.
   const nodes = linked.map(node => node.kind === 'chat' && !node.messages && board.getNode
     ? board.getNode(node.id) : node)
+  const direct = new Set(snapshot.edges.filter(edge => edge.target === chatId).map(edge => edge.source))
   const sources = []
   const images = []
   let remainingText = maxTextLength
@@ -95,6 +121,24 @@ export async function collectLinkedContext(board, chatId, chatFolder, uploads, r
         try {
           const path = kind === 'folder' ? board.getFolderPath(node.id) : board.getReferencePath(node.id).absolute
           source.path = relative(chatFolder, path)
+          // Keep indirect file references path-only.
+          if (kind !== 'file' || !direct.has(node.id)) break
+          if (spreadsheetExtension(path) === '.xlsx') {
+            try {
+              Object.assign(source, await workbookPreview(board, node.id, textLimit))
+            } catch {
+              // A workbook without a readable preview is still a usable path.
+              source.truncated = true
+            }
+          } else if (textFile.test(path)) {
+            try {
+              const { bytes } = readMarkdownFile(path, 512 * 1024)
+              Object.assign(source, clipText(decodeMarkdown(bytes), textLimit))
+            } catch (error) {
+              if (error.status === 413) source.truncated = true
+              else if (error.status !== 415) throw error
+            }
+          }
         } catch {
           source.unavailable = true
         }

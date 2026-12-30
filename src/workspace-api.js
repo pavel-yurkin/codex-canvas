@@ -1,11 +1,30 @@
 const validWorkspace = /^[a-z\d-]+$/i;
+const lastWorkspaceKey = 'orbiwise-last-workspace';
 
 export function workspaceFromSearch(search) {
   const id = new URLSearchParams(search).get('workspace');
   return id && validWorkspace.test(id) ? id : null;
 }
 
-export const workspaceId = workspaceFromSearch(globalThis.location?.search);
+export function lastWorkspace() {
+  try {
+    const id = localStorage.getItem(lastWorkspaceKey);
+    if (id && validWorkspace.test(id)) return id;
+  } catch { /* The picker still works without local storage. */ }
+  return null;
+}
+
+export function rememberWorkspace(id) {
+  try {
+    if (id && validWorkspace.test(id)) localStorage.setItem(lastWorkspaceKey, id);
+    else localStorage.removeItem(lastWorkspaceKey);
+  } catch { /* Keep the current folder open in this window. */ }
+}
+
+// Only the bare start URL can resume a session. Never silently substitute
+// another folder for an invalid link or an explicit request for the picker.
+const search = globalThis.location?.search;
+export const workspaceId = search ? workspaceFromSearch(search) : lastWorkspace();
 
 export function workspaceAPIPath(path) {
   if (!workspaceId) throw new Error('Сначала открой папку.');

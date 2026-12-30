@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef } from 'react';
-import { File, FileOutput, FileText, Folder, GitFork, Link2, LoaderCircle, LocateFixed, MessageSquare, StickyNote } from 'lucide-react';
-import ChatImage, { canvasImagePath } from './ChatImage.jsx';
+import { FileOutput, GitFork, LoaderCircle, LocateFixed, MessageSquare } from 'lucide-react';
+import ChatContext from './ChatContext.jsx';
 import ChatTranscript, { ChatPreview, ExampleDialogue } from './ChatTranscript.jsx';
 import MessageEditor from './MessageEditor.jsx';
 import RunApprovals from './RunApprovals.jsx';
@@ -20,33 +20,6 @@ export function useChatData(data) {
   const activity = chatActivity[id];
   const historyStatus = chatHistoryStatus[id];
   return useMemo(() => ({ ...data, run, activity, historyStatus }), [data, run, activity, historyStatus]);
-}
-
-const contextIcons = { frame: Folder, folder: Folder, file: File, chat: MessageSquare, markdown: FileText, sticky: StickyNote };
-
-function ChatContext({ sources }) {
-  if (!sources.length) return null;
-  return (
-    <details className="chat-context nodrag nopan">
-      <summary title="Содержимое входящих связей передаётся Codex с каждым новым сообщением">
-        <Link2 size={14} aria-hidden="true" /><strong>Контекст · {sources.length}</strong>
-        <span>{sources.map(source => source.title).join(', ')}</span>
-      </summary>
-      <ul className="nowheel">
-        {sources.map(source => {
-          const Icon = source.archived ? FileText : contextIcons[source.kind] ?? File;
-          return (
-            <li key={source.id} title={source.path}>
-              {source.kind === 'image'
-                ? <ChatImage src={canvasImagePath('nodes', source.id)} alt={source.title} />
-                : <Icon size={14} aria-hidden="true" />}
-              {source.title}
-            </li>
-          );
-        })}
-      </ul>
-    </details>
-  );
 }
 
 export function exampleForChat(node) {
@@ -118,10 +91,10 @@ export function ChatContent({ data, inline = false, autoFocus = true, scrollPosi
     </div>
   ) : (
     <div className="chat-content" inert={inline && data.placing || undefined} onClick={event => event.stopPropagation()}>
-      {expanded && !node.archived && <ChatContext sources={contextSources} />}
+      {expanded && !node.archived && <ChatContext data={data} />}
       {inline ? <ChatPreview node={node} run={run} example={example} /> : example
         ? <ExampleDialogue example={example} sources={contextSources} />
-        : <ChatTranscript node={node} run={run} activity={data.activity} scrollPositions={scrollPositions} />}
+        : <ChatTranscript openNote={data.openNote} node={node} run={run} activity={data.activity} scrollPositions={scrollPositions} />}
       {expanded && <RunApprovals requests={run?.approvals} decide={(id, decision) => decideApproval(node.id, id, decision)} />}
       {expanded && <RunQuestions requests={run?.questions}
         edit={(id, question, response) => data.editQuestion(node.id, id, question, response)}
@@ -158,8 +131,12 @@ export default function ChatTab({ data: card, focused, onLocate, scrollPositions
   const { node } = data;
   // Clicking anywhere inside an already visible split must not steal focus from its controls.
   const focusOnOpen = useRef(focused);
+  // A deferred transcript can arrive after the user moved to the other pane.
+  useEffect(() => {
+    if (!focused) focusOnOpen.current = false;
+  }, [focused]);
   return (
-    <section className="chat-tab" aria-label={`Чат Codex «${node.title}»`}>
+    <section className="chat-tab" data-chat-id={node.id} aria-label={`Чат Codex «${node.title}»`}>
       <header className="chat-tab-heading">
         <MessageSquare size={17} aria-hidden="true" />
         <h2 title={node.title}>{node.title}</h2>
@@ -172,7 +149,7 @@ export default function ChatTab({ data: card, focused, onLocate, scrollPositions
           <ChatRunActions data={data} />
         </div>
       </header>
-      <ChatContent data={data} autoFocus={focusOnOpen.current} scrollPositions={scrollPositions} />
+      <ChatContent data={data} autoFocus={focused && focusOnOpen.current} scrollPositions={scrollPositions} />
     </section>
   );
 }

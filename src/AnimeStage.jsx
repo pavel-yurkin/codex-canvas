@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef } from 'react';
-import { playDance } from './anime-dance.js';
+import { playDance, releaseDance } from './anime-dance.js';
 import movie from './anime-stage.mp4';
 import poster from './anime-stage.webp';
 import './anime-stage.css';
@@ -29,12 +29,7 @@ export default memo(function AnimeStage({ paused, footer }) {
 
   useEffect(() => {
     const video = player.current;
-    return () => {
-      if (video.src) {
-        URL.revokeObjectURL(video.src);
-        video.removeAttribute('src');
-      }
-    };
+    return () => releaseDance(video);
   }, []);
 
   useEffect(() => {
@@ -43,7 +38,8 @@ export default memo(function AnimeStage({ paused, footer }) {
 
   return (
     <div ref={stage} className="anime-stage">
-      <video ref={player} poster={poster} loop muted playsInline disablePictureInPicture tabIndex={-1} />
+      <video ref={player} poster={poster} preload="none" loop muted playsInline disablePictureInPicture
+        tabIndex={-1} onError={event => releaseDance(event.currentTarget)} />
     </div>
   );
 });

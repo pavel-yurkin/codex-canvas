@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>Orbiwise — умная картошка на орбите</title>
+  <defs>
+    <linearGradient id="space" x1="0.22" y1="0" x2="0.76" y2="1">
+      <stop stop-color="#272a52"/>
+      <stop offset="1" stop-color="#0b1026"/>
+    </linearGradient>
+    <linearGradient id="skin" x1="0.28" y1="0.06" x2="0.64" y2="0.97">
+      <stop stop-color="#ffe599"/>
+      <stop offset=".54" stop-color="#ffbf58"/>
+      <stop offset="1" stop-color="#df782f"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2=".92" y2=".35">
+      <stop stop-color="#5edae2"/>
+      <stop offset=".36" stop-color="#f0fffa"/>
+      <stop offset="1" stop-color="#79ffdc"/>
+    </linearGradient>
+  </defs>
+
+  <circle cx="128" cy="128" r="128" fill="url(#space)"/>
+  <circle cx="128" cy="128" r="126.5" stroke="#aeccff" stroke-opacity=".22" stroke-width="3" fill="none"/>
+  <g fill="#eafff8">
+    <path d="M56 37Q58 54 74 56Q58 58 56 75Q54 58 38 56Q54 54 56 37Z"/>
+    <circle cx="86" cy="28" r="3.3"/>
+    <circle cx="28" cy="110" r="3.8"/>
+    <circle cx="208" cy="180" r="3.4"/>
+  </g>
+  <path fill="#fff19e" d="M203 46Q205 57 216 59Q205 61 203 73Q201 61 190 59Q201 57 203 46Z"/>
+  <path d="M23 178C11 133 222 51 238 95" fill="none" stroke="#50c5d4" stroke-width="10"/>
+
+  <!-- The potato sits between the two arcs of the orbit. -->
+  <path d="M53 125C74 98 62 70 94 42C119 20 163 22 183 49C195 66 192 82 199 100C214 139 201 171 181 193C157 222 115 236 77 218C42 201 26 161 53 125Z" fill="url(#skin)"/>
+  <path d="M77 218C116 225 157 199 175 168C200 124 185 106 192 76C193 84 195 92 199 100C214 139 201 171 181 193C157 222 115 236 77 218Z" fill="#c36b28" fill-opacity=".52"/>
+  <path d="M95 54Q110 35 140 35Q115 40 104 56C99 62 91 61 95 54Z" fill="#fff1bc"/>
+  <g fill="#af6027">
+    <ellipse cx="124" cy="53" rx="6.8" ry="4.7" transform="rotate(-25 124 53)"/>
+    <circle cx="139" cy="44" r="3.3"/>
+    <ellipse cx="182" cy="72" rx="3" ry="5.6" transform="rotate(-20 182 72)"/>
+    <ellipse cx="54" cy="157" rx="4" ry="7" transform="rotate(18 54 157)"/>
+    <circle cx="64" cy="147" r="2.7"/>
+    <ellipse cx="120" cy="205" rx="7.5" ry="4.8" transform="rotate(-16 120 205)"/>
+    <circle cx="105" cy="212" r="3.1"/>
+    <circle cx="160" cy="185" r="4.2"/>
+  </g>
+
+  <!-- Round spectacles, a raised brow and an upward glance. -->
+  <g transform="rotate(-9 128 111)">
+    <g fill="#f88550">
+      <ellipse cx="78" cy="137" rx="13" ry="7.5"/>
+      <ellipse cx="179" cy="137" rx="13" ry="7.5"/>
+    </g>
+    <g stroke="#21182a" fill="none" stroke-width="6.5" stroke-linecap="round">
+      <path d="M86 70Q94 62 104 64M148 68Q158 60 169 66"/>
+      <path d="M115 142Q127 159 142 141" stroke-width="7.2"/>
+    </g>
+    <g stroke="#171629" stroke-width="10">
+      <path d="M117 109Q128 98 140 109M59 102L71 105M186 105L198 102" fill="none" stroke-linecap="round"/>
+      <circle cx="95" cy="108" r="27" fill="#fffae9"/>
+      <circle cx="162" cy="108" r="27" fill="#fffae9"/>
+    </g>
+    <g fill="#171629">
+      <ellipse cx="101" cy="106" rx="10" ry="13"/>
+      <ellipse cx="168" cy="106" rx="10" ry="13"/>
+    </g>
+    <g fill="#fff">
+      <circle cx="104" cy="102" r="3.5"/>
+      <circle cx="171" cy="102" r="3.5"/>
+    </g>
+  </g>
+
+  <path fill="none" stroke="#14132d" stroke-width="20" d="M23 178C36 230 254 139 238 95"/>
+  <path fill="none" stroke="url(#ring)" stroke-width="12" stroke-linecap="round" d="M23 178C36 230 254 139 238 95"/>
+</svg>

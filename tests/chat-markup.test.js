@@ -1,0 +1,101 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { chatPreviewText, hasChatVisualization, remarkChatMarkup } from '../src/chat-markup.js'
+
+function parse(source, assistant = true, streaming = false) {
+  const formulas = []
+  const previews = []
+  const html = renderToStaticMarkup(createElement(Markdown, {
+    remarkPlugins: [remarkGfm, [remarkChatMarkup, { source, assistant, chatId: 'test-chat', streaming }]],
+    components: {
+      'orbis-formula': ({ formula, display }) => {
+        formulas.push({ formula, display })
+        return 'math'
+      },
+      'orbis-visualization': ({ path, streaming, chatId }) => {
+        previews.push({ path, streaming, chatId })
+        return 'chart'
+      },
+    },
+  }, source))
+  return { formulas, previews, html }
+}
+
+const file = '/example/Графики/числа & пары_1.html'
+const marker = '\uE200visualize\uE202' + JSON.stringify({ path: file, mode: 'wide' }) + '\uE201'
+
+test('chat messages preserve TeX through Markdown escapes, emphasis and line breaks', () => {
+  const expression = String.raw`\mathrm{SD}(\bar X)=\frac{\sigma}{\sqrt n}.`
+  const { formulas, html } = parse(String.raw`🎲 **Вероятность** \(1/36\), среднее \(\mu\).
+
+\[
+${expression}
+\]
+
+- Выражение **\(x_1 + x_2\)** и [ссылка](https://example.org)
+`.replaceAll('\n', '\r\n'))
+  assert.deepEqual(formulas, [
+    { formula: '1/36', display: false }, { formula: '\\mu', display: false },
+    { formula: expression, display: true }, { formula: 'x_1 + x_2', display: false },
+  ])
+  assert.match(html, /<strong>math<\/strong>/)
+  assert.ok(html.includes('href="https://example.org"'))
+})
+
+test('formulas in tables and quotes keep Markdown structure and omit quote prefixes', () => {
+  const { formulas, html } = parse(String.raw`| Параметр | Значение |
+|---|---|
+| $n$ | \(\sigma\) |
+
+> $$
+> \frac{1}{n}
+> $$`)
+  assert.match(html, /<table>/)
+  assert.deepEqual(formulas, [
+    { formula: 'n', display: false }, { formula: '\\sigma', display: false },
+    { formula: '\\frac{1}{n}', display: true },
+  ])
+})
+
+test('code, prices, plain parentheses and unmatched delimiters stay plain', () => {
+  const sample = String.raw`\(\mu\) $x$ ` + marker
+  const { formulas, previews, html } = parse([
+    '`' + sample + '`', '', '```tex', sample, '```', '',
+    String.raw`Цена $10–$20, от $50 до $60. (n) и (1, 1). \\(literal\\) \(незакончено`,
+  ].join('\n'))
+  assert.deepEqual(formulas, [])
+  assert.deepEqual(previews, [])
+  assert.equal(html.split('visualize').length, 3)
+  assert.ok(html.includes('$10–$20'))
+})
+
+test('complete Codex visualizations retain the exact path only for assistant replies', () => {
+  const source = 'Текст\n' + marker + '\n\n### Продолжение'
+  const { html, previews } = parse(source)
+  assert.deepEqual(previews, [{ path: file, streaming: false, chatId: 'test-chat' }])
+  assert.equal(parse(source, true, true).previews[0].streaming, true)
+  assert.match(html, /<h3>Продолжение<\/h3>/)
+  assert.doesNotMatch(html, /example|visualize/)
+  assert.equal(chatPreviewText(marker), 'Визуализация · числа & пары_1.html')
+  assert.deepEqual(parse(source, false).previews, [])
+  assert.equal(hasChatVisualization(source, file), true)
+  assert.equal(hasChatVisualization(source, file.split('/').pop()), false)
+  assert.equal(hasChatVisualization('[' + file + '](' + file + ')', file), false)
+})
+
+test('streamed, malformed and non-HTML references cannot open a preview', () => {
+  const partial = marker.slice(0, -1)
+  const malformed = marker.replace('{', 'bad')
+  const invalid = marker.replace('html', 'md')
+  for (const source of [partial, malformed, invalid]) {
+    const { html, previews } = parse(source, true, source === partial)
+    assert.deepEqual(previews, [{ path: '', streaming: source === partial, chatId: 'test-chat' }])
+    assert.doesNotMatch(html + chatPreviewText(source), /example|visualize/)
+    assert.equal(hasChatVisualization(source, file), false)
+  }
+  assert.equal(hasChatVisualization(partial + '\n' + marker, file), true)
+})

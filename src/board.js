@@ -1,3 +1,5 @@
+import { presentationSize, presentationExtension, maxPresentationBytes } from './presentations.js';
+import { spreadsheetExtension, spreadsheetSize, maxSpreadsheetBytes } from './spreadsheets.js';
 import { workspaceAPIPath } from './workspace-api.js';
 
 export async function api(path, method = 'GET', body) {
@@ -26,12 +28,42 @@ function encodeFile(file) {
 }
 
 export function canvasFileKind(file) {
+  if (spreadsheetExtension(file.name)) return 'spreadsheet';
+  if (presentationExtension(file.name)) return 'presentation';
   if (/\.(?:md|markdown)$/i.test(file.name) || /^text\/(?:markdown|x-markdown)$/.test(file.type)) return 'markdown';
   if (/^image\/(?:png|jpeg|gif|webp|avif)$/.test(file.type) || /\.(?:png|jpe?g|gif|webp|avif)$/i.test(file.name)) return 'image';
   return null;
 }
 
+// Choose a distinct card title as well as a filename. The server still checks
+// the filesystem at write time, including files added since the last sync.
+export function nextMarkdownName(nodes, parent) {
+  const folder = parent?.path ? parent.path + '/' : '';
+  const names = new Set();
+  for (const node of nodes) {
+    for (const path of [node.path, node.artifactPath]) {
+      if (!path?.startsWith(folder) || path.lastIndexOf('/') !== folder.length - 1) continue;
+      names.add(path.slice(folder.length).toLowerCase().replace(/\.markdown$/, '.md'));
+    }
+  }
+  let name = 'Новая заметка.md';
+  for (let n = 2; names.has(name.toLowerCase()); n += 1) name = `Новая заметка ${n}.md`;
+  return name;
+}
+
 export async function importCanvasFile(file, kind, bounds) {
+  if (kind === 'presentation' || kind === 'spreadsheet') {
+    const limit = kind === 'presentation' ? maxPresentationBytes : maxSpreadsheetBytes;
+    if (file.size > limit) throw new Error(file.name + ' превышает ' + (limit / 1024 / 1024) + ' МБ.');
+    const query = new URLSearchParams({ name: file.name });
+    for (const [key, value] of Object.entries(bounds)) if (value != null) query.set(key, value);
+    const response = await fetch(workspaceAPIPath('/' + kind + 's?' + query), {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message || 'Не удалось импортировать файл.');
+    return data;
+  }
   const limit = kind === 'markdown' ? 2 : 8;
   if (file.size > limit * 1024 * 1024) {
     throw new Error(`${file.name} превышает ${limit} МБ.`);
@@ -119,8 +151,10 @@ export function showsChatComposer(node) {
 }
 
 export function dimensions(kind, parent) {
+  if (kind === 'spreadsheet') return spreadsheetSize;
+  if (kind === 'presentation') return presentationSize;
   if (kind === 'workspace') return { width: 300, height: 110 };
-  if (kind === 'chat') return { width: 254, height: 110 };
+  if (kind === 'chat') return { width: 310, height: 122 };
   if (kind === 'sticky') return { width: 224, height: 174 };
   if (kind === 'markdown') return { width: 320, height: 248 };
   if (kind === 'image') return { width: 320, height: 220 };
@@ -129,6 +163,19 @@ export function dimensions(kind, parent) {
     width: Math.min(344, Math.max(270, parent.width - 44)),
     height: Math.min(244, Math.max(184, parent.height - 98)),
   };
+}
+
+// Sidebar actions have no pointer position on the canvas. Start a new row
+// below visible root cards, independent of coordinates inside nested frames.
+export function placeAtRoot(nodes) {
+  let left = Infinity;
+  let bottom = -Infinity;
+  for (const node of nodes) {
+    if (node.parentId || node.hidden) continue;
+    left = Math.min(left, node.x);
+    bottom = Math.max(bottom, node.y + node.height);
+  }
+  return left === Infinity ? { x: 120, y: 120 } : { x: left, y: bottom + 22 };
 }
 
 export function placeInFrame(kind, parent, nodes) {

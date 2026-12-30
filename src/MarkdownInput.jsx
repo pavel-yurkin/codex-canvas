@@ -8,6 +8,7 @@ import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view
 import { GFM } from '@lezer/markdown';
 import { liveMarkdown } from './live-markdown.js';
 import { insertTable } from './markdown-tables.js';
+import { readViewState, trackPosition } from './view-state.js';
 import { wikiMarkdown } from './wiki-markdown-syntax.js';
 
 const displayMode = new Compartment();
@@ -131,6 +132,22 @@ function createState(source, session, id, preview, shortcuts) {
   });
 }
 
+// Anchor to a visible text position, not CodeMirror's estimated total height.
+// Wrapped lines and the split pane width can change between sessions.
+function editorPosition(view) {
+  if (view.scrollDOM.scrollTop <= 0) return null;
+  const { top, left, width } = view.scrollDOM.getBoundingClientRect();
+  const anchor = view.posAtCoords({ x: left + width / 2, y: top + 8 }, false);
+  const coords = view.coordsAtPos(anchor);
+  return coords ? { anchor, margin: coords.top - top } : null;
+}
+
+function restorePosition(id, length) {
+  const saved = readViewState('markdown', id);
+  if (!Number.isSafeInteger(saved?.anchor) || saved.anchor < 0 || !Number.isFinite(saved.margin)) return;
+  return EditorView.scrollIntoView(Math.min(saved.anchor, length), { y: 'start', yMargin: saved.margin });
+}
+
 export default function MarkdownInput({ id, chat, session, raw, readOnly, formats, transform, onChange, noteLinks, ref }) {
   const parent = useRef(null);
   const activeView = useRef(null);
@@ -157,13 +174,16 @@ export default function MarkdownInput({ id, chat, session, raw, readOnly, format
   }, [session, onChange, noteLinks]);
 
   useLayoutEffect(() => {
+    const state = session.state ?? createState(session.markdown, session, id, preview, shortcuts);
     const view = new EditorView({
-      state: session.state ?? createState(session.markdown, session, id, preview, shortcuts),
+      state,
       parent: parent.current,
-      scrollTo: session.scroll,
+      scrollTo: session.scroll ?? restorePosition(id, state.doc.length),
     });
+    const stopTracking = trackPosition(view.scrollDOM, 'markdown', id, () => editorPosition(view));
     activeView.current = view;
     return () => {
+      stopTracking();
       session.state = view.state;
       session.scroll = view.scrollSnapshot();
       activeView.current = null;

@@ -1,0 +1,107 @@
+.chat-shortcuts {
+  grid-area: shortcuts;
+  justify-self: center;
+  display: grid;
+  width: 414px;
+  max-width: 100%;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) 30px;
+  align-items: center;
+  gap: 3px;
+  padding: 5px;
+  border-radius: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-lg);
+}
+.chat-shortcut {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  min-width: 0;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--raised);
+  color: var(--content);
+}
+.chat-shortcut > span { display: flex; align-items: center; gap: 5px; color: var(--accent-text); }
+.chat-shortcut kbd, .shortcut-row kbd {
+  background: var(--panel);
+  color: var(--accent-text);
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  font: 650 11px/1.1 var(--mono);
+  padding: 2px 4px;
+}
+.chat-shortcut strong {
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 10px;
+  font-weight: 630;
+  line-height: 1.25;
+}
+.chat-shortcut[data-empty="true"] {
+  background: transparent;
+  color: var(--quiet);
+  border: 1px dashed var(--line-strong);
+}
+.chat-shortcut[data-empty="true"] span { color: inherit; }
+.chat-shortcut:hover { background: var(--hover); border-color: var(--line-active); color: var(--ink); }
+.chat-shortcut:focus-visible { outline-offset: -2px; }
+@container canvas (max-width: 455px) {
+  .chat-shortcut strong { font-size: 9px; }
+  .chat-shortcuts { padding: 4px; gap: 2px; }
+}
+@container canvas (max-width: 375px) {
+  .chat-shortcut svg { display: none; }
+  .chat-shortcut strong { white-space: normal; overflow-wrap: anywhere; max-height: 2.5em; }
+}
+
+.shortcut-settings.name-dialog {
+  width: min(736px, 100% - 28px);
+  max-height: calc(100dvh - 36px);
+  padding: 0;
+  color: var(--ink);
+  overflow-y: auto;
+}
+.shortcut-settings::backdrop { background: #030805ae; backdrop-filter: blur(2px); }
+.shortcut-settings form { padding: 20px; }
+.shortcut-settings .dialog-head { margin: 0; }
+.shortcut-settings p { margin: 6px 0 16px; max-width: 68ch; line-height: 1.5; font-size: 12.5px; }
+.shortcut-row {
+  display: grid;
+  grid-template-columns: 61px minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.shortcut-head { color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.shortcut-row kbd { justify-self: start; font-size: 13px; padding: 5px 8px; background: var(--accent-wash); }
+.shortcut-row select {
+  min-width: 0;
+  font-family: inherit;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.shortcut-row select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.shortcut-empty { color: var(--quiet); font-size: 12px; }
+.shortcut-empty, .shortcut-chat { grid-column: span 2; }
+.shortcut-settings .dialog-actions > :first-child { margin-right: auto; }
+@media (max-width: 700px) {
+  .shortcut-settings form { padding: 14px; }
+  .shortcut-settings .shortcut-head { display: none; }
+  .shortcut-row { grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }
+  .shortcut-row select { padding: 8px 4px; }
+  .shortcut-row select:first-of-type, .shortcut-chat { grid-column: 2 / -1; }
+  .shortcut-row [data-slot-model] { grid-column: 2; }
+  .shortcut-empty { display: none; }
+  .shortcut-settings .dialog-actions .button { padding: 7px; }
+  .shortcut-settings .dialog-actions svg { display: none; }
+}

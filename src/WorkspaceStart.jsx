@@ -4,6 +4,7 @@ import ThemeSwitcher, { useAppearance } from './ThemeSwitcher.jsx';
 import ThemeScene from './ThemeScene.jsx';
 import { useFolderActions } from './useFolderActions.jsx';
 import { workspaceCatalog, workspacePageURL } from './workspace-api.js';
+import { setFolderHidden } from './workspace-menu.js';
 import './workspace-start.css';
 
 function FolderArt() {
@@ -29,9 +30,14 @@ function FolderArt() {
   );
 }
 
+function openWorkspace(id) {
+  setFolderHidden(id, false);
+  window.location.replace(workspacePageURL(id));
+}
+
 async function openFolder(input) {
   const { workspace } = await workspaceCatalog(input);
-  window.location.replace(workspacePageURL(workspace.id));
+  openWorkspace(workspace.id);
 }
 
 export default function WorkspaceStart({ workspaces = [], error }) {
@@ -57,7 +63,7 @@ export default function WorkspaceStart({ workspaces = [], error }) {
             <FolderArt />
             <h1 id="start-title">{title ?? 'Выбери рабочую папку'}</h1>
             {form ?? <>
-              <p className="start-description">Её файлы, заметки и чаты Codex появятся на канвасе.</p>
+              <p className="start-description">Рисуй на канвасе, связывай заметки и обсуждай файлы с Codex.</p>
               {error && <div className="start-error" role="alert">
                 {error} <button type="button" onClick={() => window.location.reload()}>Повторить</button>
               </div>}
@@ -83,7 +89,7 @@ export default function WorkspaceStart({ workspaces = [], error }) {
                   {folders.map(folder => (
                     <li key={folder.id}>
                       <button type="button" disabled={creating} title={folder.root}
-                        onClick={() => window.location.replace(workspacePageURL(folder.id))}>
+                        onClick={() => openWorkspace(folder.id)}>
                         <Folder size={17} />
                         <span>{folder.title}</span>
                         <ChevronRight size={15} />

@@ -1,36 +1,26 @@
-// A manual pause keeps the current frame and URL until the stage unmounts.
+// Reset native loading on unmount or a media error, leaving the poster intact.
+export function releaseDance(video) {
+  if (!video.src) return;
+  video.removeAttribute('src');
+  video.load();
+}
+
 export function playDance(video, movie) {
   const page = video.ownerDocument;
-  const controller = new AbortController();
-  const { signal } = controller;
-  let loading = false;
 
-  async function sync() {
+  function sync() {
     if (page.hidden) return video.pause();
-    if (loading) return;
-    try {
-      if (!video.src) {
-        loading = true;
-        // The local server sends whole files. Using a typed blob allows
-        // WebKit to seek and loop without requesting HTTP byte ranges.
-        const response = await fetch(movie, { signal });
-        if (!response.ok) return;
-        const clip = await response.blob();
-        if (signal.aborted) return;
-        video.src = URL.createObjectURL(clip.slice(0, clip.size, 'video/mp4'));
-      }
-      if (!page.hidden) await video.play();
-    } catch {
-      // Aborted loads and blocked playback leave the still frame visible.
-    } finally {
-      loading = false;
-    }
+    // Only attach the URL on first play. Pauses preserve the current frame.
+    if (!video.src) video.src = movie;
+    video.play().catch(() => {
+      // Autoplay may be blocked or a pause may interrupt pending playback.
+    });
   }
 
-  page.addEventListener('visibilitychange', sync, { signal });
+  page.addEventListener('visibilitychange', sync);
   sync();
   return () => {
-    controller.abort();
+    page.removeEventListener('visibilitychange', sync);
     video.pause();
   };
 }

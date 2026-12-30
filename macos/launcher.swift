@@ -2,8 +2,8 @@ import AppKit
 import Foundation
 import WebKit
 
-private let serverURL = URL(string: "http://127.0.0.1:4321/")!
-private let serviceLabel = "local.codex-canvas.server"
+private let serverURL = URL(string: "http://127.0.0.1:4322/")!
+private let serviceLabel = "local.orbiwise.server"
 
 private struct LauncherError: LocalizedError {
     let errorDescription: String?
@@ -19,7 +19,7 @@ private struct Workspace {
 
     init() throws {
         guard let projectPath = Bundle.main.object(forInfoDictionaryKey: "CanvasProjectPath") as? String else {
-            throw LauncherError("Переустанови запускатель из папки проекта Orbis.")
+            throw LauncherError("Переустанови запускатель из папки проекта Orbiwise.")
         }
         let project = URL(fileURLWithPath: projectPath, isDirectory: true)
         let vaultPath = Bundle.main.object(forInfoDictionaryKey: "CanvasVaultPath") as? String
@@ -60,23 +60,13 @@ private func probeServer(_ workspace: Workspace) async -> ServerState {
         let (health, status) = try await request("api/health")
         if status == 200,
            let payload = try? JSONSerialization.jsonObject(with: health) as? [String: String],
-           payload["app"] == "codex-canvas",
-           payload["root"] == workspace.canonicalVaultPath {
+           payload["app"] == "orbiwise",
+           let root = payload["root"], root.hasPrefix("/"),
+           URL(fileURLWithPath: root, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL.path == workspace.canonicalVaultPath {
             let (_, pageStatus) = try await request("", method: "HEAD")
             return pageStatus == 200 ? .ready : .occupied
         }
 
-        // Reuse a matching server started manually with a build from before /api/health.
-        if status == 404 {
-            let (board, boardStatus) = try await request("api/board")
-            if boardStatus == 200,
-               let payload = try? JSONSerialization.jsonObject(with: board) as? [String: Any],
-               payload["root"] as? String == workspace.canonicalVaultPath,
-               payload["nodes"] is [Any], payload["edges"] is [Any],
-               let (_, pageStatus) = try? await request("", method: "HEAD"), pageStatus == 200 {
-                return .ready
-            }
-        }
         return .occupied
     } catch let error as URLError where error.code == .cannotConnectToHost || error.code == .networkConnectionLost {
         return .offline
@@ -116,9 +106,8 @@ private func startServer(_ workspace: Workspace) throws -> URL {
         : fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/ChatGPT.app", isDirectory: true)
     let node = try runtime("node", from: app, relativePath: "Contents/Resources/node", override: "CanvasNodePath")
     let codex = try runtime("codex", from: app, relativePath: "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex", override: "CanvasCodexPath")
-    // Keep existing service metadata and logs in place across the Orbis rename.
-    let support = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Codex Canvas", isDirectory: true)
-    let logs = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Codex Canvas", isDirectory: true)
+    let support = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Orbiwise", isDirectory: true)
+    let logs = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Orbiwise", isDirectory: true)
     try fm.createDirectory(at: support, withIntermediateDirectories: true)
     try fm.createDirectory(at: logs, withIntermediateDirectories: true)
     let log = logs.appendingPathComponent("server.log")
@@ -131,7 +120,7 @@ private func startServer(_ workspace: Workspace) throws -> URL {
         "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin",
     ].joined(separator: ":")
     var environment = [
-        "PORT": "4321", "CANVAS_VAULT_DIR": workspace.vault.path,
+        "PORT": "4322", "CANVAS_VAULT_DIR": workspace.vault.path,
         "CANVAS_CODEX_BIN": codex, "PATH": path,
     ]
     if let codexHome = Bundle.main.object(forInfoDictionaryKey: "CanvasCodexHome") as? String {
@@ -153,7 +142,7 @@ private func startServer(_ workspace: Workspace) throws -> URL {
         // The server was unreachable before setup. A reinstalled launcher may have a new workspace.
         if previousData != jobData {
             guard try launchctl(["bootout", service]) == 0 else {
-                throw LauncherError("Не удалось обновить настройки службы Orbis.")
+                throw LauncherError("Не удалось обновить настройки службы Orbiwise.")
             }
         }
     }
@@ -161,7 +150,7 @@ private func startServer(_ workspace: Workspace) throws -> URL {
         try jobData.write(to: plist, options: .atomic)
         let bootstrap = try launchctl(["bootstrap", domain, plist.path])
         guard try bootstrap == 0 || launchctl(["print", service]) == 0 else {
-            throw LauncherError("macOS не смогла подключить службу Orbis. Журнал: \(log.path)")
+            throw LauncherError("macOS не смогла подключить службу Orbiwise. Журнал: \(log.path)")
         }
     }
     guard try launchctl(["kickstart", service]) == 0 else {
@@ -174,7 +163,7 @@ private func readyServer() async throws -> (url: URL, started: Bool) {
     let workspace = try Workspace()
     switch await probeServer(workspace) {
     case .ready: return (serverURL, false)
-    case .occupied: throw LauncherError("Адрес 127.0.0.1:4321 занят другим сервером или другой доской.")
+    case .occupied: throw LauncherError("Адрес 127.0.0.1:4322 занят другим сервером или другой доской.")
     case .offline: break
     }
 
@@ -182,7 +171,7 @@ private func readyServer() async throws -> (url: URL, started: Bool) {
     for _ in 0..<32 {
         switch await probeServer(workspace) {
         case .ready: return (serverURL, true)
-        case .occupied: throw LauncherError("Адрес 127.0.0.1:4321 занят другим сервером или другой доской.")
+        case .occupied: throw LauncherError("Адрес 127.0.0.1:4322 занят другим сервером или другой доской.")
         case .offline:
             try await Task.sleep(nanoseconds: 250_000_000)
         }
@@ -235,7 +224,7 @@ final class CanvasLauncher: NSObject, NSApplicationDelegate, NSWindowDelegate, N
             return menu
         }
 
-        addMenu("Orbis").addItem(withTitle: "Завершить Orbis",
+        addMenu("Orbiwise").addItem(withTitle: "Завершить Orbiwise",
             action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let edit = addMenu("Правка")
         edit.addItem(withTitle: "Отменить", action: Selector(("undo:")), keyEquivalent: "z")
@@ -307,7 +296,9 @@ final class CanvasLauncher: NSObject, NSApplicationDelegate, NSWindowDelegate, N
     }
 
     private func makeWebView(configuration: WKWebViewConfiguration? = nil) -> WKWebView {
-        let webView = WKWebView(frame: .zero, configuration: configuration ?? WKWebViewConfiguration())
+        let options = configuration ?? WKWebViewConfiguration()
+        options.preferences.isElementFullscreenEnabled = true
+        let webView = WKWebView(frame: .zero, configuration: options)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.underPageBackgroundColor = canvasBackground
@@ -330,7 +321,7 @@ final class CanvasLauncher: NSObject, NSApplicationDelegate, NSWindowDelegate, N
     private func openCanvas() {
         if canvasWindow == nil {
             let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 900)
-            let window = makeWindow(title: "Orbis",
+            let window = makeWindow(title: "Orbiwise",
                 size: NSSize(width: min(1320, screen.width - 80), height: min(860, screen.height - 70)))
             window.minSize = NSSize(width: 460, height: 400)
             window.setFrameAutosaveName("CanvasWindow")
@@ -403,7 +394,7 @@ final class CanvasLauncher: NSObject, NSApplicationDelegate, NSWindowDelegate, N
 
     private func loadCanvas(reloadExistingPage: Bool) {
         guard loadTask == nil, let canvasWindow else { return }
-        if canvasView?.url == nil { setStatus("Открываю Orbis…", in: canvasWindow) }
+        if canvasView?.url == nil { setStatus("Открываю Orbiwise…", in: canvasWindow) }
         loadTask = Task {
             defer { loadTask = nil }
             do {
@@ -507,7 +498,7 @@ final class CanvasLauncher: NSObject, NSApplicationDelegate, NSWindowDelegate, N
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard action.navigationType == .linkActivated, let url = action.request.url else { return nil }
         if isCanvasURL(url) {
-            let preview = makeWindow(title: "Просмотр · Orbis", size: NSSize(width: 880, height: 660))
+            let preview = makeWindow(title: "Просмотр · Orbiwise", size: NSSize(width: 880, height: 660))
             let previewView = makeWebView(configuration: configuration)
             preview.contentView = previewView
             previews.append(preview)

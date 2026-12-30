@@ -1,12 +1,78 @@
-# Orbis
+<img src="docs/images/orbiwise.png" alt="" align="right" width="82">
 
-A local visual workspace for Codex chats and Markdown notes. Work directly on the canvas or open [chats and notes in tabs](#tabs-and-split-panes) to compare them side by side.
+# Orbiwise
 
-[Run locally](#run-locally) · [Open a folder](#open-a-folder) · [Canvas shortcuts](#canvas-shortcuts) · [Fork a chat](#fork-a-chat) · [Remove a card or file](#remove-a-card-or-file) · [Tab shortcuts](#tab-shortcuts) · [Tables](#tables) · [Try the analytics example](#analytics-example)
+Orbiwise is a local visual workspace for Markdown notes, Codex chats, XLSX workbooks and presentations. Draw on the canvas, connect files to a conversation, or keep the board open beside the document you’re editing. The interface is in Russian and includes seven themes.
+
+[Run locally](#run-locally) · [macOS app](#macos-app) · [Open a folder](#open-a-folder) · [Canvas shortcuts](#canvas-shortcuts) · [Quick chats](#quick-chats) · [Spreadsheets](#spreadsheets) · [Present slides](#present-slides) · [Chat context](#connect-sources-to-a-chat) · [Remove a card or file](#remove-a-card-or-file) · [Tab shortcuts](#tab-shortcuts) · [Markdown tables](#tables)
+
+![A weekend hike board with Markdown files, two sticky notes and a chat with three sources](docs/images/canvas.png)
+
+## Run locally
+
+Install **Node.js 24+** and **pnpm**. To get a copy, sign in with a GitHub account that has access to the repository.
+
+```sh
+git clone https://github.com/pavel-yurkin/orbiwise.git
+cd orbiwise
+```
+
+Run these commands from the project root.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+pnpm start
+```
+
+Open [http://127.0.0.1:4322](http://127.0.0.1:4322) in your browser. Keep the terminal running while you work. The server listens on the local machine. You can draw, organize files and edit Markdown without a Codex account.
+
+| Feature | What you need |
+| --- | --- |
+| [Codex chats](#chat-controls) and conversation history | A signed-in Codex CLI. Set `CANVAS_CODEX_BIN` if `codex` is outside your executable search path. |
+| [XLSX preview and editing](#spreadsheets) | Python 3.9+ with its standard library. |
+| [PDF slides](#present-slides) | Poppler with `pdfinfo` and `pdftoppm`. |
+| [PowerPoint and OpenDocument slides](#present-slides) | Poppler and LibreOffice with `soffice`. |
+| Native folder picker, Finder and Trash | macOS. On other systems, enter an absolute folder path and manage files in your file manager. |
+
+**Try it in a fresh folder.** Choose **Новая папка**, enter a name, create the folder and click **Создать пример** on the empty board. The example creates two Markdown files, two sticky notes and a chat about a weekend hike. Open **Контекст** to inspect the chat’s sources. The example sends nothing to Codex until you submit a message. For a longer walkthrough, try the [analytics example](#analytics-example).
+
+**Working with existing files.** Opening a folder edits files in place. Orbiwise saves [board metadata](#local-files) inside the folder. By default, new folders created in Orbiwise live in `canvas-workspace-boards/` inside this checkout. Back them up before moving or deleting the project.
+
+### macOS app
+
+On macOS 13 or later, install Xcode Command Line Tools. After `pnpm build`, run these commands from the project root to open Orbiwise in its own window.
+
+```sh
+./macos/install-launcher.sh
+open "$HOME/Applications/Orbiwise.app"
+```
+
+The installer builds a launcher that points to this checkout. Keep the checkout in place. To install beside the source files instead, run `ORBIWISE_APP_DIR="$PWD" ./macos/install-launcher.sh`.
+
+The app reuses an Orbiwise server at `127.0.0.1:4322` when its [legacy folder](#configuration-and-older-folders) matches. Otherwise, if the port is free, the app starts a user LaunchAgent. Starting that service requires both Node.js and the Codex CLI. The launcher checks the ChatGPT app and standard Homebrew and system locations. If your terminal finds both executables but the launcher cannot, pass their paths to the installer.
+
+```sh
+CANVAS_NODE_BIN="$(command -v node)" CANVAS_CODEX_BIN="$(command -v codex)" ./macos/install-launcher.sh
+```
+
+The service logs to `~/Library/Logs/Orbiwise/server.log` and can keep running after you quit Orbiwise. To update the project, finish any active requests, save your work and quit the app. Run `pnpm install --frozen-lockfile` and `pnpm build` in the updated checkout. Rerun the installer if the launcher or its settings changed.
+
+- **Interface changes** appear after a reload with `⌘R`.
+- **Server changes** require a restart. For the running LaunchAgent, use `launchctl kickstart -k "gui/$(id -u)/local.orbiwise.server"`. For a manually started server, stop the process and run `pnpm start` again.
+- **Changed executable or folder paths** take effect when the launcher starts its service again. If the previous LaunchAgent is still loaded, quit the app, run `launchctl bootout "gui/$(id -u)/local.orbiwise.server"` and reopen Orbiwise.
+
+Orbiwise uses the app identifier `local.orbiwise.launcher` and service `local.orbiwise.server`. It can run alongside Orbis. Both applications use the same layout file when you choose the same directory. To avoid competing writes, edit a given folder in only one app at a time.
+
+### Development and tests
+
+For hot reload, keep `pnpm start` running on port 4322 and run `pnpm dev` in a second terminal. Open [http://127.0.0.1:5174](http://127.0.0.1:5174). Vite proxies `/api` to the server.
+
+Run `pnpm test` with `python3` on your executable search path. Tests use temporary folders and simulate Codex requests and Trash operations. Run `pnpm test:browser` after building with Chrome, Python, Poppler, LibreOffice and the `zip` command installed. See [Verification](docs/verification.md) for individual checks, isolated test folders and benchmarks.
 
 ## Open a folder
 
-Orbis opens on a folder picker. A canvas appears when you choose a folder. The interface is in Russian.
+The first launch opens a folder picker. On subsequent launches Orbiwise reopens the last folder you used, with its tabs, split panes and canvas camera in place. If that folder is unavailable, choose another folder in the picker.
 
 | Start screen | What happens |
 | --- | --- |
@@ -15,13 +81,17 @@ Orbis opens on a folder picker. A canvas appears when you choose a folder. The i
 | **Мои папки** | Reopens a folder and restores its tabs and panes. |
 | **Пример аналитики** | Creates a separate [analytics workspace](#analytics-example) with sample files, linked chats, and a child board. |
 
-Use the folder name in the top bar to switch workspaces. **Закрыть папку** returns to the picker and keeps the folder, layout, and drafts. Wait for running Codex requests to finish before switching or closing a folder.
+Use the folder name in the top bar to switch workspaces. **Закрыть папку** returns to the picker and keeps the folder, layout and drafts. The next launch will show the picker until you open a folder again. Save or discard pending XLSX edits and wait for running Codex requests to finish before switching or closing a folder.
+
+To hide a folder from the switcher, click **…** beside its name and choose **Убрать из списка**. This only changes the menu in the current app or browser profile. The open folder stays open, and its files, chats and child workspaces remain available.
+
+Choose **Скрытые папки** in the switcher and click a folder to restore it without leaving the current workspace. Reopening it from **Мои папки** or the folder picker also puts it back in the menu.
 
 The sidebar lists files, subfolders, and Codex chats. Click the refresh button next to **Содержимое папки** to discover new items. In narrow panes, use the folder panel button at the top left of the canvas to open the sidebar.
 
-## Canvases and chats
+Right-click empty space in the sidebar and choose **Создать папку**, even when the list is empty. The new folder goes in the workspace root under **Содержимое папки**, or inside the folder shown under **В этой папке**. To create a subfolder directly, right-click a folder row and choose **Создать подпапку**. Enter a name and press Enter. Orbiwise creates the directory on disk and adds a frame to the canvas.
 
-![A product launch canvas with nested folders, Markdown cards, sticky notes, and a Codex chat card](docs/images/canvas.png)
+## Canvases and chats
 
 - Open a folder to work with its canvas, file tree, tabs, and graph. Nested frames map to subfolders.
 - Chat with Codex in a card or a full tab. Choose a model and reasoning level, attach images, and work from the card's folder.
@@ -36,31 +106,117 @@ The sidebar lists files, subfolders, and Codex chats. Click the refresh button n
 | Shift-click | Add a card to the selection or remove it. Drag the selection to move it. |
 | `H` or hold Space | Use the hand tool or pan temporarily. |
 | `2`, `3`, `4` | Choose Astra Ultra, Sol Ultra, or Sol High, then click to place the chat. |
+| `⌘1` to `⌘4` | [Open a quick chat](#quick-chats) in a tab. Click the corresponding button at the bottom of the canvas for the same action. |
+| `⌘,` | Configure the four quick chat buttons for this folder. |
+| `P` | [Draw](#draw-on-the-board) on the canvas. |
+| `N` | Place a Markdown file. |
+| `C` | Place a Codex chat. |
+| `G` | Open the [relationship graph](#relationship-graph). |
 | `5` | Choose the sticky note tool, then click to place the note. |
 | `L` | Connect two cards by clicking the source and then the destination. |
 | `M` | Show or hide the minimap. |
-| Delete or Backspace (`⌫`) | [Remove selected cards](#remove-a-card-or-file) or disconnect the selected arrow. |
+| Delete or Backspace (`⌫`) | [Delete selected files and chats](#remove-a-card-or-file) after confirmation, or disconnect the selected arrow. |
 | Escape | Cancel the current tool or dismiss a dialog. |
 
-The zoom controls offer mouse and trackpad navigation and a button to fit the board in the pane. Drag a selected card's corner or edge to resize it. Orbis saves the new size. Chat cards at least 320 × 240 show the latest exchange and a composer once their history loads. Double-click a chat or click its composer to expand it in place.
+The zoom controls offer mouse and trackpad navigation and a button to fit the board in the pane. Drag a selected card's corner or edge to resize it. Orbiwise saves the new size. Chat cards at least 320 × 240 show the latest exchange and a composer once their history loads. Double-click a chat or click its composer to expand it in place.
+
+### Draw on the board
+
+Press `P` or choose **Рисовать**. Pick a color and width, then drag to draw. To remove a drawing, press `E` while the drawing toolbar is active and drag across the strokes. Hold Space to pan and press Escape to return to the cursor. Strokes stay in board coordinates when you move a card.
+
+![Drawing tools on a board with linked notes and a chat](docs/images/drawing.png)
+
+| While drawing | Action |
+| --- | --- |
+| `B` / `I` | Pen / highlighter |
+| `R` / `O` | Rectangle / ellipse. Hold Shift for a square or circle. |
+| `D` / `A` | Line / arrow. Hold Shift to snap to 45° increments. |
+| `E` | Erase entire strokes. |
+| `[` / `]` | Decrease / increase width. |
+| `⌘Z` / `⌘Shift+Z` | Undo / redo drawing gestures. On Windows and Linux use Ctrl in place of ⌘. |
+
+Use **Связь** for arrows that follow cards and create links. Arrows drawn with the drawing tools stay on the drawing layer.
+
+### Connect files
+
+Drag from any side of a card onto another card, or press `L` and click the two cards in sequence. Double-click a connector to edit its label. Select the connector and press Delete to disconnect it.
+
+- Between two notes, Orbiwise appends a relative Markdown link to the source file. The destination shows the source in **Обратные ссылки**. A note connected to an image or another regular file also gets a relative link.
+- Connecting a note and a chat in either direction adds the note to the chat's **Контекст** and puts a link to the chat in the note. These `?workspace=…&node=…` links open inside Orbiwise. The conversation history stays intact.
+- Follow a link in the card preview with a click. In the editor, use ⌘-click or Ctrl-click. Open **Граф** to explore both manual connections and links typed into notes.
+- Renaming or moving a file in Orbiwise updates links it created. Disconnecting the last arrow for that link removes its unchanged, standalone line. Orbiwise preserves handwritten links, edited lines and note text when you hide a card. Check paths yourself after moves in other apps.
 
 ### Add files and organize cards
 
 Choose **Папка** and click the canvas to create a subfolder. Click inside an existing frame to nest it. A folder frame shows files from the same directory tree. Use **Доска** for a [separate workspace](#nested-boards) with its own canvas.
 
-Opening a folder uses its original files. Importing creates a **copy** in the open folder or the frame where you drop it. Drag in UTF-8 `.md` or `.markdown` files up to 2 MiB each, or use **Markdown** in the toolbar. Drop or paste PNG, JPEG, GIF, WebP, or AVIF images up to 8 MiB each. Use the image card's header button to open a larger preview. Sticky notes save to Markdown 300 ms after you stop typing or when you leave the text box.
+Choose **Markdown** and click the canvas to create an empty `Новая заметка.md` at that point. Click inside a folder frame to save the note there. Orbiwise numbers additional notes in the same folder. Double-click the card to start writing. Press Escape before placing a note to cancel.
+
+Opening a folder uses its original files. Importing creates a **copy**. Drag UTF-8 `.md` or `.markdown` files up to 2 MiB each onto the canvas or into a frame. To use the file picker, choose **Markdown** and click **Импорт…** in the hint, or Shift-click **Markdown**.
+
+Drop or paste PNG, JPEG, GIF, WebP, or AVIF images up to 8 MiB each. Use the image card's header button to open a larger preview. Sticky notes save to Markdown 300 ms after you stop typing or when you leave the text box.
 
 Select or right-click a card, folder heading, or connection to open its color palette. Shift-click several cards to color them together. Choose one of six swatches or click the rainbow ring (**Свой цвет**) to use the system picker or enter a six-digit HEX code. Confirm a custom color with Enter or the checkmark. The crossed circle (**По умолчанию**) clears the assigned color.
 
-Orbis saves colors in the board layout and includes them in `.canvas` exports. They also appear on the minimap and in the relationship graph. Coloring a folder leaves its contents unchanged.
+Orbiwise saves colors in the board layout and includes them in `.canvas` exports. They also appear on the minimap and in the relationship graph. Coloring a folder leaves its contents unchanged.
+
+### Spreadsheets
+
+The grid editor supports local **.xlsx** files only. For a workbook stored online, export an XLSX copy first. Edits stay in the local copy.
+
+Choose **Таблица** in the bottom toolbar. **Новая XLSX** creates a workbook in the current folder. **Открыть файл** imports a copy. Drag an XLSX file into a folder frame to import it there. To edit an existing workbook in place, open the folder that contains it. Double-click its card or use **Открыть рядом с канвасом** to work in a split pane.
+
+![A local sales workbook with four revenue cells selected and their sum and mean shown below](docs/images/spreadsheet-xlsx.png)
+
+Click a cell and type to replace its contents. Double-click or press `F2` to edit. Press `Enter` to move down, `Tab` to move right or `Escape` to cancel the current edit. Use the formula bar for longer values and formulas, and enter an address such as `B12` or `A2:C30` in the address box to jump to a range. Drag or Shift-click to select cells. Copy and paste tab-separated blocks, check the selection count, sum and mean, or switch worksheets along the bottom.
+
+- **Save** with **Сохранить XLSX**, `⌘S` or `Ctrl+S`. Edits stay with the tab when you switch panes. Save before closing the tab, switching folders or sending a linked chat a question about the new values.
+- **Undo or discard edits** with the undo and redo buttons before saving, or choose **Обновить таблицу** to read the file again. If the file changed on disk, Orbiwise blocks the save. Copy your pending values elsewhere before confirming a reload.
+- **Formulas** appear as text or a previously cached result. Orbiwise requests recalculation when the workbook opens in Excel. Cached results can be stale until then. Start a value with an apostrophe to enter text literally. Orbiwise edits cell contents. Use Excel for formatting, worksheet structure, charts, protected ranges and merged cells.
+- **Limits** include 32 MiB per file, 100,000 populated cells per workbook, 32,767 characters per cell and 5,000 cells per copy, paste or save. Large or complex workbooks can hit additional size and processing limits.
+
+**Ask about a workbook.** Save the file, connect its card directly to a chat and check **Контекст**. Orbiwise includes a sample of saved cells from `A1:H8` on each sheet. For a question about the full dataset, ask Codex to read the workbook at the linked path and name the sheet, range and calculation you need. For the example above, try “Sum revenue in I2:I17 by channel and compare the last two weeks.”
+
+### Present slides
+
+Open a folder with **PPTX, PPT, ODP or PDF** files to see a presentation card for each file. To import a copy (up to 64 MiB per file), choose **Импортировать презентацию** at the top of the folder sidebar or drag a file onto the canvas. Drop it inside a folder frame to save the copy there.
+
+![PowerPoint presentation connected to a Markdown outline on the canvas](docs/images/presentation-canvas.png)
+
+Use the arrows on a card to preview slides. Double-click the preview or click **На весь экран** in its header to present the current slide. The controls fade away when the pointer is still. Move the pointer to bring them back.
+
+- Press **←** or **→** to go back or forward. **Home** and **End** jump to the first and last slides. Click the left third of the screen to go back, or click further right to advance.
+- Open **Лента слайдов** to choose a nearby slide. Press **Esc** to end the show. The canvas and tab keep showing the selected slide.
+- Choose **Открыть в отдельной вкладке** or right-click and choose **Открыть рядом с канвасом** to keep your notes or chat in another pane. Press **F** in the focused slide viewer to enter or leave full screen.
+
+![Full-screen presentation with the thumbnail strip visible](docs/images/presentation-viewer.png)
+
+The viewer renders static slides locally. It leaves the original file unchanged. Use the source application for editing, transitions, animations and video. If fonts or layout differ, try exporting to PDF first. After editing a file externally, use **Обновить содержимое папки** or reopen the show. A Markdown connection gives you a clickable link to the presentation. Connecting a chat supplies the file path. The automatic context does not include slide text or images.
+
+See [Run locally](#run-locally) for the required tools. The server checks its executable search path, standard macOS installation locations and the local Codex runtime. A host that restricts native fullscreen still shows slides across the app window.
+
+### Quick chats
+
+Click one of the four buttons beside the canvas tools or use its shortcut from any tab. The first call creates a chat card in the workspace root and opens its tab. Later calls return to the same conversation, including after a restart. No message is sent until you submit it.
+
+| Shortcut | Initial model | Reasoning effort |
+| --- | --- | --- |
+| `⌘1` | GPT-6.3 Astra | Ultra |
+| `⌘2` | GPT-6.2 Sol | Ultra |
+| `⌘3` | GPT-6.2 Sol | Normal (`medium`) |
+| `⌘4` | Unassigned | Opens settings |
+
+Use the gear beside the buttons, right-click a button or press `⌘,`. **Создать и привязать** creates a conversation on first use. Choose **Чат из папки** to link an existing conversation, **Всегда новый** to start a fresh chat on each press or **Не назначено** to clear a button. **Сбросить** restores the initial choices. Click **Сохранить** to apply changes. Reassigning a button keeps the earlier chat and its files.
+
+Bindings are saved per folder in this app or browser profile. Model and reasoning options depend on the signed-in Codex account. If a preset is unavailable, choose a model from the list in settings. On keyboards without Command or when a browser reserves a shortcut, use the buttons on the canvas.
+
+![Quick chat settings with three model presets and one unassigned button](docs/images/chat-shortcuts-settings.png)
 
 ### Fork a chat
 
 To try a different follow-up, wait for the current reply to finish and click **Разветвить** in the chat header. On a card or in a narrow pane, look for the fork icon with the tooltip **Разветвить чат**. For an archived chat, choose **Вернуть в работу** first.
 
-Orbis places a new card near the original in the same folder. From a tab, it also opens the copy in the adjacent pane. If both panes are already open, the other pane keeps its existing tabs.
-
-![The original chat on the left still has its draft. The copy on the right continues with a different question.](docs/images/chat-fork.png)
+Orbiwise places a new card near the original in the same folder. From a tab, it also opens the copy in the adjacent pane. If both panes are already open, the other pane keeps its existing tabs.
 
 The copy has a separate Codex thread with the conversation through the last message. It starts with the same model settings, its own transcript and copies of sent attachments. Unsent text and pending attachments stay in the original. Forking an empty chat creates a second empty card without starting a Codex session.
 
@@ -68,76 +224,95 @@ The copy has a separate Codex thread with the conversation through the last mess
 
 ### Chat controls
 
+Under **Настройки запуска** → **Режим работы**, choose **Планирование** for a read-only turn. The default **Выполнение** mode allows Codex to change files in its working folder. Review [linked sources](#connect-sources-to-a-chat) before sending a message.
+
 Use the model picker beside **Отправить** in a card or tab to change the model for that chat. Wide composers also show reasoning effort. On narrower cards, open **Настройки запуска** in the expanded chat to change it.
 
 Click the lightning bolt (**Ускорение**) to toggle [Fast mode](https://developers.openai.com/codex/speed/). For models that also offer **Ultrafast**, the bolt opens a menu with **Обычная скорость** (standard), **Fast** (one filled bolt), and **Ultrafast** (two filled bolts). The Codex model catalog determines which speeds are available. Switching to a model that lacks the selected speed resets it to standard. Speed and reasoning effort are independent. Faster modes can use more of your allowance.
 
+### Formulas and charts in replies
+
+Chat cards and tabs render inline math such as `\(\sigma\)` and display math such as `\[\frac{\sigma}{\sqrt n}\]`. Dollar delimiters also work. Code spans and code blocks keep the original text. Orbiwise loads KaTeX locally when a formula first appears.
+
+When Codex includes a visualization, wait for the reply to finish and click **Открыть визуализацию**. Orbiwise opens the current HTML file in an isolated viewer. Close it with **×** or Escape. Opening the transcript alone does not run the file.
+
+The viewer supports self-contained UTF-8 HTML files up to 2 MiB inside the workspace. Relative paths start in the chat's working folder. External scripts and network requests are blocked, so charts that require an online library may be incomplete.
+
 ### Connect sources to a chat
 
-Drag a connection handle from a source to a chat, or press `L` and click the source followed by the chat. Open **Контекст** to review incoming sources. When you send a message, Orbis reads the saved sources again. For a multi-step analysis, wait for the upstream chats to finish and send the next prompt yourself.
+Right-click one or more cards and choose **Обсудить с Codex**. From the Markdown editor, choose **Обсудить** to put a new chat beside the note. Orbiwise connects the selected sources automatically.
 
-| Source | What Orbis sends |
+For an existing chat, draw a connection or choose **Добавить контекст** in the chat to search by name or path. Open **Контекст** to review, navigate to or disconnect sources. When you send a message, Orbiwise reads the saved sources again. For a multi-step analysis, wait for the upstream chats to finish and send the next prompt yourself.
+
+| Source | What Orbiwise sends |
 | --- | --- |
 | Markdown note, sticky note, or archived chat | Saved text or the archived summary |
 | Chat | Recent messages |
 | Image | An image attachment within the remaining upload allowance |
-| Folder frame created in Orbis | Visible child cards, including cards in nested frames |
-| Folder discovered during sync or another file type | A path relative to the chat's working folder |
+| Folder frame created in Orbiwise | Visible child cards, including cards in nested frames |
+| Directly connected XLSX | Path and a preview of saved cells A1–H8 from each worksheet, including formulas, within the text budget |
+| Directly connected UTF-8 text, data or source file in a supported format, up to 512 KiB | Text and path. Examples include TXT, CSV, JSON, Python, TypeScript, Rust and C++. |
+| Folder discovered during sync, larger file or other file type | A path relative to the chat's working folder |
 
-Orbis reads direct connections first, then expands linked frames. It skips hidden cards and links to other boards. Automatic context includes up to 12 sources, 6,000 characters per source, and 24,000 characters in total. Direct uploads and linked images share a limit of five images, 8 MiB per image, and 15 MiB combined. Removing an arrow stops future updates through that connection. Earlier turns remain in the Codex thread.
+Orbiwise reads direct connections first, then expands linked frames. It skips hidden cards and links to other boards. Automatic context includes up to 12 sources, 6,000 characters per source, and 24,000 characters in total. Direct uploads and linked images share a limit of five images, 8 MiB per image, and 15 MiB combined. Removing an arrow stops future updates through that connection. Earlier turns remain in the Codex thread.
 
 ### Remove a card or file
 
-Select a card and press **Delete** or **Backspace** (`⌫` on Mac). You can also click the trash icon next to the color palette or right-click a card. While editing text, these keys only edit the text.
+Select a file or chat and press **Delete** or **Backspace** (`⌫` on Mac), or click the trash icon next to the color palette. **В Корзину** moves the listed files out of the working folder and into the macOS Trash. Review the paths in the dialog before confirming. Press Escape to cancel. While editing text, these keys only edit the text.
 
 | Goal | Steps | Result |
 | --- | --- | --- |
-| Remove a card from this board | Leave **Убрать с канваса** selected and press Enter. Shift-click several cards first to remove them together. | The files and chats stay in the folder. The cards stay hidden after refresh and leave the graph, exports, and linked frame context. |
-| Restore a card | Click the crossed-out eye beside it in **Содержимое папки**, or right-click and choose **Вернуть на канвас**. | Orbis restores the position, size, and color. Redraw any removed connections. |
-| Move a file to the macOS Trash | Select one visible file, press Delete, press ↓ to choose **Удалить файл**, then Enter to confirm **В Корзину**. Press Escape to cancel. | The actual file moves to the Trash. This affects every registered canvas that uses it. |
+| Delete one or more files or chats | Shift-click to select multiple cards, then press Delete and confirm **В Корзину**. | Orbiwise removes the files from all registered boards that use them. A chat includes its transcript, local sent attachments and any archived summary. |
+| Delete a chat without a local file | Select the chat, press Delete and confirm **Удалить чат**. | Orbiwise removes the card without downloading its history. |
+| Hide a card and keep the file | Right-click and choose **Скрыть с канваса…**, then confirm. | Files stay in the folder. Hidden cards leave the graph, exports and linked frame context. |
+| Restore a card | Click the crossed-out eye beside it in **Содержимое папки**, or right-click and choose **Вернуть на канвас**. | Orbiwise restores the position, size, and color. Redraw any removed connections. |
 
-**In the folder tree**, Delete and Backspace act on the focused item. If the file is already hidden, the dialog goes straight to the Trash confirmation. Press Escape to cancel or use the crossed-out eye to restore the card.
+**In the folder tree**, Delete and Backspace act on the focused file or chat, including hidden items. On systems without macOS Trash, use **Скрыть с канваса…** to keep a card off the board or remove the file in your file manager and refresh the folder.
 
-File deletion is available for individual files, images, Markdown notes, and sticky notes. Orbis saves pending Markdown edits first. Resolve save conflicts and wait for active requests in affected folders to finish. Hiding a chat or archived summary preserves the conversation and any open tab.
+Deleting a chat closes its tabs. Its session stays in Codex. Orbiwise remembers the deleted session ID in this workspace and skips it during folder sync. Forks remain independent. Hiding a chat or archived summary preserves the conversation and any open tab.
+
+File deletion covers spreadsheets, presentations, images, Markdown notes, sticky notes and other documents. Orbiwise saves pending Markdown edits before removal. Save or discard pending XLSX edits, resolve any save conflicts, copy unsent chat drafts elsewhere and wait for active requests in affected folders to finish. If a move fails, the dialog lists the remaining items for retry.
 
 **Folders and board links have separate actions.** Removing a [board link](#nested-boards) leaves its destination intact. Confirming **Удалить папку…** on a folder frame moves the directory and all its contents to the macOS Trash. To remove an arrow alone, select it and press Delete or Backspace.
 
 ## Tabs and split panes
 
-Select a chat in the folder tree or click **Во вкладке** in its card header. Narrow cards show only the tab icon. You can also Cmd/Ctrl-click a chat or Markdown card to open its tab. Double-click a chat card to expand it in place. In a chat tab, **На канвас** takes you back to the card. If the card is hidden, **Вернуть на канвас** restores it.
+Select a chat in the folder tree or click **Во вкладке** in its card header. Narrow cards show only the tab icon. You can also Cmd/Ctrl-click a chat, Markdown, spreadsheet or presentation card to open its tab. Double-click a chat card to expand it in place. In a chat tab, **На канвас** takes you back to the card. If the card is hidden, **Вернуть на канвас** restores it.
 
 The card and tab share one Codex thread, message draft, attachments, settings, and linked sources. You can switch tabs or close the chat tab while Codex works. The reply continues and the card stays on the canvas. Wait for the reply to finish before switching workspaces.
 
 | Task | How to do it |
 | --- | --- |
-| Find a chat or note | Click **+** in the pane where you want it, then search by title. Choosing a tab from the other pane moves it here. |
+| Find a chat, note, workbook or presentation | Click **+** in the pane where you want it, then search by title. Choosing a tab from the other pane moves it here. |
 | Start a chat | Choose **+** → **Новый чат**. Its card appears at the root of the workspace. To start in a subfolder, place a chat card inside its frame. |
 | Continue a conversation in two panes | [Fork the chat](#fork-a-chat) from its tab. Send a different follow-up in each pane. |
-| Work beside the canvas | Right-click a chat or Markdown card and choose **Открыть рядом с канвасом**, or drag its tab to the right edge of the workspace. |
+| Work beside the canvas | Right-click a chat, Markdown, spreadsheet or presentation card and choose **Открыть рядом с канвасом**, or drag its tab to the right edge of the workspace. |
 | Arrange two panes | Drag tabs within or between panes. Drag the divider to resize, double-click it for equal widths, or select **Объединить панели** to return to one pane. |
 | Protect a tab | Right-click it and choose **Закрепить вкладку**. Click the pin to unpin it before closing. The canvas tab always stays open. |
 | Close or restore tabs | Middle-click to close a tab. Right-click a tab to close others, close tabs to its right, or choose **Открыть закрытую вкладку**. If a Markdown file can't be saved, you'll be prompted before it closes. |
 
-Each workspace remembers tab order, active tabs, pins, the divider position, and up to 20 recently closed tabs. The browser and macOS app keep separate layouts. Switching folders preserves chat drafts and unsent images. Reloading the page in the same browser tab keeps the draft text, but you need to reattach unsent images. Wait for **Сохранено** on edited notes before reloading.
+Each workspace remembers tab order, active tabs, pins, the focused pane, the divider position and up to 20 recently closed tabs. It also restores the canvas position and zoom, expanded chat card, folder panel, minimap, drawing tools and graph view. Each graph layout has its own camera. Use **Показать всю доску** or **Показать весь граф** to bring all cards back into view.
+
+Notes and chats reopen near the last reading position. Workbooks remember the worksheet and active cell. Presentations remember the slide. A restored slideshow fills the window if the system requires a new gesture to enter native fullscreen. One-time actions such as creating or deleting cards are never resumed.
+
+The browser and macOS app each keep their own session. Draft messages, unsent images and chat settings stay in local IndexedDB across restarts. Restoring a chat never sends a message. If persistent storage is blocked, the app can only keep what the current session allows. Wait for **Сохранено** on edited notes before quitting.
 
 ### Tab shortcuts
 
-The macOS app lists these commands in **Вкладки**. Orbis also accepts Ctrl in place of ⌘. Browsers may reserve these shortcuts for browser tabs.
+The macOS app lists these commands in **Вкладки**. Orbiwise also accepts Ctrl in place of ⌘. Browsers may reserve these shortcuts for browser tabs.
 
 | macOS | Action |
 | --- | --- |
-| `⌘T` | Find a chat or note, or start a chat |
+| `⌘T` | Search chats, notes, workbooks and presentations, or start a chat |
 | `⌘W` | Close the active unpinned tab |
 | `⇧⌘T` | Reopen the last closed tab |
 | `⇧⌘[` / `⇧⌘]` | Switch to the previous or next tab |
 
-Use `Ctrl+Tab` or `Ctrl+Shift+Tab` to cycle through both panes. `⌘1` through `⌘9` or `Ctrl+1` through `Ctrl+9` select tabs by position, starting in the left pane.
+Use `Ctrl+Tab` or `Ctrl+Shift+Tab` to cycle through both panes. `Ctrl+1` through `Ctrl+9` select tabs by position, starting in the left pane. `⌘5` through `⌘9` also select tabs. The first four Command shortcuts open [quick chats](#quick-chats).
 
-With the tab strip focused, use `←` / `→` to navigate, `Home` / `End` to jump to the first or last tab in that pane, and `Alt+Shift+←` / `Alt+Shift+→` to reorder. Press `Shift+F10` to open the tab menu or `Delete` to close an unpinned chat or note.
+With the tab strip focused, use `←` / `→` to navigate, `Home` / `End` to jump to the first or last tab in that pane, and `Alt+Shift+←` / `Alt+Shift+→` to reorder. Press `Shift+F10` to open the tab menu or `Delete` to close an unpinned document or chat.
 
 ## Analytics example
-
-![Two independent analyses feed a release decision alongside the source data and worked report](docs/images/analytics.png)
 
 Choose **Пример аналитики** on the start screen or in the folder switcher to create a separate workspace with fictional checkout data, a change log, three chats, and a worked report. Each chat shows a sample exchange and its [linked image](docs/analytics-assets.md). The sample disappears when you send a message and stays out of the transcript and downstream analysis.
 
@@ -159,19 +334,17 @@ Each child has its own folder, layout, and chats. Its files stay out of the pare
 
 Open **Разбор Android** in the analytics example to compare the two app versions within each acquisition channel. This child board contains additional fictional data, its own chat, and a checklist.
 
-![Android checkout analysis with its own data, mockup, and chat](docs/images/analytics-android.png)
-
 ## Markdown and links
 
-![A Markdown note with backlinks open beside the canvas](docs/images/markdown.png)
+![A Markdown note beside a Codex chat with connected sources](docs/images/markdown.png)
 
 Markdown cards use the first nonempty top-level H1 as their title, falling back to the file title. Hover over the heading to see the file title. Below 55% zoom, unselected cards show only their titles. Select a card for a preview at any zoom, or zoom in to read the visible cards. Resize a card to reveal more text.
 
 Double-click a note to edit it with live formatting. Type `[[` to find and link another note. **Обратные ссылки** lists the files that reference the current note.
 
-In the editor, **⌘-click on macOS** or **Ctrl-click on Windows and Linux** opens a link, including inside a table. Click the underlined label. Note links open in Orbis, and web links open in your browser. A plain click places the cursor and reveals the Markdown so you can edit the label or address.
+In the editor, **⌘-click on macOS** or **Ctrl-click on Windows and Linux** opens a link, including inside a table. Click the underlined label. Note links open in Orbiwise, and web links open in your browser. A plain click places the cursor and reveals the Markdown so you can edit the label or address.
 
-Markdown notes and archived chat summaries save automatically 750 ms after you stop typing. Use `⌘S` or `Ctrl+S` to save immediately. Closing a tab or switching workspaces also triggers a save. Before sending a chat message, Orbis saves pending edits to linked notes so Codex receives the latest text.
+Markdown notes and archived chat summaries save automatically 750 ms after you stop typing. Use `⌘S` or `Ctrl+S` to save immediately. Closing a tab or switching workspaces also triggers a save. Before sending a chat message, Orbiwise saves pending edits to linked notes so Codex receives the latest text.
 
 If another editor changed the file, autosave pauses and preserves your draft. Copy any edits you want to keep before choosing **Загрузить с диска** to reload the external version. A chat that needs an unsaved source waits for you to resolve the conflict and send again.
 
@@ -191,7 +364,7 @@ Use **Разметка** to edit the Markdown directly, including column separat
 
 ## Relationship graph
 
-![A connection graph grouping product launch notes by folder](docs/images/graph.png)
+![The hike notes, chat and sticky notes in the graph](docs/images/graph.png)
 
 Choose **Граф** in the bottom toolbar to see both connections drawn on the canvas and links between Markdown notes. Click a node to highlight its connections or double-click to open the corresponding card. With **По папкам** enabled, click a folder heading to highlight its cards. Click the background to clear the highlight.
 
@@ -199,61 +372,39 @@ Drag nodes or folder groups to arrange the graph. The graph remembers positions 
 
 ### Export to Obsidian
 
-Choose **Экспорт .canvas** in the top bar and save the file in the workspace folder to keep relative paths valid. The JSON Canvas file includes visible cards, folder groups, manual connections, and assigned colors. It references files on disk. Keep the referenced files alongside it when moving the board. Sticky notes export as text, board links use local Orbis URLs, and chats whose history has yet to load export as title cards. Open a chat before exporting to include its transcript reference.
-
-## Run locally
-
-Install Node.js 24+ and pnpm. Sign in to the Codex CLI for chat history and live conversations. You can open folders and edit notes in the browser even if the CLI is unavailable.
-
-```sh
-pnpm install --frozen-lockfile
-pnpm build
-pnpm start
-```
-
-Open [127.0.0.1:4321](http://127.0.0.1:4321) and [choose a folder](#open-a-folder). For hot reload, leave the server on port 4321 and run `pnpm dev` in another terminal. Vite proxies `/api` to that server.
-
-Run `pnpm test` to check the HTTP API, folder sync, card removal, exports, chat forks and context, Markdown tables, autosave, tabs, and graph routing. Tests use temporary folders and simulate Codex requests and Trash operations. See [Verification](docs/verification.md) for isolated server checks, browser tests and reproducible benchmarks.
-
-### macOS app
-
-On macOS 13+, install Xcode Command Line Tools. After building, run `./macos/install-launcher.sh` and open **Orbis** from `~/Applications`. Keep the project directory in place. The app reuses an Orbis server on port 4321 if its legacy folder matches. To start its own server, the launcher needs both Node.js and the Codex CLI. If it cannot find them, set the [executable paths](#configuration-and-older-folders) when running the installer.
-
-To update, let requests finish, save your work and quit Orbis. Run `pnpm install --frozen-lockfile` and `pnpm build` in the updated checkout. Rerun the installer if the launcher or its settings changed.
-
-Server changes such as chat forking require a server restart. Reloading the window with `⌘R` only refreshes the interface. If the app's LaunchAgent is running, restart it with `launchctl kickstart -k "gui/$(id -u)/local.codex-canvas.server"` before reopening Orbis. For a manually started server, stop the old process and run `pnpm start` again.
-
-The installer preserves existing launcher settings and the WebKit data store. When migrating the original Codex Canvas launcher for this checkout, it backs up the old app under `~/Library/Application Support/Codex Canvas/LauncherBackup.*/`.
+Choose **Экспорт .canvas** in the top bar and save the file in the workspace folder to keep relative paths valid. The JSON Canvas file includes visible cards, folder groups, manual connections, and assigned colors. It references files on disk. Keep the referenced files alongside it when moving the board. Sticky notes export as text, board links use local Orbiwise URLs, and chats whose history has yet to load export as title cards. Open a chat before exporting to include its transcript reference. Freehand drawings and shapes stay in `.orbiwise-drawing.json`. Back up that file with the workspace to keep your drawings. The JSON Canvas export omits the drawing layer.
 
 ## Local files
 
-A workspace is a folder with its own canvas. A direct link such as `/?workspace=<id>` opens a registered folder. Opening the root URL shows the folder picker without creating a default board.
+A workspace is a folder with its own canvas. A direct link such as `/?workspace=<id>` takes precedence over the remembered folder. The root URL resumes the last available session without creating a default board. Use [the folder picker](http://127.0.0.1:4322/?picker) to choose a different folder.
 
 | Location | Contents |
 | --- | --- |
-| `.codex-canvas.json` in each opened folder | Card metadata and positions, connections, colors, hidden cards, sticky note text, and loaded chat messages |
-| `canvas-workspace-boards/` | Folders created by Orbis, each with a `.codex-canvas-workspace.json` identity marker |
+| `.codex-canvas.json` in each opened folder | Card metadata and positions, connections, colors, hidden cards, sticky note text, loaded chat messages and IDs of Codex sessions removed from this workspace |
+| `.orbiwise-drawing.json` in a folder with drawings | Strokes and shapes for that board, up to 20,000 strokes and 16 MiB |
+| `canvas-workspace-boards/` | Folders created by Orbiwise, each with a `.codex-canvas-workspace.json` identity marker |
 | `canvas-workspace-boards/.projects/` | Registrations for folders opened in place |
 | `chat_archive/` inside a chat's folder | Archived transcripts and attachments |
-| Browser or app storage | Tab layouts, pins, recent closures, graph positions, and drafts |
+| Browser or app storage | Last folder, canvas view, tab layouts, pins, recent closures, reading positions, graph layouts, quick chat bindings and drafts. XLSX edits use session storage for recovery within the same browser session. |
 
 Subfolders appear as nested frames. Double-click a frame heading to open the folder as its own workspace. Sync skips hidden entries, `node_modules`, symlinks, and internal chat data. Codex chats appear in their working folders. Opening a chat loads its history and saves a Markdown transcript there.
 
-On macOS the trash icon in the folder switcher moves the **actual directory and its contents** to the Trash. Use **Закрыть папку** to leave a workspace while keeping the files in place.
+On macOS, **…** → **В Корзину macOS…** in the folder switcher asks for confirmation before moving the **actual directory and its contents** to the Trash. Choose **Убрать из списка** to hide just the menu entry or **Закрыть папку** to leave the workspace.
 
 ### Configuration and older folders
 
-The legacy `canvas-workspace/` folder stays out of **Мои папки** and keeps the `default` ID. Open it with **Открыть папку** or use the [previous board link](http://127.0.0.1:4321/?workspace=default) if it already contains `.codex-canvas.json`.
+The legacy `canvas-workspace/` folder stays out of **Мои папки** and keeps the `default` ID. Open it with **Открыть папку** or use the [previous board link](http://127.0.0.1:4322/?workspace=default) if it already contains `.codex-canvas.json`.
 
-For older folders registered under `.projects/`, Orbis copies the previous layout into the folder on first reopen if the local layout is missing. It keeps the original copy and workspace ID.
+For older folders registered under `.projects/`, Orbiwise copies the previous layout into the folder on first reopen if the local layout is missing. It keeps the original copy and workspace ID.
 
 | Variable | Purpose |
 | --- | --- |
-| `PORT` | Loopback port for a manually started server. The launcher expects 4321. |
+| `PORT` | Loopback port for a manually started server. The launcher expects 4322. |
 | `CANVAS_VAULT_DIR` | Legacy folder path, defaulting to `canvas-workspace/` in this checkout. |
 | `CANVAS_WORKSPACES_DIR` | Storage for created folders and registrations on a manually started server. Defaults to the legacy path with `-boards` appended. Keep the two roots separate and outside each other. |
 | `CANVAS_CODEX_BIN` | Path to the Codex CLI when it is outside `PATH`. |
 | `CANVAS_NODE_BIN` | Path to the Node.js executable for the macOS launcher. |
+| `ORBIWISE_APP_DIR` | Destination directory for the macOS installer. Defaults to `~/Applications`. |
 | `CODEX_HOME` | Custom Codex home directory. |
 
 For the macOS app, set `CANVAS_VAULT_DIR`, `CANVAS_NODE_BIN`, `CANVAS_CODEX_BIN`, or `CODEX_HOME` when running the installer to override saved launcher settings.

@@ -1,7 +1,8 @@
 import { syntaxTree } from '@codemirror/language';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view';
 import { canvasImageUrl } from './ChatImage.jsx';
-import { isMarkdownFileLink, parseWikiLink } from './note-links.js';
+import { isBoardLink } from './connections.js';
+import { parseWikiLink } from './note-links.js';
 import { liveTables, tableRowAt } from './markdown-tables.js';
 import './live-markdown.css';
 
@@ -154,7 +155,7 @@ function buildDecorations(view, { id, chat }) {
     }
 
     const target = url ? destination(url) : '';
-    const note = isMarkdownFileLink(target) ? target : null;
+    const note = isBoardLink(target) ? target : null;
     linkLabel(opening.to, closing.from, safeExternalHref(target), note);
     if (sameLine(node.from, node.to)) {
       marker(opening.from, opening.to);

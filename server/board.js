@@ -19,10 +19,13 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { isCanvasColor } from '../src/canvas-colors.js';
-import { chatPresets } from '../src/chat-presets.js';
+import { presentationSize } from '../src/presentations.js';
+import { spreadsheetContent } from './spreadsheets.js';
 import { workspacePageURL } from '../src/workspace-api.js';
+import { planCanvasLinks } from './canvas-links.js';
+import { readChatDefaults } from './chat-options.js';
 import {
-  decodeMarkdown, isProjectSegment, maxMarkdownBytes, readMarkdownFile, vaultMarkdownPath, vaultMarkdownPrefix, vaultPathKey, workspaceIdPattern,
+  decodeMarkdown, isProjectSegment, maxMarkdownBytes, presentationContent, readMarkdownFile, vaultMarkdownPath, vaultMarkdownPrefix, vaultPathKey, workspaceIdPattern,
 } from './canvas-items.js';
 import { chatForkPosition, containingFolder, fitFolderFrame, folderEntries, inside, overlaps, pathKey, placeFolderEntries } from './folder-layout.js';
 
@@ -37,6 +40,7 @@ const itemDefaults = new Map([
   ['sticky', { title: 'Стикер', width: 224, height: 174 }],
   ['markdown', { title: 'Заметка', width: 320, height: 248 }],
   ['image', { title: 'Изображение', width: 320, height: 220 }],
+  ['file', { title: 'Презентация', ...presentationSize }],
   ['workspace', { title: 'Ссылка на доску', width: 300, height: 110 }],
 ]);
 const canvasFileKinds = new Set(['sticky', 'markdown', 'image']);
@@ -81,6 +85,11 @@ function readNoteText(value) {
 
 function markdownVersion(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+function withMarkdownChanges(result, ids) {
+  if (ids?.length) result.changedMarkdown = ids;
+  return result;
 }
 
 function clearArtifactMetadata(node) {
@@ -167,7 +176,7 @@ function initializeCanvasState(file, content) {
   }
 }
 
-export function createBoard(directory, { initialState, createDirectory = true } = {}) {
+export function createBoard(directory, { initialState, createDirectory = true, workspaceId = 'default' } = {}) {
   if (createDirectory) mkdirSync(directory, { recursive: true });
   const root = realpathSync(directory);
   const statePath = path.join(root, stateFileName);
@@ -191,7 +200,8 @@ export function createBoard(directory, { initialState, createDirectory = true } 
         return metadata;
       }),
     };
-    return { root, ...structuredClone(snapshot) };
+    const { generatedLinks, removedThreadIds, ...publicState } = snapshot;
+    return { root, ...structuredClone(publicState) };
   }
 
   function commit(next) {
@@ -222,8 +232,8 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     return canonical ? realPath : fullPath;
   }
 
-  function requireNode(id) {
-    const node = state.nodes.find((item) => item.id === id);
+  function requireNode(id, nodes = state.nodes) {
+    const node = nodes.find((item) => item.id === id);
     if (!node) throw problem(404, 'Карточка не найдена.');
     return node;
   }
@@ -246,17 +256,17 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     return { path: node.path, absolute: expectPath(node.path, node.kind === 'folder') };
   }
 
-  function getEditableMarkdownFile(id) {
+  function getEditableMarkdownFile(id, nodes = state.nodes) {
     if (id.startsWith(vaultMarkdownPrefix)) {
       const relativePath = vaultMarkdownPath(id);
       if (!relativePath) throw problem(404, 'Редактируемый Markdown-файл не найден.');
       const key = vaultPathKey(path.resolve(root, relativePath));
-      const reserved = state.nodes.some(node => [node.path, node.artifactPath].some(file =>
+      const reserved = nodes.some(node => [node.path, node.artifactPath].some(file =>
         typeof file === 'string' && vaultPathKey(path.resolve(root, file)) === key));
       if (reserved) throw problem(404, 'Редактируемый Markdown-файл не найден.');
       return { relativePath, absolutePath: expectPath(relativePath, false) };
     }
-    const node = requireNode(id);
+    const node = requireNode(id, nodes);
     const archivedChat = node.kind === 'chat' && node.archived;
     const relativePath = archivedChat ? node.artifactPath : node.kind === 'markdown' ? node.path : null;
     if (typeof relativePath !== 'string' || path.isAbsolute(relativePath) || !/\.(md|markdown)$/iu.test(relativePath)) {
@@ -264,24 +274,24 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     }
     const absolutePath = expectPath(relativePath, false);
     const key = vaultPathKey(absolutePath);
-    const transcript = state.nodes.some(item => item.kind === 'chat' && typeof item.path === 'string'
+    const transcript = nodes.some(item => item.kind === 'chat' && typeof item.path === 'string'
       && vaultPathKey(path.resolve(root, item.path)) === key);
     if (transcript) throw problem(404, 'Редактируемый Markdown-файл не найден.');
     return { relativePath, absolutePath };
   }
 
-  function getMarkdown(id) {
-    const { relativePath, absolutePath } = getEditableMarkdownFile(id);
+  function getMarkdown(id, nodes) {
+    const { relativePath, absolutePath } = getEditableMarkdownFile(id, nodes);
     const { bytes } = readMarkdownFile(absolutePath);
     return { path: relativePath, markdown: decodeMarkdown(bytes, { ignoreBOM: true }), version: markdownVersion(bytes) };
   }
 
-  function saveMarkdown(id, { markdown, version }) {
+  function saveMarkdown(id, { markdown, version }, nodes) {
     const text = readNoteText(markdown);
     if (!text.isWellFormed() || typeof version !== 'string' || !/^[a-f0-9]{64}$/u.test(version)) {
       throw problem(400, 'Не удалось прочитать текст или версию Markdown-файла.');
     }
-    const { relativePath, absolutePath } = getEditableMarkdownFile(id);
+    const { relativePath, absolutePath } = getEditableMarkdownFile(id, nodes);
     const { bytes, info } = readMarkdownFile(absolutePath);
     const changed = () => problem(409, 'Файл уже изменился. Открой актуальную версию, чтобы сохранить правки.');
     if (markdownVersion(bytes) !== version) throw changed();
@@ -297,6 +307,29 @@ export function createBoard(directory, { initialState, createDirectory = true } 
       });
     }
     return { path: relativePath, markdown: text, version: markdownVersion(content) };
+  }
+
+  // Renames have already moved files to their new paths. Use the same version
+  // checks as the editor for both the forward writes and any rollback.
+  function commitLinked(next) {
+    const { writes, generatedLinks } = planCanvasLinks(state, next, workspaceId, id => getMarkdown(id, next.nodes));
+    if (generatedLinks.length) next.generatedLinks = generatedLinks;
+    else delete next.generatedLinks;
+    const undo = [];
+    try {
+      for (const { id, original, markdown } of writes) {
+        const { version } = saveMarkdown(id, { version: original.version, markdown }, next.nodes);
+        undo.push({ id, version, markdown: original.markdown });
+      }
+      commit(next);
+    } catch (error) {
+      for (const change of undo.reverse()) {
+        try { saveMarkdown(change.id, change, next.nodes); }
+        catch (failure) { console.error('Не удалось восстановить ссылку в заметке:', failure.message); }
+      }
+      throw error;
+    }
+    return writes.map(({ id }) => id);
   }
 
   function getChatImageFolder(id) {
@@ -347,10 +380,10 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     return parent.path;
   }
 
-  function availablePath(folder, title, kind, currentPath, titleSuffix = '', imageExtension, reservedPaths) {
+  function availablePath(folder, title, kind, currentPath, titleSuffix = '', fileExtension, reservedPaths) {
     const baseName = fileName(title, itemDefaults.get(kind).title);
     const name = titleSuffix ? Array.from(baseName).slice(0, 54).join('') + titleSuffix : baseName;
-    const extension = kind === 'frame' ? '' : kind === 'image' ? imageExtension : '.md';
+    const extension = kind === 'frame' ? '' : kind === 'image' || kind === 'file' ? fileExtension : '.md';
     const currentInfo = currentPath ? statIfExists(absolute(currentPath)) : null;
     for (let suffix = 1; ; suffix += 1) {
       const candidateName = suffix === 1 ? name : `${name} ${suffix}`;
@@ -369,11 +402,10 @@ export function createBoard(directory, { initialState, createDirectory = true } 
   }
 
   function create(input) {
-    const { kind, parentId = null, chatPreset } = input;
+    const { kind, parentId = null } = input;
     const defaults = itemDefaults.get(kind);
     if (!defaults) throw problem(400, 'Неизвестный тип карточки.');
-    const preset = kind === 'chat' && chatPresets.find(option => option.id === chatPreset);
-    if (chatPreset !== undefined && !preset) throw problem(400, 'Неизвестный пресет чата.');
+    const runDefaults = readChatDefaults(input);
     const title = readTitle(input.title ?? defaults.title);
     const geometry = readGeometry(input, { x: 0, y: 0, ...defaults });
     const node = { id: randomUUID(), kind, title, parentId, ...geometry };
@@ -389,7 +421,10 @@ export function createBoard(directory, { initialState, createDirectory = true } 
       return structuredClone(node);
     }
     let content;
-    if (kind === 'image') {
+    if (kind === 'file') {
+      content = input.extension === '.xlsx'
+        ? spreadsheetContent(input.extension, input.bytes) : presentationContent(input.extension, input.bytes);
+    } else if (kind === 'image') {
       if (!imageExtensions.has(input.extension) || !Buffer.isBuffer(input.bytes) || !input.bytes.length) {
         throw problem(400, 'Не удалось прочитать изображение.');
       }
@@ -415,7 +450,7 @@ export function createBoard(directory, { initialState, createDirectory = true } 
         };
       }
     }
-    if (preset) node.runDefaults = { model: preset.model, effort: preset.effort };
+    if (runDefaults) node.runDefaults = runDefaults;
     const destination = absolute(relativePath);
     if (kind === 'frame') {
       mkdirSync(destination);
@@ -440,7 +475,8 @@ export function createBoard(directory, { initialState, createDirectory = true } 
       if (node.path) usedPaths.set(pathKey(root, node.path), node);
       if (node.artifactPath) usedPaths.set(pathKey(root, node.artifactPath), node);
     }
-    const usedThreads = new Set(state.nodes.filter(node => node.kind === 'chat').map(node => node.threadId));
+    const usedThreads = new Set(state.removedThreadIds);
+    for (const node of state.nodes) if (node.kind === 'chat') usedThreads.add(node.threadId);
     const folders = new Map([[pathKey(root, ''), null]]);
     for (const entry of folderEntries(root, excludedRoots)) {
       const key = pathKey(root, entry.path);
@@ -521,37 +557,86 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     if (!trashableFileKinds.has(node.kind)) throw problem(400, 'Выбери файл, изображение, заметку или стикер.');
     if (typeof expectedPath !== 'string' || !expectedPath) throw problem(400, 'Укажи путь к файлу.');
     if (node.path !== expectedPath) throw problem(409, 'Путь к файлу изменился. Обнови канвас.');
-    if (!node.path.split(path.sep).every(isProjectSegment)) throw problem(403, 'Этот файл нельзя удалить из Orbis.');
+    if (!node.path.split(path.sep).every(isProjectSegment)) throw problem(403, 'Этот файл нельзя удалить из Orbiwise.');
     return expectPath(node.path, false, { canonical: true });
+  }
+
+  function getTrashChat(id, expected) {
+    const node = requireChat(id);
+    for (const key of ['path', 'artifactPath', 'threadId']) {
+      if (!expected || !Object.hasOwn(expected, key)) throw problem(400, 'Подтверди удаление выбранного чата.');
+      if ((node[key] ?? null) !== expected[key]) throw problem(409, 'Чат изменился. Обнови канвас и проверь файлы.');
+    }
+
+    // The client confirms the snapshot. Only the board can supply filesystem paths.
+    const folder = chatFolder(node);
+    const base = expectPath(folder, true, { canonical: true });
+    const files = new Set();
+    if (node.deferredHistory && !node.path && !node.artifactPath && node.threadId) return { base, files };
+    const addMarkdown = (file, allowArchive) => {
+      if (typeof file !== 'string' || !/\.md$/iu.test(file) || !isProjectSegment(path.basename(file))
+        || (file !== path.join(folder, path.basename(file)) &&
+          !(allowArchive && file === path.join(folder, archiveDirectory, path.basename(file))))) {
+        throw problem(403, 'Некорректный путь к файлу чата.');
+      }
+      files.add(expectPath(file, false, { canonical: true }));
+    };
+    addMarkdown(node.path, true);
+    if (node.artifactPath) addMarkdown(node.artifactPath, false);
+
+    // Only sent attachments belong to the chat. Never trash an entire directory
+    // based on its name, or follow arbitrary Markdown links.
+    const attachments = imageFolder(node);
+    for (const message of node.messages ?? []) {
+      for (const image of message.images ?? []) {
+        const name = path.basename(image.path);
+        if (!isProjectSegment(name) || image.path !== path.join(path.basename(attachments), name)) {
+          throw problem(403, 'Некорректный путь к вложению чата.');
+        }
+        const file = path.join(attachments, name);
+        if (statIfExists(absolute(file))) files.add(expectPath(file, false, { canonical: true }));
+      }
+    }
+    return { base, files, attachments: absolute(attachments) };
   }
 
   function edgesWithout(removed) {
     return state.edges.filter(edge => !removed.has(edge.source) && !removed.has(edge.target));
   }
 
-  function forgetNodes(removed) {
+  function forgetNodes(removed, threadId) {
     if (!removed.size) return null;
     const previous = state;
-    commit({ ...state, nodes: state.nodes.filter(node => !removed.has(node.id)), edges: edgesWithout(removed) });
+    const next = { ...state, nodes: state.nodes.filter(node => !removed.has(node.id)), edges: edgesWithout(removed) };
+    // A local deletion must survive the next Codex thread/list and a restart.
+    if (threadId) next.removedThreadIds = [...(state.removedThreadIds ?? []), threadId];
+    if (state.generatedLinks) next.generatedLinks = state.generatedLinks.filter(pair => pair.every(id => !removed.has(id)));
+    commit(next);
     return () => commit(previous);
   }
 
   function forgetFile(file) {
     // A regular file in one folder may be internal data in a parent folder.
     if (!path.relative(root, file).split(path.sep).every(isProjectSegment)) {
-      throw problem(403, 'Этот файл нельзя удалить из Orbis.');
+      throw problem(403, 'Этот файл нельзя удалить из Orbiwise.');
     }
-    const key = pathKey(root, file);
-    const chatKey = vaultPathKey(file);
-    const removed = new Set();
+    return forgetChatFiles([file]);
+  }
+
+  function forgetChatFiles(files, chatId) {
+    const owner = chatId ? requireChat(chatId) : null;
+    const keys = new Set(Array.from(files, file => pathKey(root, file)));
+    const chatKeys = new Set(Array.from(keys, vaultPathKey));
+    const removed = new Set(owner ? [owner.id] : []);
     for (const node of state.nodes) {
+      if (node === owner) continue;
       if (node.kind === 'chat' && [node.path, node.artifactPath].some(value =>
-        typeof value === 'string' && vaultPathKey(path.resolve(root, value)) === chatKey)) {
-        throw problem(409, 'Этот файл принадлежит чату. Его можно только убрать с канваса.');
+        typeof value === 'string' && chatKeys.has(vaultPathKey(path.resolve(root, value))))) {
+        throw problem(409, 'Этот файл принадлежит чату. Для удаления выбери карточку самого чата.');
       }
-      if (trashableFileKinds.has(node.kind) && pathKey(root, node.path) === key) removed.add(node.id);
+      if (trashableFileKinds.has(node.kind) && keys.has(pathKey(root, node.path))) removed.add(node.id);
     }
-    return forgetNodes(removed);
+    return forgetNodes(removed, owner?.threadId);
   }
 
   function forgetFolder(folder) {
@@ -655,6 +740,7 @@ export function createBoard(directory, { initialState, createDirectory = true } 
 
     const createdFiles = new Set();
     const createdFolders = [];
+    let changedMarkdown;
     try {
       const folder = absolute(imageFolder(node));
       for (const message of node.messages) {
@@ -681,13 +767,13 @@ export function createBoard(directory, { initialState, createDirectory = true } 
       } finally {
         closeSync(transcript);
       }
-      commit({ ...state, nodes, edges: [...state.edges, ...edges] });
+      changedMarkdown = commitLinked({ ...state, nodes, edges: [...state.edges, ...edges] });
     } catch (error) {
       for (const file of createdFiles) unlinkSync(file);
       cleanFolders(createdFolders);
       throw error;
     }
-    return structuredClone({ node, edges, frames });
+    return withMarkdownChanges(structuredClone({ node, edges, frames }), changedMarkdown);
   }
 
   function findArtifact(node) {
@@ -837,7 +923,12 @@ export function createBoard(directory, { initialState, createDirectory = true } 
 
   function update(id, patch) {
     const node = requireNode(id);
-    const title = patch.title === undefined ? node.title : readTitle(patch.title);
+    let changedMarkdown;
+    let title = patch.title === undefined ? node.title : readTitle(patch.title);
+    if (node.kind === 'file' && !node.imported && title !== node.title) {
+      const extension = path.extname(node.path).toLowerCase();
+      if (extension && title.toLowerCase().endsWith(extension)) title = readTitle(title.slice(0, -extension.length));
+    }
     const parentId = patch.parentId === undefined ? node.parentId : patch.parentId;
     const updated = { ...node, title, parentId, ...readGeometry(patch, node) };
     if (patch.archived !== undefined) {
@@ -867,8 +958,10 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     if (node.kind === 'workspace' || node.imported) {
       if (parentId !== node.parentId) throw problem(400, 'Эту карточку нельзя переместить в рамку.');
       if (node.imported && title !== node.title && node.kind !== 'chat') throw problem(400, 'Переименуй исходный файл или папку в Finder.');
-      commit({ ...state, nodes: state.nodes.map(item => item.id === id ? updated : item) });
-      return structuredClone(updated);
+      const next = { ...state, nodes: state.nodes.map(item => item.id === id ? updated : item) };
+      if (title !== node.title && node.kind === 'chat') changedMarkdown = commitLinked(next);
+      else commit(next);
+      return withMarkdownChanges(structuredClone(updated), changedMarkdown);
     }
     const created = [];
     const completed = [];
@@ -882,7 +975,7 @@ export function createBoard(directory, { initialState, createDirectory = true } 
         const storedInArchive = node.kind === 'chat'
           && path.dirname(node.path) === path.join(chatFolder(node), archiveDirectory);
         const noteFolder = storedInArchive ? getArchiveFolder(folder, created) : folder;
-        const extension = node.kind === 'image' ? path.extname(node.path) : undefined;
+        const extension = node.kind === 'image' || node.kind === 'file' ? path.extname(node.path) : undefined;
         updated.path = availablePath(noteFolder, title, node.kind, node.path, '', extension);
         if (updated.path !== node.path) {
           moves.push({
@@ -931,14 +1024,15 @@ export function createBoard(directory, { initialState, createDirectory = true } 
         replaceFile(destination, updated.text);
         textFile = destination;
       }
-      commit({ ...state, nodes });
+      if (moves.length || title !== node.title) changedMarkdown = commitLinked({ ...state, nodes });
+      else commit({ ...state, nodes });
     } catch (error) {
       if (textFile) replaceFile(textFile, previousText);
       undoMoves(completed);
       cleanFolders(created);
       throw error;
     }
-    return structuredClone(updated);
+    return withMarkdownChanges(structuredClone(updated), changedMarkdown);
   }
 
   function appendMessage(id, message) {
@@ -1007,7 +1101,7 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     return get();
   }
 
-  function setEdges(value) {
+  function setEdges(value, { compact = false } = {}) {
     if (!Array.isArray(value)) throw problem(400, 'Ожидался список связей.');
     const existing = new Set(state.nodes.filter(item => !item.hidden).map(item => item.id));
     const ids = new Set();
@@ -1024,8 +1118,9 @@ export function createBoard(directory, { initialState, createDirectory = true } 
       if (typeof label === 'string') result.label = label;
       return result;
     });
-    commit({ ...state, edges });
-    return get();
+    const changedMarkdown = commitLinked({ ...state, edges });
+    // A connector edit in the current client needs no copy of the chat history.
+    return withMarkdownChanges(compact ? { edges: structuredClone(edges) } : get(), changedMarkdown);
   }
 
   function removeWorkspaceLink(id) {
@@ -1034,7 +1129,7 @@ export function createBoard(directory, { initialState, createDirectory = true } 
     return get();
   }
 
-  function exportCanvas(base = 'http://127.0.0.1:4321') {
+  function exportCanvas(base = 'http://127.0.0.1:4322') {
     const byId = new Map(state.nodes.map((item) => [item.id, item]));
     const depth = ({ parentId }) => parentId ? 1 + depth(byId.get(parentId)) : 0;
     const nodes = state.nodes.filter(node => !node.hidden).sort((a, b) => depth(a) - depth(b)).map((item) => {
@@ -1088,6 +1183,8 @@ export function createBoard(directory, { initialState, createDirectory = true } 
   return {
     get, create, syncFolder, hydrateThread, checkChatFork, forkChat, update, setNodeColors, setNodeVisibility, setEdges, appendMessage, archiveChat, getArtifact,
     exportCanvas, getChatImageFolder, getCanvasFile, getReferencePath, getFolderPath, forgetFolder, getTrashFilePath, forgetFile, removeWorkspaceLink,
+    getTrashChat, forgetChatFiles,
+    isThreadRemoved: threadId => state.removedThreadIds?.includes(threadId) ?? false,
     getMarkdown, saveMarkdown, getMarkdownFile: getEditableMarkdownFile,
     getNode: (id) => structuredClone(requireNode(id)),
     hasThread: (threadId) => state.nodes.some(node => node.kind === 'chat' && node.threadId === threadId),

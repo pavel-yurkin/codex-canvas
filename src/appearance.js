@@ -8,7 +8,7 @@ export const themes = [
   { id: 'anime', name: 'Аниме', animated: true },
 ];
 
-export const appearanceKey = 'orbis-appearance';
+export const appearanceKey = 'orbiwise-appearance';
 
 export function readAppearance() {
   let saved;

@@ -80,7 +80,7 @@
 }
 .workspace-switcher-list li { display: flex; align-items: center; gap: 2px; }
 .workspace-switcher-list li .workspace-switcher-item { position: relative; min-width: 0; flex: 1; }
-.workspace-switcher-list li:not([aria-level='1']) .workspace-switcher-item::before {
+.workspace-switcher-list li[aria-level]:not([aria-level='1']) .workspace-switcher-item::before {
   content: '';
   position: absolute;
   left: -1px;
@@ -91,8 +91,7 @@
   border-bottom: 1px solid var(--line-active);
   border-bottom-left-radius: 4px;
 }
-.workspace-trash { flex: 0 0 30px; }
-.workspace-trash:hover, .workspace-trash:focus-visible { color: var(--negative); }
+.workspace-folder-more { flex: 0 0 30px; }
 .workspace-switcher-item {
   display: flex;
   align-items: center;
@@ -124,6 +123,22 @@
 .workspace-switcher-item[aria-current='true'] > svg:last-child,
 .workspace-switcher-item.workspace-switcher-add > svg { color: var(--accent-text); }
 .workspace-switcher-item:focus-visible { outline-offset: -2px; }
+.workspace-folder-actions > p {
+  margin: 0 8px 8px;
+  color: var(--quiet);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.workspace-folder-actions > p + button + p {
+  margin-left: 32px;
+}
+.workspace-folder-actions .workspace-trash {
+  color: var(--negative);
+  margin-top: 6px;
+}
+.workspace-folder-actions .workspace-trash > svg { color: inherit; }
+.workspace-folder-actions .workspace-trash:hover { background: var(--negative-wash); }
 .workspace-switcher-list + .workspace-switcher-actions {
   margin-top: 4px;
   padding-top: 4px;

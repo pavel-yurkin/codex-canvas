@@ -1,0 +1,26 @@
+@import 'katex/dist/katex.css';
+
+.chat-formula {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding-block: .08em;
+}
+
+.chat-formula .katex {
+  font-size: 1.12em;
+  white-space: nowrap;
+}
+
+.chat-formula-display {
+  display: block;
+  padding-block: .5em;
+}
+
+.chat-formula .katex-display {
+  margin: 0;
+  width: max-content;
+  min-width: 100%;
+}

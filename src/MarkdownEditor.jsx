@@ -1,9 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { Bold, Check, ChevronRight, Code, FileText, Heading2, Italic, Link2, List,
-  LoaderCircle, Quote, Save, Table2 } from 'lucide-react';
+  LoaderCircle, MessageSquarePlus, Quote, Save, Table2 } from 'lucide-react';
 import { formatSelection } from './MessageEditor.jsx';
 import { api } from './board.js';
 import { createMarkdownAutosave, hasChanges } from './markdown-autosave.js';
+import { readViewState, saveViewState } from './view-state.js';
 import './markdown-editor.css';
 
 const formats = [
@@ -125,6 +126,10 @@ function MarkdownDocument({ document, entry, noteLinks, backlinks, backlinksStat
   const editor = useRef(null);
   const ready = entry?.ready;
   const raw = Boolean(entry?.raw);
+  const backlinksOpen = entry?.backlinksOpen !== false;
+  useEffect(() => {
+    if (ready) saveViewState('markdown-view', document.id, raw || !backlinksOpen ? { raw, backlinksOpen } : null);
+  }, [ready, document.id, raw, backlinksOpen]);
   const dirty = hasChanges(entry);
   const busy = entry?.loading || entry?.saving;
   const status = entry?.saving ? 'Сохраняем…' : entry?.loading ? 'Загружаем…'
@@ -148,6 +153,12 @@ function MarkdownDocument({ document, entry, noteLinks, backlinks, backlinksStat
             <Table2 size={16} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </div>
+        {ready && !document.hidden && document.kind === 'markdown' && !document.id.startsWith('file-') &&
+          <button type="button" className="button outline md-discuss" aria-label="Обсудить с Codex"
+            title="Открыть чат рядом с заметкой и передать её в контекст" disabled={entry.loading}
+            onClick={() => noteLinks.discuss(document.id)}>
+            <MessageSquarePlus size={15} /><span>Обсудить</span>
+          </button>}
         <button type="button" className="button outline md-editor-markup" aria-label="Разметка" aria-pressed={raw}
           title={raw ? 'Показать живое форматирование' : 'Показать всю разметку'}
           onMouseDown={event => event.preventDefault()} onClick={() => onChange({ raw: !raw })} disabled={!ready}>
@@ -179,7 +190,7 @@ function MarkdownDocument({ document, entry, noteLinks, backlinks, backlinksStat
         </div>
       )}
       {ready && onOpenBacklink && (
-        <DocumentBacklinks links={backlinks} status={backlinksStatus} open={entry.backlinksOpen !== false}
+        <DocumentBacklinks links={backlinks} status={backlinksStatus} open={backlinksOpen}
           onToggle={backlinksOpen => onChange({ backlinksOpen })} onOpen={onOpenBacklink} />
       )}
       <footer className="md-editor-status">
@@ -233,27 +244,15 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
     return hasChanges(entry) ? entry.path?.split('/').at(-1) ?? 'Черновик' : null;
   }
 
-  useImperativeHandle(workspaceSwitchRef, () => ({
-    drafts() {
-      return [...latest.current].filter(([, entry]) => hasChanges(entry)).map(([id, entry]) => {
-        const { saved, path, version, raw, backlinksOpen, error } = entry;
-        const draft = entry.editorSession?.markdown ?? entry.draft;
-        return [id, { saved, draft, path, version, raw, backlinksOpen, error }];
-      });
-    },
-    isSaving: autosave.isSaving,
-    flush: autosave.flush,
-    allowNavigation: () => {
-      switchingWorkspace.current = true;
-      autosave.clear();
-    },
-  }), [autosave]);
-
   const load = useCallback(async (id, replace = false) => {
     if (requests.current.has(id)) return;
     const request = Symbol();
     requests.current.set(id, request);
-    patch(id, { loading: true, error: '', loadError: '' });
+    const view = !latest.current.has(id) && readViewState('markdown-view', id);
+    patch(id, {
+      ...(view && { raw: view.raw === true, backlinksOpen: view.backlinksOpen !== false }),
+      loading: true, error: '', loadError: '',
+    });
     try {
       const { path, markdown, version } = await api(endpoint(id));
       if (requests.current.get(id) !== request) return;
@@ -269,6 +268,32 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, noteLi
       if (requests.current.get(id) === request) requests.current.delete(id);
     }
   }, [patch]);
+
+  useImperativeHandle(workspaceSwitchRef, () => ({
+    drafts() {
+      return [...latest.current].filter(([, entry]) => hasChanges(entry)).map(([id, entry]) => {
+        const { saved, path, version, raw, backlinksOpen, error } = entry;
+        const draft = entry.editorSession?.markdown ?? entry.draft;
+        return [id, { saved, draft, path, version, raw, backlinksOpen, error }];
+      });
+    },
+    isSaving: autosave.isSaving,
+    flush: autosave.flush,
+    refresh(ids) {
+      // A server-generated link invalidates the note version. Reload only clean
+      // sessions and supersede any older, still pending read of the same file.
+      for (const id of ids) {
+        const entry = latest.current.get(id);
+        if (!entry || entry.saving || hasChanges(entry)) continue;
+        requests.current.delete(id);
+        load(id);
+      }
+    },
+    allowNavigation: () => {
+      switchingWorkspace.current = true;
+      autosave.clear();
+    },
+  }), [autosave, load]);
 
   useEffect(() => {
     // A summary can turn back into a live chat without closing its tab.

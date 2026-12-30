@@ -1,28 +1,37 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { readFile, realpath } from 'node:fs/promises'
+import { realpath } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { homedir } from 'node:os'
-import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { currentModel } from '../src/chat-run-options.js'
 import {
-  canvasImportAllowance, isProjectSegment, maxMarkdownBytes, parseCanvasImport, readCanvasMarkdown, vaultMarkdownPrefix,
+  canvasImportAllowance, isProjectSegment, maxMarkdownBytes, parseCanvasImport, parsePresentationImport, readCanvasMarkdown, vaultMarkdownPrefix,
 } from './canvas-items.js'
 import { createCodexBridge, modelSpeedTier, summaryFormatVersion } from './codex.js'
 import { collectLinkedContext } from './chat-context.js'
+import { validateChatModel } from './chat-options.js'
+import { sendChatVisualization } from './chat-visualization.js'
 import { collectMarkdownLinks } from './markdown-links.js'
+import { isPresentation, maxPresentationBytes } from '../src/presentations.js'
+import { createPresentationRenderer } from './presentation-renderer.js'
+import { maxSpreadsheetBytes } from '../src/spreadsheets.js'
+import { createSpreadsheet, loadSpreadsheet, saveSpreadsheet } from './spreadsheets.js'
+import { hasDrawing, patchDrawing, readDrawing } from './drawing.js'
+import { serveBuild } from './static-files.js'
 import { createWorkspaceRegistry } from './workspaces.js'
 import {
   createGeneratedImageCache, decodeGeneratedRaster, imageRequestAllowance,
   parseImageUploads, readLocalImage, removeImageUploads, saveImageUploads,
 } from './images.js'
 
-const port = Number(process.env.PORT ?? 4321)
+const port = Number(process.env.PORT ?? 4322)
 const vaultRoot = resolve(process.env.CANVAS_VAULT_DIR ?? fileURLToPath(new URL('../canvas-workspace', import.meta.url)))
 const buildRoot = fileURLToPath(new URL('../dist', import.meta.url))
 const workspaces = createWorkspaceRegistry(vaultRoot, resolve(process.env.CANVAS_WORKSPACES_DIR ?? `${vaultRoot}-boards`))
 const codex = createCodexBridge()
+const presentations = createPresentationRenderer()
 const hydratingChats = new WeakMap()
 const catalogWrites = new WeakMap()
 const codexHome = resolve(process.env.CODEX_HOME ?? resolve(homedir(), '.codex'))
@@ -31,18 +40,6 @@ const openFinder = promisify(execFile)
 const maxBodySize = 512 * 1024
 const maxMarkdownBodySize = maxBodySize + 6 * maxMarkdownBytes
 const editableFields = ['title', 'parentId', 'x', 'y', 'width', 'height', 'archived', 'text', 'color']
-const mimeTypes = {
-  '.css': 'text/css; charset=utf-8',
-  '.html': 'text/html; charset=utf-8',
-  '.ico': 'image/x-icon',
-  '.js': 'text/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-  '.webp': 'image/webp',
-  '.woff2': 'font/woff2',
-}
-
 class HttpError extends Error {
   constructor(status, message) {
     super(message)
@@ -59,10 +56,10 @@ function sendJson(res, status, value, headers = {}) {
   res.end(JSON.stringify(value))
 }
 
-async function readJson(req, maxSize = maxBodySize) {
+async function readBody(req, maxSize, type) {
   const contentType = req.headers['content-type']?.split(';')[0].trim().toLowerCase()
-  if (contentType !== 'application/json') {
-    throw new HttpError(415, 'Запрос должен содержать JSON.')
+  if (contentType !== type) {
+    throw new HttpError(415, type === 'application/json' ? 'Запрос должен содержать JSON.' : 'Ожидался файл.')
   }
   if (Number(req.headers['content-length']) > maxSize) {
     throw new HttpError(413, 'Запрос слишком большой.')
@@ -77,8 +74,13 @@ async function readJson(req, maxSize = maxBodySize) {
     }
     chunks.push(chunk)
   }
+  return Buffer.concat(chunks, length)
+}
+
+async function readJson(req, maxSize = maxBodySize) {
+  const bytes = await readBody(req, maxSize, 'application/json')
   try {
-    const data = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    const data = JSON.parse(bytes.toString('utf8'))
     if (data && typeof data === 'object' && !Array.isArray(data)) {
       return data
     }
@@ -99,7 +101,7 @@ function requestUrl(req) {
     const isAllowedOrigin = !origin || (
       isLoopback(origin)
       && origin.protocol === 'http:'
-      && (origin.port === host.port || origin.port === '5173')
+      && (origin.port === host.port || origin.port === '5174')
     )
     const url = new URL(req.url, host)
     const rawPath = req.url.split('?', 1)[0]
@@ -156,12 +158,7 @@ async function sendChat(req, res, id, workspace) {
     throw new HttpError(400, 'Сообщение должно содержать текст.')
   }
   if (Buffer.byteLength(text) > maxBodySize) throw new HttpError(413, 'Сообщение слишком большое.')
-  if (model !== undefined && (typeof model !== 'string' || !/^[\w][\w./:-]{0,119}$/.test(model))) {
-    throw new HttpError(400, 'Некорректная модель Codex.')
-  }
-  if (effort !== undefined && (typeof effort !== 'string' || !/^[a-z][a-z0-9_-]{0,39}$/.test(effort))) {
-    throw new HttpError(400, 'Некорректный уровень рассуждений Codex.')
-  }
+  validateChatModel(model, effort)
   if (serviceTier !== undefined && !['default', 'fast', 'ultrafast'].includes(serviceTier)) {
     throw new HttpError(400, 'Некорректный режим ускорения Codex.')
   }
@@ -313,7 +310,7 @@ function validateQuestionAnswers(answers) {
   return result
 }
 
-// A persistent fork can appear in thread/list before its Orbis card is
+// A persistent fork can appear in thread/list before its Orbiwise card is
 // committed. Don't let a folder refresh import a second card in that gap.
 async function withThreadCatalog(board, operation) {
   const previous = catalogWrites.get(board) ?? Promise.resolve()
@@ -497,7 +494,7 @@ async function chooseProjectFolder(res) {
   if (process.platform !== 'darwin') throw new HttpError(501, 'Введи путь к папке вручную.')
   try {
     const { stdout } = await openFinder('/usr/bin/osascript', [
-      '-e', 'POSIX path of (choose folder with prompt "Выбери папку для Orbis")',
+      '-e', 'POSIX path of (choose folder with prompt "Выбери папку для Orbiwise")',
     ])
     sendJson(res, 200, { path: stdout.replace(/\r?\n$/u, '') })
   } catch (error) {
@@ -525,20 +522,83 @@ function moveToTrash(path) {
   }
 }
 
+async function servePresentation(res, board, id, page, query) {
+  if (!isPresentation(getNode(board, id))) throw new HttpError(415, 'Выбери презентацию или PDF.')
+  const { absolute } = board.getReferencePath(id)
+  if (page === undefined) return sendJson(res, 200, await presentations.describe(absolute))
+  const version = query.get('v')
+  if (!/^[a-f0-9]{32}$/.test(version ?? '') || !/^[1-9]\d{0,6}$/.test(page)) {
+    throw new HttpError(400, 'Не удалось определить версию презентации или номер слайда.')
+  }
+  const bytes = await presentations.slide(absolute, version, Number(page), query.get('preview') === '1')
+  res.writeHead(200, {
+    'Content-Type': 'image/png', 'Content-Length': bytes.length,
+    'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin',
+    'Cache-Control': 'private, max-age=300',
+  })
+  res.end(bytes)
+}
+
+function uploadPlacement(query) {
+  const placement = { name: query.get('name'), parentId: query.get('parentId') }
+  for (const field of ['x', 'y', 'width', 'height']) {
+    if (query.has(field)) placement[field] = Number(query.get(field))
+  }
+  return placement
+}
+
+async function importPresentation(req, res, workspace, query) {
+  const bytes = await readBody(req, maxPresentationBytes, 'application/octet-stream')
+  const input = parsePresentationImport(uploadPlacement(query), bytes)
+  // Reopen after receiving the body in case the workspace moved during upload.
+  const current = workspaces.open(workspace.id, { createLegacy: false })
+  sendJson(res, 201, current.board.create(input))
+}
+
+async function sheetApi(req, res, { path, searchParams, workspace }) {
+  const board = () => workspaces.open(workspace.id, { createLegacy: false }).board
+  if (req.method === 'POST' && path === '/api/spreadsheets') {
+    const upload = req.headers['content-type']?.split(';')[0] === 'application/octet-stream'
+    const bytes = upload ? await readBody(req, maxSpreadsheetBytes, 'application/octet-stream') : null
+    const input = upload ? uploadPlacement(searchParams) : await readJson(req)
+    return sendJson(res, 201, await createSpreadsheet(board, input, bytes))
+  }
+  const id = path.match(/^\/api\/spreadsheets\/([\w-]+)$/u)?.[1]
+  if (id && req.method === 'GET') {
+    return sendJson(res, 200, await loadSpreadsheet(board(), id, searchParams.get('preview') === '1'))
+  }
+  if (id && req.method === 'PUT') {
+    return sendJson(res, 200, await saveSpreadsheet(board, id, await readJson(req, 8 * 1024 * 1024)))
+  }
+  throw new HttpError(404, 'Запрос к таблице не найден.')
+}
+
 async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
+  if (path === '/api/spreadsheets' || path.startsWith('/api/spreadsheets/')) {
+    return sheetApi(req, res, { path, searchParams, workspace })
+  }
   const { method } = req
   const { board, root: boardRoot, running } = workspace
   const nodeMatch = path.match(/^\/api\/nodes\/([\w-]+)$/)
+  const chatMatch = path.match(/^\/api\/chat\/([\w-]+)$/)
   const linkMatch = path.match(/^\/api\/workspace-links\/([\w-]+)$/)
+  const [, deckId, page] = path.match(/^\/api\/presentations\/([\w-]+)(?:\/(\d+))?$/) ?? []
   const [, markdownId] = path.match(/^\/api\/markdown\/([\w-]+)$/) ?? []
   const [, itemId, itemAction] = path.match(/^\/api\/nodes\/([\w-]+)\/(markdown|image|file)$/) ?? []
-  const [, chatId, chatAction] = path.match(/^\/api\/chat\/([\w-]+)\/(send|stop|approval|questions|convert|fork|artifact|activity|history|image|generated-images|generated-image)$/) ?? []
+  const [, chatId, chatAction] = path.match(/^\/api\/chat\/([\w-]+)\/(send|stop|approval|questions|convert|fork|artifact|activity|history|image|generated-images|generated-image|visualization)$/) ?? []
 
   if (method === 'GET' && path === '/api/board') {
-    sendJson(res, 200, board.syncFolder({ excludedRoots: workspaces.privateRoots(boardRoot) }))
+    const current = board.syncFolder({ excludedRoots: workspaces.privateRoots(boardRoot) })
+    if (hasDrawing(boardRoot)) current.hasDrawing = true
+    sendJson(res, 200, current)
+  } else if (method === 'GET' && path === '/api/drawing') {
+    sendJson(res, 200, { strokes: readDrawing(boardRoot) })
+  } else if (method === 'PATCH' && path === '/api/drawing') {
+    const input = await readJson(req, 16 * 1024 * 1024)
+    sendJson(res, 200, patchDrawing(workspaces.open(workspace.id, { createLegacy: false }).root, input))
   } else if (method === 'GET' && path === '/api/canvas') {
     sendJson(res, 200, board.exportCanvas(`http://127.0.0.1:${req.socket.localPort}`), {
-      'Content-Disposition': 'attachment; filename="orbis.canvas"',
+      'Content-Disposition': 'attachment; filename="orbiwise.canvas"',
     })
   } else if (method === 'GET' && path === '/api/markdown/links') {
     sendJson(res, 200, await collectMarkdownLinks(board, workspaces.privateRoots(boardRoot)))
@@ -552,7 +612,9 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
       const chat = await projectChat(boardRoot, thread, excluded, directories)
       if (chat && !chats.has(chat.id)) chats.set(chat.id, chat)
     }
-    const catalog = [...chats.values()]
+    // A deleted local chat still exists in Codex. Keep it out of the folder
+    // tree as well as the board, including when a listing was already in flight.
+    const catalog = [...chats.values()].filter(chat => !board.isThreadRemoved(chat.id))
     const synced = workspaces.open(workspace.id).board.syncFolder({
       threads: catalog, excludedRoots: excluded,
     })
@@ -562,6 +624,7 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
   } else if (path === '/api/project/chats' && method === 'POST') {
     const { id } = await readJson(req)
     if (typeof id !== 'string' || !/^[\w-]{1,128}$/u.test(id)) throw new HttpError(400, 'Неверный идентификатор чата.')
+    if (board.isThreadRemoved(id)) throw new HttpError(404, 'Чат удалён из этой папки.')
     const existing = board.get({ includeMessages: false }).nodes.find(node => node.kind === 'chat' && node.threadId === id)
     if (existing) return sendJson(res, 200, await hydrateProjectChat(workspace, existing.id))
     const thread = await codex.readThread(id)
@@ -584,12 +647,16 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
   } else if (method === 'DELETE' && linkMatch) {
     await readJson(req)
     sendJson(res, 200, board.removeWorkspaceLink(linkMatch[1]))
+  } else if (method === 'GET' && deckId) {
+    await servePresentation(res, board, deckId, page, searchParams)
+  } else if (method === 'POST' && path === '/api/presentations') {
+    await importPresentation(req, res, workspace, searchParams)
   } else if (method === 'POST' && path === '/api/nodes/import') {
     const input = await readJson(req, maxBodySize + canvasImportAllowance)
     sendJson(res, 201, board.create(parseCanvasImport(input)))
   } else if (method === 'POST' && path === '/api/nodes') {
     const input = await readJson(req)
-    if (input.kind === 'image' || input.kind === 'markdown') {
+    if (['image', 'markdown', 'file'].includes(input.kind)) {
       throw new HttpError(400, 'Добавь файл через импорт.')
     }
     if (input.kind === 'workspace') throw new HttpError(400, 'Используй создание ссылки на доску.')
@@ -627,6 +694,14 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
   } else if (method === 'PATCH' && nodeMatch) {
     const patch = await readJson(req)
     sendJson(res, 200, updateNode(workspace, nodeMatch[1], patch))
+  } else if (method === 'DELETE' && chatMatch) {
+    const expected = await readJson(req)
+    const id = chatMatch[1]
+    requireIdleChat(running, id)
+    if (hydratingChats.get(board)?.has(id)) throw new HttpError(409, 'Дождись загрузки истории чата.')
+    workspaces.trashChat(workspace.id, moveToTrash, id, expected)
+    if (expected.threadId) generatedCache.delete(workspace.id, expected.threadId)
+    sendJson(res, 200, { board: board.get() })
   } else if (method === 'DELETE' && itemAction === 'file') {
     const { path: expectedPath } = await readJson(req)
     workspaces.trashFile(workspace.id, moveToTrash, itemId, expectedPath)
@@ -636,8 +711,8 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
     workspaces.trash(workspace.id, moveToTrash, nodeMatch[1])
     sendJson(res, 200, { board: board.get(), workspaces: workspaces.list() })
   } else if (method === 'PUT' && path === '/api/edges') {
-    const { edges } = await readJson(req)
-    sendJson(res, 200, board.setEdges(edges))
+    const { edges, compact } = await readJson(req)
+    sendJson(res, 200, board.setEdges(edges, { compact: compact === true }))
   } else if (method === 'POST' && chatAction === 'send') {
     await sendChat(req, res, chatId, workspace)
   } else if (method === 'POST' && chatAction === 'fork') {
@@ -691,6 +766,8 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
       return readLocalImage(reference, transcriptFolder, boardRoot)
     })
     sendImage(res, raster)
+  } else if (method === 'GET' && chatAction === 'visualization') {
+    sendChatVisualization(res, workspace, chatId, searchParams.get('path'), workspaces.privateRoots(boardRoot))
   } else if (method === 'GET' && chatAction === 'generated-images') {
     const images = await generatedCache.get(workspace.id, getChat(board, chatId).threadId)
     sendJson(res, 200, {
@@ -713,8 +790,8 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
 // initialize the old default board. Unknown URLs and missing IDs must not.
 const legacyEntryPoints = new Set([
   'GET /api/board', 'GET /api/canvas', 'GET /api/markdown/links', 'GET /api/project/chats',
-  'POST /api/project/chats', 'POST /api/nodes', 'POST /api/nodes/import', 'POST /api/workspace-links',
-  'PUT /api/edges', 'POST /api/reveal',
+  'POST /api/project/chats', 'POST /api/nodes', 'POST /api/nodes/import', 'POST /api/presentations', 'POST /api/workspace-links',
+  'PUT /api/edges', 'POST /api/reveal', 'POST /api/spreadsheets',
 ])
 
 async function routeApi(req, res, { pathname, searchParams }) {
@@ -742,7 +819,7 @@ async function routeApi(req, res, { pathname, searchParams }) {
   const path = scope ? '/api' + scope[2] : pathname
   if (req.method === 'GET' && path === '/api/health') {
     const root = scope ? workspaces.rootFor(scope[1]) : workspaces.legacyRoot
-    return sendJson(res, 200, { app: 'codex-canvas', root })
+    return sendJson(res, 200, { app: 'orbiwise', root })
   }
   const scoped = scope && workspaces.open(scope[1], { createLegacy: false })
   if (req.method === 'GET' && path === '/api/models') {
@@ -755,43 +832,13 @@ async function routeApi(req, res, { pathname, searchParams }) {
   await handle()
 }
 
-async function serveBuild(req, res, pathname) {
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    throw new HttpError(405, 'Метод не поддерживается.')
-  }
-  const path = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).slice(1)
-  const file = resolve(buildRoot, path)
-  const fileRelative = relative(buildRoot, file)
-  if (!fileRelative || isAbsolute(fileRelative) || fileRelative === '..' || fileRelative.startsWith(`..${sep}`)) {
-    throw new HttpError(404, 'Файл не найден.')
-  }
-  let data
-  try {
-    data = await readFile(file)
-  } catch (error) {
-    if (['ENOENT', 'EISDIR', 'ENOTDIR'].includes(error.code)) {
-      if (pathname === '/') {
-        throw new HttpError(404, 'Сначала собери интерфейс командой pnpm build.')
-      }
-      throw new HttpError(404, 'Файл не найден.')
-    }
-    throw error
-  }
-  res.writeHead(200, {
-    'Content-Type': mimeTypes[extname(file)] ?? 'application/octet-stream',
-    'Content-Length': data.length,
-    'X-Content-Type-Options': 'nosniff',
-  })
-  res.end(req.method === 'HEAD' ? undefined : data)
-}
-
 const server = createServer(async (req, res) => {
   try {
     const url = requestUrl(req)
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       await routeApi(req, res, url)
     } else {
-      await serveBuild(req, res, url.pathname)
+      await serveBuild(req, res, url.pathname, buildRoot)
     }
   } catch (error) {
     if (res.destroyed) {
@@ -810,11 +857,12 @@ const server = createServer(async (req, res) => {
 })
 
 server.listen(port, '127.0.0.1', () => {
-  console.log(`Orbis: http://127.0.0.1:${server.address().port}`)
+  console.log(`Orbiwise: http://127.0.0.1:${server.address().port}`)
 })
 
 function shutdown() {
   codex.close()
+  presentations.close()
   server.close()
 }
 

@@ -1,18 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { setImmediate } from 'node:timers/promises'
-import { playDance } from '../src/anime-dance.js'
+import { playDance, releaseDance } from '../src/anime-dance.js'
+
+const movie = '/assets/stage.mp4'
 
 function stage(t) {
   const page = new EventTarget()
   const video = {
     ownerDocument: page,
     src: '',
+    poster: 'still.webp',
+    currentTime: 0,
     paused: true,
-    play() { this.paused = false },
+    async play() { this.paused = false },
     pause() { this.paused = true },
+    removeAttribute(key) { this[key] = '' },
+    load() { this.currentTime = 0 },
   }
-  t.after(() => URL.revokeObjectURL(video.src))
+  t.mock.method(video, 'load')
   function hide(hidden) {
     page.hidden = hidden
     page.dispatchEvent(new Event('visibilitychange'))
@@ -20,51 +25,66 @@ function stage(t) {
   return { video, hide }
 }
 
-test('Dance playback waits for visibility and reuses the same clip after a pause', async t => {
+test('The native movie URL is attached only when visible and retained across pauses', t => {
   const { video, hide } = stage(t)
-  const request = t.mock.method(globalThis, 'fetch', async () => new Response('clip'))
   hide(true)
-  const pause = playDance(video, 'stage.mp4')
-  assert.equal(request.mock.callCount(), 0)
+  const pause = playDance(video, movie)
+  assert.equal(video.src, '')
+  assert.ok(video.paused)
   hide(false)
-  hide(true)
-  hide(false)
-  await setImmediate()
+  assert.equal(video.src, movie)
   assert.equal(video.paused, false)
-  const url = video.src
-  assert.match(url, /^blob:/)
+  video.currentTime = 3
   hide(true)
-  assert.equal(video.paused, true)
+  assert.ok(video.paused)
   hide(false)
   assert.equal(video.paused, false)
   pause()
   hide(true)
   hide(false)
-  assert.equal(video.paused, true)
-  const stop = playDance(video, 'stage.mp4')
+  assert.ok(video.paused)
+  const stop = playDance(video, movie)
   assert.equal(video.paused, false)
-  assert.equal(video.src, url)
-  assert.equal(request.mock.callCount(), 1)
+  assert.equal(video.src, movie)
+  assert.equal(video.currentTime, 3)
+  assert.equal(video.load.mock.callCount(), 0)
   stop()
 })
 
-test('Pausing during a load prevents late playback and cancels the request', async t => {
+test('Pausing with a pending play request handles the native cancellation', async t => {
   const { video } = stage(t)
-  const request = t.mock.method(globalThis, 'fetch', async () => new Response('clip'))
-  const pause = playDance(video, 'stage.mp4')
+  const { promise, reject } = Promise.withResolvers()
+  video.play = () => promise
+  const pause = playDance(video, movie)
   pause()
-  await setImmediate()
-  assert.equal(request.mock.calls[0].arguments[1].signal.aborted, true)
-  assert.equal(video.src, '')
-  assert.equal(video.paused, true)
+  reject(new DOMException('Playback interrupted', 'AbortError'))
+  await Promise.resolve()
+  assert.equal(video.src, movie)
+  assert.ok(video.paused)
 })
 
-test('An unavailable clip leaves the poster in place', async t => {
-  const { video } = stage(t)
-  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 404 }))
-  const stop = playDance(video, 'stage.mp4')
-  await setImmediate()
-  assert.equal(video.src, '')
-  assert.equal(video.paused, true)
+test('Blocked autoplay leaves the poster available and visibility changes can retry', async t => {
+  const { video, hide } = stage(t)
+  t.mock.method(video, 'play', async () => { throw new DOMException('Blocked', 'NotAllowedError') }, { times: 1 })
+  const stop = playDance(video, movie)
+  await Promise.resolve()
+  assert.ok(video.paused)
+  assert.equal(video.poster, 'still.webp')
+  hide(true)
+  hide(false)
+  assert.equal(video.paused, false)
   stop()
+})
+
+test('An unavailable clip or unmount releases the native resource once and preserves the poster', t => {
+  const { video } = stage(t)
+  releaseDance(video)
+  assert.equal(video.load.mock.callCount(), 0)
+  const stop = playDance(video, movie)
+  releaseDance(video)
+  stop()
+  releaseDance(video)
+  assert.equal(video.src, '')
+  assert.equal(video.poster, 'still.webp')
+  assert.equal(video.load.mock.callCount(), 1)
 })

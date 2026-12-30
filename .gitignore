@@ -2,6 +2,15 @@ node_modules/
 dist/
 canvas-workspace/
 canvas-workspace-boards/
+.codex-canvas*.json
+.orbiwise-drawing.json
+.projects/
+chat_archive/
 .env
 .env.*
 .DS_Store
+*.log
+__pycache__/
+*.pyc
+
+/Orbiwise.app/

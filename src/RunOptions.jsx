@@ -16,11 +16,11 @@ const effortLabels = {
   persistent: 'Длительная работа',
 };
 
-function modelName(model) {
+export function modelName(model) {
   return model.displayName || model.model || model.id;
 }
 
-function effortName(effort) {
+export function effortName(effort) {
   return effortLabels[effort] || effort;
 }
 

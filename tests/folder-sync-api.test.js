@@ -112,7 +112,17 @@ for await (const line of createInterface({input: process.stdin})) {
     const childBoard = await request(`/api/workspaces/${child.workspace.id}/board`)
     assert.deepEqual(childBoard.nodes.map(n => n.path), ['Notes.md'])
     const childCatalog = await request(`/api/workspaces/${child.workspace.id}/project/chats`)
-    assert.equal(childCatalog.nodes.find(n => n.kind === 'chat').threadId, 'thread-nested')
+    const childChat = childCatalog.nodes.find(n => n.kind === 'chat')
+    assert.equal(childChat.threadId, 'thread-nested')
+    const scope = `/api/workspaces/${child.workspace.id}`
+    const deleted = await request(`${scope}/chat/${childChat.id}`, 'DELETE', {
+      path: null, artifactPath: null, threadId: childChat.threadId,
+    })
+    assert.deepEqual(deleted.board.nodes, childBoard.nodes)
+    const after = await request(scope + '/project/chats')
+    assert.deepEqual(after.chats, [])
+    assert.ok(!after.nodes.some(n => n.kind === 'chat'))
+    assert.ok((await request('/api/project/chats')).chats.some(c => c.id === childChat.threadId))
   } finally {
     if (server && server.exitCode === null && server.signalCode === null) {
       server.kill()

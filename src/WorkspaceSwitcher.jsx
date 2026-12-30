@@ -1,35 +1,44 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChartNoAxesCombined, Check, ChevronDown, CornerLeftUp, Folder, FolderOpen, FolderTree, Plus, Trash2, FolderClosed } from 'lucide-react';
+import {
+  ArrowLeft, ChartNoAxesCombined, Check, ChevronDown, CornerLeftUp, Eye, EyeOff, Folder, FolderClosed,
+  FolderOpen, FolderTree, MoreHorizontal, Plus, Trash2,
+} from 'lucide-react';
 import { useFolderActions } from './useFolderActions.jsx';
+import { hiddenFoldersKey, readHiddenFolders, setFolderHidden, workspaceMenu } from './workspace-menu.js';
 
-function workspaceRows(workspaces) {
-  const remaining = new Map(workspaces.map(item => [item.id, item]));
-  const children = new Map();
-  for (const item of remaining.values()) {
-    const parentId = item.id !== 'default' && remaining.has(item.parentWorkspaceId) ? item.parentWorkspaceId : null;
-    if (!children.has(parentId)) children.set(parentId, []);
-    children.get(parentId).push(item);
-  }
-
-  const rows = [];
-  function visit(root) {
-    const pending = [{ workspace: root, depth: 0 }];
-    while (pending.length) {
-      const row = pending.pop();
-      if (!remaining.delete(row.workspace.id)) continue;
-      rows.push(row);
-      const items = children.get(row.workspace.id) ?? [];
-      for (let i = items.length - 1; i >= 0; i--) {
-        pending.push({ workspace: items[i], parent: row.workspace, depth: row.depth + 1 });
-      }
-    }
-  }
-
-  for (const root of children.get(null) ?? []) visit(root);
-  // A cycle has no root. Break one link so the boards remain reachable without a loop in Up.
-  for (const item of remaining.values()) visit(item);
-  return rows;
+function FolderActions({ folder, hidden, back, onVisibility, onTrash }) {
+  return (
+    <div className="workspace-folder-actions">
+      <button type="button" className="workspace-switcher-item" onClick={back} aria-label="Назад к списку папок">
+        <ArrowLeft size={15} aria-hidden="true" />
+        <span>{folder ? folder.title : 'Скрытые папки'}</span>
+      </button>
+      {folder ? <>
+        <p>{folder.root}</p>
+        <button type="button" className="workspace-switcher-item" onClick={() => onVisibility(folder.id, true)}>
+          <EyeOff size={16} aria-hidden="true" /> Убрать из списка
+        </button>
+        <p>Файлы, доски и чаты останутся на месте.</p>
+        {folder.id !== 'default' && <button type="button" className="workspace-switcher-item workspace-trash"
+          onClick={() => onTrash(folder)}>
+          <Trash2 size={16} aria-hidden="true" /> В Корзину macOS…
+        </button>}
+      </> : <>
+        <p>Выбери папку, чтобы вернуть её в список.</p>
+        <ul className="workspace-switcher-list" aria-label="Скрытые папки">
+          {hidden.map(item => (
+            <li key={item.id}>
+              <button type="button" className="workspace-switcher-item" title={item.root}
+                aria-label={`Вернуть в список «${item.title}»`} onClick={() => onVisibility(item.id, false)}>
+                <Eye size={16} aria-hidden="true" /><span>{item.title}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </>}
+    </div>
+  );
 }
 
 export default function WorkspaceSwitcher({
@@ -37,6 +46,9 @@ export default function WorkspaceSwitcher({
   listError, onRetry,
 }) {
   const [open, setOpen] = useState(false);
+  const [hiddenIds, setHiddenIds] = useState(readHiddenFolders);
+  const [actionsId, setActionsId] = useState(null);
+  const [showHidden, setShowHidden] = useState(false);
   const { showForm, form, title, chooseFolder, nativePicker, pending, creating } = useFolderActions({
     onCreate, onOpenFolder, onDone: () => close(true),
   });
@@ -44,17 +56,40 @@ export default function WorkspaceSwitcher({
   const trigger = useRef(null);
   const popup = useRef(null);
   const panelId = useId();
-  // Keep old parent links navigable without suggesting the old implicit folder.
-  const rows = useMemo(() => workspaceRows(workspaces.filter(item =>
-    item.id !== 'default' || activeId === 'default' || workspaces.some(w => w.id === activeId && w.parentWorkspaceId === 'default')
-  )), [workspaces, activeId]);
-  const { workspace: active, parent } = rows.find(row => row.workspace.id === activeId) ?? {};
+  const { active, parent, rows, hidden } = useMemo(() =>
+    workspaceMenu(workspaces, activeId, hiddenIds), [workspaces, activeId, hiddenIds]);
+  const folder = actionsId && workspaces.find(item => item.id === actionsId);
+  const managing = Boolean(folder || (showHidden && hidden.length));
+  const returnFocus = useRef(null);
+  const back = useCallback(() => {
+    setActionsId(null);
+    setShowHidden(false);
+  }, []);
+
+  function changeVisibility(id, hide) {
+    setHiddenIds(setFolderHidden(id, hide));
+    returnFocus.current = hide ? null : id;
+    back();
+  }
+
   const close = useCallback((restoreFocus = false) => {
     if (pending.current) return;
     setOpen(false);
+    returnFocus.current = null;
+    back();
     showForm(null);
     if (restoreFocus) trigger.current?.focus({ preventScroll: true });
-  }, [pending, showForm]);
+  }, [pending, showForm, back]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    setHiddenIds(readHiddenFolders());
+    function sync(event) {
+      if (!event.key || event.key === hiddenFoldersKey) setHiddenIds(readHiddenFolders());
+    }
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, [open]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -80,7 +115,11 @@ export default function WorkspaceSwitcher({
 
     reposition();
     if (!title) {
-      const focus = element.querySelector('[aria-current="true"]') ?? element.querySelector('button') ?? element;
+      const restored = !managing && returnFocus.current
+        ? [...element.querySelectorAll('[data-folder]')].find(item => item.dataset.folder === returnFocus.current)
+        : null;
+      if (!managing) returnFocus.current = null;
+      const focus = restored ?? element.querySelector('[aria-current="true"]') ?? element.querySelector('button') ?? element;
       focus.focus();
     }
     doc.addEventListener('pointerdown', outside, true);
@@ -89,13 +128,14 @@ export default function WorkspaceSwitcher({
       doc.removeEventListener('pointerdown', outside, true);
       win.removeEventListener('resize', reposition);
     };
-  }, [close, open, title]);
+  }, [close, open, title, managing]);
 
   function navigate(event) {
     event.stopPropagation();
     if (event.key === 'Escape' && open) {
       event.preventDefault();
-      close(true);
+      if (managing) back();
+      else close(true);
       return;
     }
     if (form || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
@@ -143,14 +183,17 @@ export default function WorkspaceSwitcher({
       </button>
       {open && createPortal(
         <div ref={popup} id={panelId} className="workspace-switcher-panel" role="region"
-          aria-label={title ?? 'Папки'} aria-busy={creating} tabIndex={-1}>
-          {form ?? (
+          aria-label={managing ? (folder?.title ?? 'Скрытые папки') : title ?? 'Папки'} aria-busy={creating} tabIndex={-1}>
+          {managing ? (
+            <FolderActions folder={folder} hidden={hidden} back={back} onVisibility={changeVisibility}
+              onTrash={item => { close(); onTrashFolder(item); }} />
+          ) : form ?? (
             <>
-              {workspaces.length > 0 && (
+              {rows.length > 0 && (
                 <ul className="workspace-switcher-list" aria-label="Список папок">
                   {rows.map(({ workspace: { id, title, root }, depth }) => (
                     <li key={id} aria-level={depth + 1} style={{ paddingInlineStart: Math.min(depth, 7) * 16 }}>
-                      <button type="button" className="workspace-switcher-item" title={root}
+                      <button type="button" className="workspace-switcher-item" title={root} data-folder={id}
                         disabled={creating}
                         aria-current={id === activeId ? 'true' : undefined}
                         onClick={() => { close(true); onSwitch(id); }}>
@@ -158,11 +201,11 @@ export default function WorkspaceSwitcher({
                         <span>{title}</span>
                         {id === activeId && <Check size={15} strokeWidth={2} aria-hidden="true" />}
                       </button>
-                      {id !== 'default' && <button type="button" className="icon-btn workspace-trash" disabled={creating}
-                        title="Удалить папку" aria-label={`Удалить папку «${title}»`}
-                        onClick={() => { close(); onTrashFolder({ id, title, root }); }}>
-                        <Trash2 size={15} aria-hidden="true" />
-                      </button>}
+                      <button type="button" className="icon-btn workspace-folder-more" disabled={creating}
+                        title="Действия с папкой" aria-label={`Действия с папкой «${title}»`}
+                        onClick={() => { returnFocus.current = id; setActionsId(id); }}>
+                        <MoreHorizontal size={16} aria-hidden="true" />
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -174,6 +217,12 @@ export default function WorkspaceSwitcher({
                 </div>
               )}
               <div className="workspace-switcher-actions">
+                {hidden.length > 0 && (
+                  <button type="button" className="workspace-switcher-item" disabled={creating}
+                    onClick={() => setShowHidden(true)}>
+                    <EyeOff size={16} aria-hidden="true" /><span>Скрытые папки · {hidden.length}</span>
+                  </button>
+                )}
                 <button type="button" className="workspace-switcher-item workspace-switcher-add" disabled={creating} onClick={chooseFolder}>
                   <FolderOpen size={16} aria-hidden="true" /><span>{creating ? 'Выбор папки…' : nativePicker ? 'Выбрать папку…' : 'Открыть папку'}</span>
                 </button>

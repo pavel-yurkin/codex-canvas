@@ -1,6 +1,6 @@
 // Both the editor's pre-send flush and the server's context reader must use
 // exactly the same ordered set of sources, including cards in linked frames.
-const maxSources = 12;
+export const maxSources = 12;
 
 export function linkedSources({ nodes, edges }, chatId) {
   const byId = new Map();

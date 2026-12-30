@@ -1,5 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Handle, Position, useStore } from '@xyflow/react';
+import { isSpreadsheet } from './spreadsheets.js';
+import { isPresentation } from './presentations.js';
+import { SpreadsheetCard } from './Spreadsheet.jsx';
+import { PresentationCard } from './Presentation.jsx';
+import ConnectionHandles from './ConnectionHandles.jsx';
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useStore } from '@xyflow/react';
 import { ArrowUpRight, Check, File, FileText, Folder, Image, LayoutDashboard, Palette, Pencil, StickyNote, Unlink2 } from 'lucide-react';
 import { NoteOverview, useArtifact } from './ArtifactPreview.jsx';
 import { MarkdownImageRevision } from './BoardMarkdown.jsx';
@@ -14,8 +19,7 @@ function MediaCard({ node, selected, Icon, linkStart, headingTitle, headingActio
   return (
     <article className={`media-node media-node-${node.kind}${selected || linkStart ? ' media-node-selected' : ''}${className ? ' ' + className : ''}`}
       aria-label={label}>
-      <Handle type="target" id="in" position={Position.Left} />
-      <Handle type="source" id="out" position={Position.Right} />
+      <ConnectionHandles />
       <div className="media-node-heading">
         <Icon size={16} aria-hidden="true" />
         {headingTitle ?? <strong title={node.title}>{node.title}</strong>}
@@ -288,6 +292,8 @@ export function WorkspaceNode({ data, selected }) {
 }
 
 export function DirectoryEntryNode({ data, selected }) {
+  if (isSpreadsheet(data.node)) return <SpreadsheetCard Card={MediaCard} data={data} selected={selected} />;
+  if (isPresentation(data.node)) return <PresentationCard Card={MediaCard} data={data} selected={selected} />;
   const { node, linkStart, placing, openFolder, reveal } = data;
   const folder = node.kind === 'folder';
   const name = node.path?.split('/').at(-1) || node.title;
@@ -326,13 +332,23 @@ export function MarkdownNode({ data, selected }) {
       && left + node.width * zoom > 0 && top + node.height * zoom > 0;
     return inViewport ? 'preview' : 'card';
   });
+  return <MarkdownCard node={node} selected={selected} linkStart={linkStart} detail={detail}
+    openMarkdown={placing || detail === 'title' ? null : openMarkdown} openNote={openNote}
+    markdownRevision={markdownRevision} overviewHeading={overviewHeading} />;
+}
+
+// Selection and panning replace the canvas data wrappers. Only redraw a note
+// when its own content, controls or level of detail actually changes.
+const MarkdownCard = memo(function MarkdownCard({
+  node, selected, linkStart, detail, openMarkdown, openNote, markdownRevision, overviewHeading,
+}) {
   const showPreview = detail === 'preview';
   const { artifact, error, imageRevision } = useArtifact(node.id, true, node.path + ':' + markdownRevision, showPreview);
   const { heading: previewHeading, markdown } = useMemo(() => notePreview(artifact?.markdown ?? null), [artifact?.markdown]);
   const heading = showPreview && artifact ? previewHeading : overviewHeading ?? previewHeading;
   const title = heading || node.title;
   const label = title === node.title ? title : `${title} — файл ${node.title}`;
-  const edit = !placing && (
+  const edit = openMarkdown && (
     <button className="icon-btn markdown-edit-button nodrag nopan" type="button"
       title="Открыть заметку" aria-label="Открыть заметку"
       onClick={event => { event.stopPropagation(); openMarkdown(node.id); }}>
@@ -351,4 +367,4 @@ export function MarkdownNode({ data, selected }) {
       )}
     </MediaCard>
   );
-}
+});

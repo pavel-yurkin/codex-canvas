@@ -79,7 +79,25 @@ function axisCoordinates(start, end, lower, upper, obstacles, lowKey, highKey) {
   return [...coordinates].sort((a, b) => a - b);
 }
 
-function axisCandidates(obstacles, lines, horizontal) {
+// A large folder can contain thousands of labels. Split its bounds into
+// strips so each new row or column only scans obstacles in the same strip.
+function obstacleStrips(obstacles, bounds, horizontal) {
+  const count = 32;
+  const origin = horizontal ? bounds.top : bounds.left;
+  const span = (horizontal ? bounds.bottom : bounds.right) - origin;
+  if (obstacles.length < 128 || span <= 0) return () => obstacles;
+  const bucket = value => Math.max(0, Math.min(count - 1, Math.floor((value - origin) * count / span)));
+  const strips = Array.from({ length: count }, () => []);
+  for (const rect of obstacles) {
+    const first = bucket(horizontal ? rect.top : rect.left);
+    const last = bucket(horizontal ? rect.bottom : rect.right);
+    for (let i = first; i <= last; i++) strips[i].push(rect);
+  }
+  return coordinate => strips[bucket(coordinate)];
+}
+
+function axisCandidates(obstacles, lines, horizontal, bounds) {
+  const strip = obstacleStrips(obstacles, bounds, horizontal);
   const cache = new Map();
   let cached = 0;
   return (coordinate, start, end) => {
@@ -88,8 +106,8 @@ function axisCandidates(obstacles, lines, horizontal) {
       // A route may run along the edge of a padded obstacle, while lines along
       // that same edge still contribute to the cost of sharing a corridor.
       const blocked = horizontal
-        ? obstacles.filter(rect => rect.top < coordinate && rect.bottom > coordinate)
-        : obstacles.filter(rect => rect.left < coordinate && rect.right > coordinate);
+        ? strip(coordinate).filter(rect => rect.top < coordinate && rect.bottom > coordinate)
+        : strip(coordinate).filter(rect => rect.left < coordinate && rect.right > coordinate);
       const crossings = horizontal
         ? lines.filter(line => line.bounds.top <= coordinate && line.bounds.bottom >= coordinate)
         : lines.filter(line => line.bounds.left <= coordinate && line.bounds.right >= coordinate);
@@ -154,8 +172,8 @@ function findRoute(first, last, bounds, obstacles, lines, budget) {
   const crossings = lines.filter(line => intersects(bounds, line.bounds));
   const xs = axisCoordinates(first.x, last.x, bounds.left, bounds.right, nearby, 'left', 'right');
   const ys = axisCoordinates(first.y, last.y, bounds.top, bounds.bottom, nearby, 'top', 'bottom');
-  const horizontalLines = axisCandidates(nearby, crossings, true);
-  const verticalLines = axisCandidates(nearby, crossings, false);
+  const horizontalLines = axisCandidates(nearby, crossings, true, bounds);
+  const verticalLines = axisCandidates(nearby, crossings, false, bounds);
   const keyOf = (column, row, axis) => (row * xs.length + column) * 3 + axis;
   const pointOf = key => {
     const index = Math.floor(key / 3);
@@ -192,17 +210,26 @@ function findRoute(first, last, bounds, obstacles, lines, budget) {
     const column = index % xs.length;
     const row = Math.floor(index / xs.length);
     const previousAxis = key % 3;
-    for (const [nextColumn, nextRow, axis] of [[column - 1, row, 1], [column + 1, row, 1], [column, row - 1, 2], [column, row + 1, 2]]) {
+    // Visit left, right, up and down in that order to preserve tie breaking.
+    for (let direction = 0; direction < 4; direction++) {
+      const axis = direction < 2 ? 1 : 2;
+      const step = direction % 2 === 0 ? -1 : 1;
+      const nextColumn = axis === 1 ? column + step : column;
+      const nextRow = axis === 2 ? row + step : row;
       const x = xs[nextColumn];
       const y = ys[nextRow];
       if (x === undefined || y === undefined) continue;
+      const length = Math.abs(x - current.x) + Math.abs(y - current.y);
+      const base = length + (previousAxis && previousAxis !== axis ? bendCost : 0);
+      const next = keyOf(nextColumn, nextRow, axis);
+      const best = distances.get(next) ?? Infinity;
+      // Crossings only add cost. Avoid scanning obstacles for a step that
+      // cannot improve the best known route even in an empty corridor.
+      if (distance + base >= best) continue;
       const candidates = axis === 1 ? horizontalLines(y, current.x, x) : verticalLines(x, current.y, y);
       if (!candidates) continue;
-      const length = Math.abs(x - current.x) + Math.abs(y - current.y);
-      const cost = length + (previousAxis && previousAxis !== axis ? bendCost : 0) + lineCost(current, { x, y }, candidates);
-      const next = keyOf(nextColumn, nextRow, axis);
-      const sum = distance + cost;
-      if (sum >= (distances.get(next) ?? Infinity)) continue;
+      const sum = distance + (base + lineCost(current, { x, y }, candidates));
+      if (sum >= best) continue;
       distances.set(next, sum);
       parents.set(next, key);
       queue.push({ key: next, distance: sum, priority: sum + estimate(x, y, axis) });
@@ -351,4 +378,14 @@ export function roundedGraphPath(points) {
     path += ` L ${entry} Q ${point.x},${point.y} ${exit}`;
   }
   return path + ` L ${last.x},${last.y}`;
+}
+
+// Keep worker messages small. Straight segments are drawn from live card
+// coordinates even while an obstacle search is still running.
+export function graphDetours({ cards, frames, links, dotOffset }) {
+  const detours = new Map();
+  for (const [id, points] of routeGraphEdges(cards, frames, links, dotOffset)) {
+    if (points.length > 2) detours.set(id, { first: points[0], last: points.at(-1), path: roundedGraphPath(points) });
+  }
+  return detours;
 }
