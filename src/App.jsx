@@ -50,7 +50,6 @@ const tools = [
   { id: 'select', label: 'Курсор', key: 'V', Icon: MousePointer2 },
   { id: 'hand', label: 'Рука', key: 'H', Icon: Hand },
   { id: 'draw', label: 'Рисовать', key: 'P', Icon: Pencil },
-  ...chatPresets.filter(item => item.key).map(({ id, label, key }) => ({ id, label, key, chatPreset: id, Icon: MessageSquare })),
   { id: 'sticky', label: 'Стикер', key: '5', Icon: StickyNote },
   { id: 'frame', label: 'Папка', Icon: Folder },
   { id: 'workspace', label: 'Доска', Icon: LayoutDashboard },
@@ -218,7 +217,7 @@ function NameDialog({ dialog, pending, submit, close }) {
   const labeling = dialog.kind === 'edge';
   const title = labeling ? 'Подпись связи' : dialog.kind === 'frame' ? 'Новая папка' : 'Новый чат';
   const Icon = labeling ? Link2 : deleting ? Folder : icons[dialog.kind];
-  const [presetId, setPresetId] = useState(dialog.chatPreset ?? '');
+  const [presetId, setPresetId] = useState('');
   useEffect(() => {
     (inputRef.current ?? cancelRef.current)?.focus();
     inputRef.current?.select();
@@ -293,9 +292,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   const [largeChatId, setLargeChatId] = useState(previous.largeChatId);
   const [edgeId, setEdgeId] = useState(null);
   const edgePoint = useRef(null);
-  const [toolId, setToolId] = useState(previous.toolId);
-  const activeTool = tools.find(tool => tool.id === toolId);
-  const mode = activeTool.chatPreset ? 'chat' : toolId;
+  const [mode, setMode] = useState(previous.toolId);
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [navigation, setNavigation] = useState(readNavigationMode);
   const [minimap, setMinimap] = useState(previous.minimap);
@@ -797,9 +794,9 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
 
   useLayoutEffect(() => {
     saveCanvasSession(workspaceId, {
-      selectedIds, openedChatId, largeChatId, minimap, navigatorOpen, detailsOpen, toolId, presentationId,
+      selectedIds, openedChatId, largeChatId, minimap, navigatorOpen, detailsOpen, toolId: mode, presentationId,
     });
-  }, [selectedIds, openedChatId, largeChatId, minimap, navigatorOpen, detailsOpen, toolId, presentationId]);
+  }, [selectedIds, openedChatId, largeChatId, minimap, navigatorOpen, detailsOpen, mode, presentationId]);
 
   useEffect(() => {
     const activate = () => {
@@ -939,7 +936,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
         setMinimap(value => !value);
         return;
       }
-      const tool = key === '1' ? tools[0] : tools.find(item => item.key?.toLowerCase() === key);
+      const tool = tools.find(item => item.key?.toLowerCase() === key);
       if (tool && !seeding && !event.repeat && !event.shiftKey) {
         event.preventDefault();
         changeMode(tool.id);
@@ -976,7 +973,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   }, [navigation]);
 
   function changeMode(next) {
-    setToolId(next);
+    setMode(next);
     setNavigatorOpen(false);
     setLinkStart(null);
     dragItem.current = null;
@@ -1223,9 +1220,9 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     setOpenedChatId(null);
   }
 
-  function makeDialog(kind, parent, point, chatPreset) {
+  function makeDialog(kind, parent, point) {
     const pos = insertionPosition(kind, parent, point);
-    setDialog({ kind, parent, pos, chatPreset });
+    setDialog({ kind, parent, pos });
     changeMode('select');
   }
 
@@ -1661,7 +1658,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     }
   }
 
-  function placeAt(event, kind, chatPreset) {
+  function placeAt(event, kind) {
     const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
     if (kind === 'workspace') return addWorkspaceLink(point);
     const parent = frameAt(point, targets);
@@ -1670,7 +1667,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       return addFiles([new File([], name, { type: 'text/markdown' })], point, parent);
     }
     if (kind === 'sticky') addSticker(parent, point);
-    else makeDialog(kind, parent, point, chatPreset);
+    else makeDialog(kind, parent, point);
   }
 
   function saveEdges(edges) {
@@ -1751,7 +1748,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     if (panning) return;
     const node = board.nodes.find(entry => entry.id === item.id);
     if (!node) return;
-    if (placementModes.has(mode)) placeAt(event, mode, activeTool.chatPreset);
+    if (placementModes.has(mode)) placeAt(event, mode);
     else if (mode === 'link') {
       if (node.kind === 'workspace') return notify('Ссылки на доски служат для перехода между досками.');
       if (!linkStart) setLinkStart(node.id);
@@ -2202,7 +2199,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     },
     onPaneClick: event => {
       if (panning) return;
-      if (placementModes.has(mode)) placeAt(event, mode, activeTool.chatPreset);
+      if (placementModes.has(mode)) placeAt(event, mode);
       else { closeChat(); setEdgeId(null); setLinkStart(null); }
     },
     onDoubleClick: event => {
@@ -2331,7 +2328,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     <div ref={canvasFoot} className={`canvas-foot${edgeId ? ' canvas-foot-edge' : ''}`}>
       <span className="canvas-status" title={folderChats.error}><span />{folderChats.status === 'loading' ? 'Ищем чаты…' : folderChats.status === 'error' ? 'Чаты не загружены' : 'Локальная папка'}</span>
       <nav className="tool-dock" aria-label="Инструменты канваса">
-        {tools.filter(item => !item.chatPreset).map(({ id, Icon, key, label, title }) => {
+        {tools.map(({ id, Icon, key, label, title }) => {
           return (
             <button type="button" key={id} title={title ?? (key ? `${label} (${key})` : label)} aria-label={label}
               aria-keyshortcuts={key} aria-pressed={mode === id}

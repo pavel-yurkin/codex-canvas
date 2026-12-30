@@ -102,11 +102,13 @@ Right-click empty space in the sidebar and choose **Создать папку**,
 
 | Key or gesture | Action |
 | --- | --- |
-| `V` or `1` | Select the cursor. Drag across empty space to select several cards. |
+| `V` | Select the cursor. Drag across empty space to select several cards. |
 | Shift-click | Add a card to the selection or remove it. Drag the selection to move it. |
 | `H` or hold Space | Use the hand tool or pan temporarily. |
-| `2`, `3`, `4` | Choose Astra Ultra, Sol Ultra, or Sol High, then click to place the chat. |
-| `⌘1` to `⌘4` | [Open a quick chat](#quick-chats) in a tab. Click the corresponding button at the bottom of the canvas for the same action. |
+| `⌘1` | Open GPT-6.3 Astra Ultra in a chat tab. |
+| `⌘2` | Open GPT-6.2 Sol Ultra in a chat tab. |
+| `⌘3` | Open GPT-6.2 Sol Normal in a chat tab. |
+| `⌘4` | [Assign the fourth quick chat](#quick-chats). This button starts empty. |
 | `⌘,` | Configure the four quick chat buttons for this folder. |
 | `P` | [Draw](#draw-on-the-board) on the canvas. |
 | `N` | Place a Markdown file. |

@@ -83,7 +83,7 @@ The folder menu check hides a parent and the active workspace, reloads the page 
 
 The canvas removal check verifies Delete, Backspace, toolbar and context menu actions, cancellation, hiding and restoring cards, closing deleted tabs and retrying after a partial failure. It covers chat transcripts, unopened chats, unsent drafts and mixed selections. A temporary workspace registry moves files to a test directory in place of the system Trash.
 
-The quick chat check (`node scripts/check-chat-shortcuts.mjs`) uses a temporary server, two workspaces and a simulated CLI. It verifies all four shortcuts, recall after reload, split-pane focus, drafts, remapping, cancellation, resetting, new chats and model settings on a sent turn. Set `BROWSER=webkit` to run it with WebKit.
+The quick chat check (`node scripts/check-chat-shortcuts.mjs`) uses a temporary server, two workspaces and a simulated CLI. With the hand tool active, pressing 1–4 alone should leave it active. The physical V key selects the cursor in English and Russian layouts. The check verifies the model and reasoning settings for ⌘1–3, the empty ⌘4 slot, recall after reload, split-pane focus, drafts, remapping, cancellation, resetting, new chats and model settings on a sent turn. Set `BROWSER=webkit` to run it with WebKit.
 
 The folder creation check uses the board writer in a temporary directory. It verifies the sidebar context menu in an empty workspace, a populated tree and a narrow pane. It checks keyboard access, cancellation, nested paths on disk, placement, focus and reload.
 

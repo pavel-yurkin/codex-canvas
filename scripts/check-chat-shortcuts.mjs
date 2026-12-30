@@ -77,7 +77,7 @@ try {
   const slot = n => dock.locator(`[data-chat-slot="${n}"]`)
   const settings = dock.getByRole('button', { name: 'Настройки быстрых чатов', exact: true })
   const dialog = page.locator('[aria-labelledby="chat-shortcuts-title"]')
-  const field = name => dialog.locator(`select[data-slot-${name}="4"]`)
+  const field = (name, n = 4) => dialog.locator(`select[data-slot-${name}="${n}"]`)
   const action = field('action')
   const save = async () => {
     await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
@@ -102,12 +102,36 @@ try {
   await dock.waitFor()
   assert.equal(await dock.locator('button[data-chat-slot]').count(), 4)
   assert.equal(await page.locator('.canvas-foot').getByRole('button', { name: /Слайды|Импортировать презентацию/ }).count(), 0)
+  await settings.waitFor()
+  for (const n of [1, 2, 3, 4]) assert.equal(await slot(n).getAttribute('aria-keyshortcuts'), 'Meta+' + n)
+
+  // Bare digits must leave the active tool alone. Physical V also works with a Russian layout.
+  const tools = page.locator('.tool-dock')
+  const hand = tools.getByRole('button', { name: 'Рука', exact: true })
+  const cursor = tools.getByRole('button', { name: 'Курсор', exact: true, pressed: true })
+  await hand.click()
+  for (const n of [1, 2, 3, 4]) {
+    await page.keyboard.press('Digit' + n)
+    assert.equal(await hand.getAttribute('aria-pressed'), 'true', 'Unexpected tool change on ' + n)
+    assert.equal(await page.locator('.placement-hint').count(), 0)
+    assert.equal(await dialog.isVisible(), false)
+  }
+  await page.keyboard.press('KeyV')
+  await cursor.waitFor()
+  await hand.click()
+  assert.equal(await hand.getAttribute('aria-pressed'), 'true')
+  await hand.dispatchEvent('keydown', { key: 'м', code: 'KeyV', bubbles: true, cancelable: true })
+  await cursor.waitFor()
   await shot('chat-shortcuts')
   await press(4)
   await dialog.waitFor()
   assert.equal(await action.inputValue(), 'empty')
   await dialog.locator('[data-slot-effort="3"]:enabled').waitFor()
-  assert.equal(await dialog.locator('[data-slot-effort="3"]').inputValue(), 'medium')
+  for (const [index, { model, effort }] of expected.entries()) {
+    assert.equal(await field('action', index + 1).inputValue(), 'pin')
+    assert.equal(await field('model', index + 1).inputValue(), model)
+    assert.equal(await field('effort', index + 1).inputValue(), effort)
+  }
   await shot('chat-shortcuts-settings')
   await press(1)
   await action.selectOption('pin')
@@ -201,7 +225,7 @@ try {
   assert.equal(await dialog.locator('[data-slot-action="2"]').inputValue(), 'pin')
   assert.equal((await request('/workspaces/' + other.id + '/board')).nodes.length, 0)
   assert.deepEqual(errors, [])
-  console.log('Chat shortcuts, model and reasoning, CLI turn, drafts, saved bindings, new chats and narrow dock passed in', browser.browserType().name())
+  console.log('Bare digits, physical V, chat shortcuts, model and reasoning, CLI turn, drafts, saved bindings, new chats and narrow dock passed in', browser.browserType().name())
 } finally {
   await browser?.close()
   if (server.kill()) await once(server, 'exit')

@@ -1,12 +1,9 @@
-import { chatPresets } from './chat-presets.js';
+import { quickChatPresets } from './chat-presets.js';
 
 const storageKey = id => 'orbiwise-chat-shortcuts:' + id;
 
 export function defaultChatShortcuts() {
-  const slots = ['astra-ultra', 'sol-ultra', 'sol-medium'].map(id => {
-    const { model, effort } = chatPresets.find(item => item.id === id);
-    return { action: 'pin', model, effort };
-  });
+  const slots = quickChatPresets.map(({ model, effort }) => ({ action: 'pin', model, effort }));
   return [...slots, { action: 'empty' }];
 }
 
