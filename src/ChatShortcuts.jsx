@@ -7,7 +7,7 @@ import './chat-shortcuts.css';
 
 const settingsLabel = 'Настройки быстрых чатов';
 
-export function ChatShortcuts({ slots, nodes, onLaunch, busy, disabled }) {
+export function ChatShortcuts({ slots, nodes, onLaunch, active, busy, disabled }) {
   return (
     <nav className="chat-shortcuts" aria-label="Быстрые чаты">
       {slots.map((slot, index) => {
@@ -15,11 +15,13 @@ export function ChatShortcuts({ slots, nodes, onLaunch, busy, disabled }) {
         const empty = !chat && !slot.model;
         const key = '⌘' + (index + 1);
         const label = chat?.title ?? (empty ? 'Назначить' : shortcutTitle(slot));
-        const hint = chat ? 'Открыть чат' : empty ? 'Назначить чат' : slot.action === 'pin' ? 'Создать и привязать чат' : 'Создать новый чат';
+        const hint = chat ? 'Открыть чат' : empty ? 'Назначить чат' : slot.action === 'pin'
+          ? 'Поставить чат на канвас и привязать' : 'Поставить новый чат на канвас';
         const Icon = chat ? MessageSquare : empty ? Plus : slot.action === 'pin' ? Pin : MessageSquarePlus;
         return (
           <button key={key} type="button" className="chat-shortcut" data-chat-slot={index + 1}
-            data-empty={empty} aria-busy={busy === index} disabled={disabled || busy !== null}
+            data-empty={empty} aria-busy={busy === index} aria-pressed={slot.model ? active === index : undefined}
+            disabled={disabled || busy !== null}
             title={key + ' · ' + hint + (empty ? '' : ' · ' + label) + '\nПравая кнопка мыши — настроить'}
             aria-label={key + ' · ' + (empty ? hint : label)} aria-keyshortcuts={'Meta+' + (index + 1)}
             onClick={() => onLaunch(index)} onContextMenu={event => {
@@ -120,7 +122,7 @@ export function ChatShortcutSettings({ slots, nodes, catalog, initial, save, clo
           <h2 id="chat-shortcuts-title">Быстрые чаты</h2>
           <button type="button" className="icon-btn" aria-label="Закрыть настройки" onClick={close}><X size={18} /></button>
         </div>
-        <p>Настройки действуют в этой папке. В режиме «Создать и привязать» первое нажатие создаёт чат, а последующие открывают ту же переписку.</p>
+        <p>Выбери модель кнопкой или сочетанием клавиш и кликни на канвас. «Всегда новый» создаёт отдельный чат каждый раз. «Создать и привязать» запоминает поставленный чат и дальше открывает его во вкладке.</p>
         <div className="shortcut-row shortcut-head" aria-hidden="true">
           <span>Клавиши</span><span>Действие</span><span>Модель или чат</span><span>Рассуждения</span>
         </div>

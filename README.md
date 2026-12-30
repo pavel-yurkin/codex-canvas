@@ -105,9 +105,9 @@ Right-click empty space in the sidebar and choose **Создать папку**,
 | `V` | Select the cursor. Drag across empty space to select several cards. |
 | Shift-click | Add a card to the selection or remove it. Drag the selection to move it. |
 | `H` or hold Space | Use the hand tool or pan temporarily. |
-| `⌘1` | Open GPT-6.3 Astra Ultra in a chat tab. |
-| `⌘2` | Open GPT-6.2 Sol Ultra in a chat tab. |
-| `⌘3` | Open GPT-6.2 Sol Normal in a chat tab. |
+| `⌘1` | Choose GPT-6.3 Astra Ultra, then click the canvas to place a new chat. |
+| `⌘2` | Choose GPT-6.2 Sol Ultra, then click the canvas to place a new chat. |
+| `⌘3` | Choose GPT-6.2 Sol Normal, then click the canvas to place a new chat. |
 | `⌘4` | [Assign the fourth quick chat](#quick-chats). This button starts empty. |
 | `⌘,` | Configure the four quick chat buttons for this folder. |
 | `P` | [Draw](#draw-on-the-board) on the canvas. |
@@ -199,7 +199,9 @@ See [Run locally](#run-locally) for the required tools. The server checks its ex
 
 ### Quick chats
 
-Click one of the four buttons beside the canvas tools or use its shortcut from any tab. The first call creates a chat card in the workspace root and opens its tab. Later calls return to the same conversation, including after a restart. No message is sent until you submit it.
+Press `⌘1`, `⌘2` or `⌘3` from any tab, or click a model beside the canvas tools. The canvas shows the selected model. **Click where you want the chat**, including inside a folder frame. A new card appears there, ready for typing. Orbiwise names it automatically and leaves the canvas open. Use the card’s tab button to open the conversation in a separate tab.
+
+Press another shortcut to change the model before placing the card. Press `Esc` or `V` to cancel. Choosing a model alone creates no file. Codex receives a request only when you send a message.
 
 | Shortcut | Initial model | Reasoning effort |
 | --- | --- | --- |
@@ -208,7 +210,7 @@ Click one of the four buttons beside the canvas tools or use its shortcut from a
 | `⌘3` | GPT-6.2 Sol | Normal (`medium`) |
 | `⌘4` | Unassigned | Opens settings |
 
-Use the gear beside the buttons, right-click a button or press `⌘,`. **Создать и привязать** creates a conversation on first use. Choose **Чат из папки** to link an existing conversation, **Всегда новый** to start a fresh chat on each press or **Не назначено** to clear a button. **Сбросить** restores the initial choices. Click **Сохранить** to apply changes. Reassigning a button keeps the earlier chat and its files.
+Use the gear beside the buttons, right-click a button or press `⌘,`. **Всегда новый** lets you place a fresh card each time. **Создать и привязать** lets you place one card and opens that conversation in a tab on subsequent presses. **Чат из папки** opens an existing conversation directly. **Не назначено** clears a button. **Сбросить** restores the initial choices. Click **Сохранить** to apply changes. Reassigning a button keeps the earlier chat and its files.
 
 Bindings are saved per folder in this app or browser profile. Model and reasoning options depend on the signed-in Codex account. If a preset is unavailable, choose a model from the list in settings. On keyboards without Command or when a browser reserves a shortcut, use the buttons on the canvas.
 
@@ -310,7 +312,7 @@ The macOS app lists these commands in **Вкладки**. Orbiwise also accepts 
 | `⇧⌘T` | Reopen the last closed tab |
 | `⇧⌘[` / `⇧⌘]` | Switch to the previous or next tab |
 
-Use `Ctrl+Tab` or `Ctrl+Shift+Tab` to cycle through both panes. `Ctrl+1` through `Ctrl+9` select tabs by position, starting in the left pane. `⌘5` through `⌘9` also select tabs. The first four Command shortcuts open [quick chats](#quick-chats).
+Use `Ctrl+Tab` or `Ctrl+Shift+Tab` to cycle through both panes. `Ctrl+1` through `Ctrl+9` select tabs by position, starting in the left pane. `⌘5` through `⌘9` also select tabs. The first four Command shortcuts control [quick chats](#quick-chats).
 
 With the tab strip focused, use `←` / `→` to navigate, `Home` / `End` to jump to the first or last tab in that pane, and `Alt+Shift+←` / `Alt+Shift+→` to reorder. Press `Shift+F10` to open the tab menu or `Delete` to close an unpinned document or chat.
 

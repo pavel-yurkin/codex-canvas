@@ -283,7 +283,7 @@ h1, h2, h3, p { margin: 0; }
   gap: 9px; white-space: nowrap; background: var(--panel); color: var(--content); border: 1px solid var(--line-strong); border-radius: 9px;
   padding: 7px 8px 7px 11px; font-size: 12px; box-shadow: var(--shadow-sm); pointer-events: none;
 }
-.mode-markdown .placement-hint { width: max-content; max-width: calc(100% - 20px); white-space: normal; }
+:is(.mode-chat, .mode-markdown) .placement-hint { width: max-content; max-width: calc(100% - 20px); white-space: normal; overflow-wrap: anywhere; }
 .placement-hint button {
   pointer-events: auto; padding: 3px 6px; border: 0; border-radius: 5px;
   background: var(--raised); color: var(--link-text); font-weight: 600;

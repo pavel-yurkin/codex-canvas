@@ -52,6 +52,7 @@
 }
 .chat-shortcut[data-empty="true"] span { color: inherit; }
 .chat-shortcut:hover { background: var(--hover); border-color: var(--line-active); color: var(--ink); }
+.chat-shortcut[aria-pressed="true"] { background: var(--accent-wash); border-color: var(--accent); color: var(--accent-text); }
 .chat-shortcut:focus-visible { outline-offset: -2px; }
 @container canvas (max-width: 455px) {
   .chat-shortcut strong { font-size: 9px; }

@@ -26,6 +26,8 @@ The frontend uses React, React Flow, and Vite. The server uses Node.js ES module
 
 ## Storage and behavior
 
+- Quick chat shortcuts and buttons use the same placement mode in `src/App.jsx`. Command+1–3 choose a model, then a canvas click creates the chat in its enclosing folder. Command+4 starts empty. Existing bindings open a tab. Escape or V cancels placement without creating files.
+
 - The root URL resumes the last successfully opened folder in this profile. A direct workspace link takes precedence. The first launch, `/?picker`, an explicitly closed folder and a missing registration show the picker. Always check the catalog before loading a board and only consume drafts after the board loads. Newly created folders and registrations live under `canvas-workspace-boards/` by default. `canvas-workspace/` is the legacy folder for `?workspace=default` links. Override the legacy and storage roots with `CANVAS_VAULT_DIR` and `CANVAS_WORKSPACES_DIR`. Use separate, non-nested roots.
 - Each opened folder saves layout and cards in its own `.codex-canvas.json`. Newly created folders have a `.codex-canvas-workspace.json` marker. Existing folders are registered under `.projects/` in the workspace storage root.
 - Flush changed Markdown sources before saving connectors. `PUT /edges` and other mutations can return `changedMarkdown` IDs. Reload clean editors and preserve dirty drafts. Keep generated link ownership private to the board. Never write these links to a transcript.

@@ -331,7 +331,8 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   const [runOptions, setRunOptions] = useState(() => savedWorkspace?.runOptions ?? readChatState(optionsStorageKey));
   useChatSession(workspaceId, { chatDrafts, chatFiles, runOptions });
   const hasChats = useMemo(() => board.nodes.some(node => node.kind === 'chat' && !node.archived), [board.nodes]);
-  const [chatSlots, setChatSlots] = useState(() => readChatShortcuts(workspaceId));
+  const [chatSlots, setChatSlots] = useState(() => readChatShortcuts(workspaceId, initialBoard.nodes));
+  const [placementSlot, setPlacementSlot] = useState(null);
   const [launchingSlot, setLaunchingSlot] = useState(null);
   const catalog = useModelCatalog(hasChats || dialog?.kind === 'shortcuts');
   // Keep input updates independent of React Flow’s node store.
@@ -451,6 +452,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   const initialFit = useRef(canvasFitPending);
   const fitInitialChats = useRef(!viewport.defaultViewport);
   const restoredChat = useRef(viewport.defaultViewport ? previous.openedChatId : null);
+  const placedChat = useRef(null);
   const canvas = useRef(null);
   const canvasFoot = useRef(null);
   const drawingRef = useRef(null);
@@ -831,11 +833,14 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       const top = 50;
       const right = 18;
       const bottom = (canvasFoot.current?.offsetHeight ?? 36) + 24;
-      const zoom = Math.max(0.25, Math.min(
+      // Respect the scale the user chose for placement. Only pan if the
+      // expanded composer would fall outside the visible canvas.
+      const zoom = placedChat.current === inlineId ? current.zoom : Math.max(0.25, Math.min(
         1.15, Math.max(0.9, current.zoom),
         (canvasSize.width - left - right) / editorWidth,
         (canvasSize.height - top - bottom) / editorHeight,
       ));
+      placedChat.current = null;
       const x = Math.min(
         canvasSize.width - right - (origin.x + editorWidth) * zoom,
         Math.max(left - origin.x * zoom, current.x + origin.x * (current.zoom - zoom)),
@@ -972,13 +977,14 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     try { localStorage.setItem('codex-canvas-navigation', navigation); } catch { /* The preference remains in memory. */ }
   }, [navigation]);
 
-  function changeMode(next) {
+  function changeMode(next, slot = null) {
     setMode(next);
+    setPlacementSlot(slot);
     setNavigatorOpen(false);
     setLinkStart(null);
     dragItem.current = null;
     highlightFrame(null);
-    if (next === 'draw' || next === 'link') {
+    if (next === 'draw' || next === 'link' || slot !== null) {
       closeChat();
       setEdgeId(null);
     }
@@ -1090,8 +1096,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     setDialog({ kind: 'chat', pos: newTabPosition(), paneId });
   }
 
-  // Both the tab picker and quick chats create a reachable card without
-  // displacing existing cards or changing the restored camera position.
+  // Items created from a tab have no click position on the canvas.
   function newTabPosition(kind = 'chat') {
     const center = canvasInsertionPoint();
     const { width, height } = dimensions(kind);
@@ -1119,16 +1124,30 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     document.querySelector('.chat-tab[data-chat-id="' + CSS.escape(id) + '"] .message-editor textarea')?.focus({ preventScroll: true });
   }
 
-  async function launchShortcut(index, configure = false) {
+  function launchShortcut(index, configure = false) {
     if (switchingCanvasRef.current || seeding || dialog || presentationId || launchingSlot !== null) return;
     closeContextMenu();
     const slot = chatSlots[index];
     const chat = slot && shortcutChat(slot, nodesById);
     if (configure || (!chat && !slot?.model)) {
+      if (placementSlot !== null) changeMode('select');
       setDialog({ kind: 'shortcuts', initial: index });
       return;
     }
-    if (chat) return openShortcutTab(chat.id);
+    if (chat) {
+      if (placementSlot !== null) changeMode('select');
+      return openShortcutTab(chat.id);
+    }
+    if (placementSlot === index) return changeMode('select');
+    document.activeElement?.blur?.();
+    dispatchWorkspace({ type: 'select', tabId: CANVAS_TAB_ID });
+    changeMode('chat', index);
+  }
+
+  async function placeQuickChat(index, parent, point) {
+    if (launchingSlot !== null || switchingCanvasRef.current) return;
+    const slot = chatSlots[index];
+    changeMode('select');
     setLaunchingSlot(index);
     try {
       const { model, effort } = slot;
@@ -1136,13 +1155,17 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       const titles = new Set(board.nodes.filter(node => node.kind === 'chat').map(node => node.title));
       let title = name;
       for (let n = 2; titles.has(title); n++) title = name + ' ' + n;
-      const input = { kind: 'chat', title, runDefaults: { model, effort }, ...newTabPosition(), ...dimensions('chat') };
-      const created = await queueNodeWrite('quick-chat', () => api('/nodes', 'POST', input));
+      const bounds = { ...insertionPosition('chat', parent, point), ...dimensions('chat', parent) };
+      const created = await queueNodeWrite('quick-chat', () =>
+        createCanvasNode({ kind: 'chat', title, runDefaults: { model, effort } }, parent, bounds));
       mergeNode(created);
       if (slot.action === 'pin') {
         updateShortcuts(chatSlots.map((item, i) => i === index ? { action: 'existing', chatId: created.id } : item));
       }
-      if (!switchingCanvasRef.current) openShortcutTab(created.id);
+      if (!switchingCanvasRef.current) {
+        placedChat.current = created.id;
+        open(created.id);
+      }
     } catch (error) {
       notify(error.message, true);
     } finally {
@@ -1411,6 +1434,24 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     }
   }
 
+  async function createCanvasNode(input, parent, bounds) {
+    // Apply frame resizes together with the new child, even when WebKit
+    // is observing the parent. Failed creates still keep any saved resizes.
+    const resized = new Map();
+    try {
+      if (parent) await fitInside(parent.id, bounds, frame => resized.set(frame.id, frame));
+      return await api('/nodes', 'POST', { ...input, parentId: parent?.id ?? null, ...bounds });
+    } finally {
+      if (resized.size) setBoard(current => ({
+        ...current,
+        nodes: current.nodes.map(frame => {
+          const size = resized.get(frame.id);
+          return size ? { ...frame, width: size.width, height: size.height } : frame;
+        }),
+      }));
+    }
+  }
+
   function discuss(items, beside = false) {
     closeContextMenu();
     if (items.length > maxSources) return notify('Для чата можно выбрать до ' + maxSources + ' карточек.', true);
@@ -1460,22 +1501,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
         item = await api('/nodes/' + node.id, 'PATCH', { title });
       } else {
         const bounds = { ...pos, ...dimensions(kind, parent) };
-        // Commit frame sizes and the child in the same render. Mounting a
-        // child during its parent's resize notification can trip WebKit's
-        // observer loop guard. A failed create still leaves saved resizes.
-        const resized = new Map();
-        try {
-          if (parent) await fitInside(parent.id, bounds, frame => resized.set(frame.id, frame));
-          item = await api('/nodes', 'POST', { kind, title, parentId: parent?.id ?? null, chatPreset, ...bounds });
-        } finally {
-          if (resized.size) setBoard(current => ({
-            ...current,
-            nodes: current.nodes.map(frame => {
-              const size = resized.get(frame.id);
-              return size ? { ...frame, width: size.width, height: size.height } : frame;
-            }),
-          }));
-        }
+        item = await createCanvasNode({ kind, title, chatPreset }, parent, bounds);
       }
       if (node?.kind !== 'sticky') mergeNode(item);
       setDialog(null);
@@ -1662,6 +1688,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
     if (kind === 'workspace') return addWorkspaceLink(point);
     const parent = frameAt(point, targets);
+    if (kind === 'chat' && placementSlot !== null) return placeQuickChat(placementSlot, parent, point);
     if (kind === 'markdown') {
       const name = nextMarkdownName(board.nodes, parent);
       return addFiles([new File([], name, { type: 'text/markdown' })], point, parent);
@@ -2331,12 +2358,12 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
         {tools.map(({ id, Icon, key, label, title }) => {
           return (
             <button type="button" key={id} title={title ?? (key ? `${label} (${key})` : label)} aria-label={label}
-              aria-keyshortcuts={key} aria-pressed={mode === id}
+              aria-keyshortcuts={key} aria-pressed={mode === id && placementSlot === null}
               disabled={seeding}
               onClick={event => {
                 if (id === 'spreadsheet') setDialog({ kind: 'spreadsheet' });
                 else if (id === 'markdown' && event.shiftKey) openMarkdownPicker();
-                else changeMode(mode === id ? 'select' : id);
+                else changeMode(mode === id && placementSlot === null ? 'select' : id);
               }}>
               <Icon size={20} strokeWidth={1.8} aria-hidden="true" /><span>{label}</span>
               {key && <span className="tool-key" aria-hidden="true">{key}</span>}
@@ -2344,7 +2371,8 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
           );
         })}
       </nav>
-      <ChatShortcuts slots={chatSlots} nodes={nodesById} onLaunch={onChatShortcut} busy={launchingSlot} disabled={seeding} />
+      <ChatShortcuts slots={chatSlots} nodes={nodesById} onLaunch={onChatShortcut} active={placementSlot}
+        busy={launchingSlot} disabled={seeding} />
       <div className="canvas-controls">
         {edgeId && <button className="button outline" type="button" onClick={() => {
           saveEdges(board.edges.filter(edge => edge.id !== edgeId));
@@ -2446,8 +2474,9 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
         )}
 
         {toolHints[mode] && (
-          <div className="placement-hint">
-            {mode === 'link' && linkStart ? 'Выбери вторую карточку · в Markdown появится ссылка' : toolHints[mode]}
+          <div className="placement-hint" role="status">
+            {placementSlot !== null ? shortcutTitle(chatSlots[placementSlot]) + ' · Кликни на канвас, чтобы создать чат'
+              : mode === 'link' && linkStart ? 'Выбери вторую карточку · в Markdown появится ссылка' : toolHints[mode]}
             {mode === 'markdown' && (
               <button type="button" onClick={openMarkdownPicker} title="Импортировать существующий файл Markdown">
                 Импорт…

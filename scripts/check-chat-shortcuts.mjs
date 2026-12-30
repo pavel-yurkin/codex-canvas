@@ -89,13 +89,46 @@ try {
     await dock.waitFor()
   }
   const composer = chat => page.locator(`[id$="-panel-${chat.id}"] .chat-tab textarea`)
-  async function create(n, options) {
-    const response = page.waitForResponse(r => r.url().endsWith(scope + '/nodes') && r.request().method() === 'POST')
-    await press(n)
-    const chat = await (await response).json()
+  const card = chat => page.locator(`.board-flow .react-flow__node[data-id="${chat.id}"]`)
+  const hint = page.locator('.placement-hint')
+  const isCreate = request => request.url().endsWith(scope + '/nodes') && request.method() === 'POST'
+  let posts = 0
+  page.on('request', request => { if (isCreate(request)) posts++ })
+  async function choose(n, byButton = false) {
+    const before = posts
+    if (byButton) await slot(n).click()
+    else await press(n)
+    await dock.waitFor()
+    const title = await slot(n).locator('strong').innerText()
+    await hint.filter({ hasText: title }).waitFor()
+    assert.equal(await slot(n).getAttribute('aria-pressed'), 'true')
+    assert.equal(posts, before, 'Choosing a shortcut must not write a file before placement')
+  }
+  async function place(n, options, x, y, byButton = false) {
+    const before = posts
+    const tabs = page.getByRole('tab')
+    const count = await tabs.count()
+    await choose(n, byButton)
+    const pane = await page.locator('.board-flow').boundingBox()
+    const [response] = await Promise.all([
+      page.waitForResponse(r => isCreate(r.request())),
+      page.mouse.click(pane.x + x, pane.y + y),
+    ])
+    const chat = await response.json()
     assert.deepEqual(chat.runDefaults, options)
-    await composer(chat).waitFor()
+    await card(chat).waitFor()
+    await hint.waitFor({ state: 'hidden' })
+    const box = await card(chat).boundingBox()
+    assert.ok(box.x <= pane.x + x && pane.x + x <= box.x + box.width
+      && box.y <= pane.y + y && pane.y + y <= box.y + box.height, 'Card must appear under the pointer')
+    assert.equal(posts, before + 1)
+    assert.equal(await tabs.count(), count, 'Placement must not open another tab')
+    assert.equal(await page.getByRole('dialog').count(), 0)
     return chat
+  }
+  async function openTab(chat) {
+    await card(chat).getByRole('button', { name: 'Открыть чат в отдельной вкладке' }).click()
+    await composer(chat).waitFor()
   }
 
   await page.goto(base + '/?workspace=' + workspace.id)
@@ -128,7 +161,7 @@ try {
   assert.equal(await action.inputValue(), 'empty')
   await dialog.locator('[data-slot-effort="3"]:enabled').waitFor()
   for (const [index, { model, effort }] of expected.entries()) {
-    assert.equal(await field('action', index + 1).inputValue(), 'pin')
+    assert.equal(await field('action', index + 1).inputValue(), 'new')
     assert.equal(await field('model', index + 1).inputValue(), model)
     assert.equal(await field('effort', index + 1).inputValue(), effort)
   }
@@ -139,10 +172,22 @@ try {
   await dialog.waitFor({ state: 'hidden' })
   assert.deepEqual(await chats(), [existing], 'An empty shortcut or modal must not create a chat')
 
-  const first = await create(1, expected[0])
+  await choose(1, true)
+  await page.keyboard.press('Escape')
+  await hint.waitFor({ state: 'hidden' })
+  await cursor.waitFor()
+  assert.notEqual(await slot(1).getAttribute('aria-pressed'), 'true')
+  assert.equal(posts, 0)
+
+  const first = await place(1, expected[0], 80, 110)
+  await openTab(first)
   await composer(first).fill('Черновик первого чата')
-  await create(2, expected[1])
-  const third = await create(3, expected[2])
+  // The shortcut returns from an editor to the canvas without losing the draft.
+  const second = await place(2, expected[1], 450, 110)
+  const again = await place(2, expected[1], 815, 110, true)
+  assert.notEqual(again.id, second.id)
+  const third = await place(3, expected[2], 80, 290)
+  await openTab(third)
   await composer(third).fill('Проверь данные')
   await page.locator('.chat-tab .editor-send').click()
   await page.locator('.chat-tab .message.assistant').waitFor()
@@ -151,6 +196,11 @@ try {
 
   await page.reload()
   await composer(third).waitFor()
+  await canvas()
+  await settings.click()
+  await field('action', 1).selectOption('existing')
+  await field('chat', 1).selectOption(first.id)
+  await save()
   await press(1)
   assert.equal(await composer(first).inputValue(), 'Черновик первого чата')
   await page.getByRole('button', { name: 'Разделить рабочую область', exact: true }).click()
@@ -160,9 +210,9 @@ try {
   await composer(first).and(page.locator(':focus')).waitFor()
   await page.getByRole('button', { name: 'Объединить панели', exact: true }).first().click()
   await canvas()
-  await slot(3).click()
-  await composer(third).waitFor()
-  assert.equal((await chats()).length, 4, 'Recalling a shortcut must reuse the bound chat')
+  await slot(1).click()
+  await composer(first).waitFor()
+  assert.equal((await chats()).length, 5, 'Recalling a shortcut must reuse the bound chat')
 
   await canvas()
   for (const width of [1440, 1280, 1176, 768, 420]) {
@@ -188,7 +238,7 @@ try {
   await dock.waitFor()
   await press(4)
   await composer(existing).waitFor()
-  assert.equal((await chats()).length, 4)
+  assert.equal((await chats()).length, 5)
 
   await canvas()
   await settings.click()
@@ -199,8 +249,8 @@ try {
   await page.reload()
   await dock.waitFor()
   const custom = { model: terra, effort: 'high' }
-  const a = await create(4, custom)
-  const b = await create(4, custom)
+  const a = await place(4, custom, 805, 290)
+  const b = await place(4, custom, 80, 480)
   assert.notEqual(a.id, b.id, 'New-chat mode must open a fresh chat every time')
 
   await page.keyboard.press('Meta+Comma')
@@ -210,22 +260,66 @@ try {
   await canvas()
   await settings.click()
   assert.equal(await action.inputValue(), 'new', 'Cancelled reset must preserve settings')
+  await action.selectOption('pin')
+  await save()
+  const bound = await place(4, custom, 450, 480)
+  await page.reload()
+  await dock.waitFor()
+  await press(4)
+  await composer(bound).waitFor()
+  assert.equal((await chats()).length, 8, 'A pinned shortcut must open its original card after reload')
+  await canvas()
+  await settings.click()
   await action.selectOption('empty')
   await save()
   await press(4)
   assert.equal(await action.inputValue(), 'empty')
   await dialog.getByRole('button', { name: 'Отмена', exact: true }).click()
-  assert.equal((await chats()).length, 6, 'Clearing a binding must keep the original chat files')
+  assert.equal((await chats()).length, 8, 'Clearing a binding must keep the original chat files')
 
   const { workspace: other } = await request('/workspaces', { title: 'Вторая папка' })
   await page.goto(base + '/?workspace=' + other.id)
   await dock.waitFor()
   await slot(2).click({ button: 'right' })
   await dialog.waitFor()
-  assert.equal(await dialog.locator('[data-slot-action="2"]').inputValue(), 'pin')
+  assert.equal(await field('action', 2).inputValue(), 'new')
   assert.equal((await request('/workspaces/' + other.id + '/board')).nodes.length, 0)
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  const nested = '/workspaces/' + other.id + '/nodes'
+  const outer = await request(nested, { kind: 'frame', title: 'Планы', x: 100, y: 170, width: 1840, height: 1310 })
+  const inner = await request(nested, { kind: 'frame', title: 'Июнь', parentId: outer.id, x: 150, y: 270, width: 960, height: 660 })
+  await page.reload()
+  await card(inner).waitFor()
+  await page.getByRole('button', { name: 'Показать всю доску' }).click()
+  await page.waitForTimeout(300)
+  const zoom = page.locator('.zoom-controls span').first()
+  const scale = await zoom.innerText()
+  assert.ok(parseInt(scale) < 90)
+  await choose(1)
+  await choose(3)
+  await page.keyboard.press('KeyV')
+  await hint.waitFor({ state: 'hidden' })
+  await choose(2)
+  const frame = await card(inner).boundingBox()
+  const x = Math.round(frame.x + frame.width / 3)
+  const y = Math.round(frame.y + frame.height / 3)
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith(nested) && r.request().method() === 'POST'),
+    page.mouse.click(x, y),
+  ])
+  const placed = await response.json()
+  assert.equal(placed.parentId, inner.id)
+  assert.ok(placed.path.startsWith('Планы/Июнь/'))
+  assert.deepEqual(placed.runDefaults, expected[1])
+  await card(placed).locator('.message-editor textarea:focus').waitFor()
+  await page.waitForTimeout(250)
+  const box = await card(placed).boundingBox()
+  assert.equal(await zoom.innerText(), scale, 'Placing a quick chat must preserve the canvas zoom')
+  assert.ok(x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height)
+  assert.equal((await request('/workspaces/' + other.id + '/board')).nodes.length, 3)
   assert.deepEqual(errors, [])
-  console.log('Bare digits, physical V, chat shortcuts, model and reasoning, CLI turn, drafts, saved bindings, new chats and narrow dock passed in', browser.browserType().name())
+  console.log('Bare digits, physical V, shortcut placement and cancellation, CLI turn, drafts, binding and narrow dock passed in', browser.browserType().name())
 } finally {
   await browser?.close()
   if (server.kill()) await once(server, 'exit')
