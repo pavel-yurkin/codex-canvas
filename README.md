@@ -10,7 +10,7 @@ Orbiwise is a local visual workspace for Markdown notes, Codex chats, XLSX workb
 
 ## Run locally
 
-Install **Node.js 24+** and **pnpm**. To get a copy, sign in with a GitHub account that has access to the repository.
+Install **Git**, **Node.js 24+** and **pnpm**. Clone the public repository.
 
 ```sh
 git clone https://github.com/pavel-yurkin/orbiwise.git
@@ -35,7 +35,7 @@ Open [http://127.0.0.1:4322](http://127.0.0.1:4322) in your browser. Keep the te
 | [PowerPoint and OpenDocument slides](#present-slides) | Poppler and LibreOffice with `soffice`. |
 | Native folder picker, Finder and Trash | macOS. On other systems, enter an absolute folder path and manage files in your file manager. |
 
-**Try it in a fresh folder.** Choose **Новая папка**, enter a name, create the folder and click **Создать пример** on the empty board. The example creates two Markdown files, two sticky notes and a chat about a weekend hike. Open **Контекст** to inspect the chat’s sources. The example sends nothing to Codex until you submit a message. For a longer walkthrough, try the [analytics example](#analytics-example).
+**Try it in a fresh folder.** Choose **Новая папка**, enter a name, create the folder and click **Создать пример** on the empty board. The example creates two Markdown files, two sticky notes and a chat about a weekend hike. Open **Контекст** to inspect the chat’s sources. To try another model, [place a quick chat](#quick-chats) on the same board. For a longer walkthrough, try the [analytics example](#analytics-example).
 
 **Working with existing files.** Opening a folder edits files in place. Orbiwise saves [board metadata](#local-files) inside the folder. By default, new folders created in Orbiwise live in `canvas-workspace-boards/` inside this checkout. Back them up before moving or deleting the project.
 
@@ -102,7 +102,7 @@ Right-click empty space in the sidebar and choose **Создать папку**,
 
 | Key or gesture | Action |
 | --- | --- |
-| `V` | Select the cursor. Drag across empty space to select several cards. |
+| `V` | Select the cursor. The same physical key works in the Russian layout (`М`). Drag across empty space to select several cards. |
 | Shift-click | Add a card to the selection or remove it. Drag the selection to move it. |
 | `H` or hold Space | Use the hand tool or pan temporarily. |
 | `⌘1` | Choose GPT-6.3 Astra Ultra, then click the canvas to place a new chat. |
@@ -112,7 +112,7 @@ Right-click empty space in the sidebar and choose **Создать папку**,
 | `⌘,` | Configure the four quick chat buttons for this folder. |
 | `P` | [Draw](#draw-on-the-board) on the canvas. |
 | `N` | Place a Markdown file. |
-| `C` | Place a Codex chat. |
+| `C` | Click the canvas, enter a chat name and optionally choose a preset under **Настройки Codex**. |
 | `G` | Open the [relationship graph](#relationship-graph). |
 | `5` | Choose the sticky note tool, then click to place the note. |
 | `L` | Connect two cards by clicking the source and then the destination. |
@@ -199,9 +199,11 @@ See [Run locally](#run-locally) for the required tools. The server checks its ex
 
 ### Quick chats
 
-Press `⌘1`, `⌘2` or `⌘3` from any tab, or click a model beside the canvas tools. The canvas shows the selected model. **Click where you want the chat**, including inside a folder frame. A new card appears there, ready for typing. Orbiwise names it automatically and leaves the canvas open. Use the card’s tab button to open the conversation in a separate tab.
+1. **Choose a model.** Press `⌘1`, `⌘2` or `⌘3` from any tab, or click the matching button at the bottom of the canvas. Orbiwise brings the canvas into focus and highlights your choice.
+2. **Click where you want the chat.** Click inside a folder frame to use that folder as the chat’s working directory. Click outside all frames to use the workspace root.
+3. **Start typing.** Orbiwise names the card automatically and focuses its message box. The canvas stays open at the current zoom. Choose **Во вкладке** to move the conversation into a tab.
 
-Press another shortcut to change the model before placing the card. Press `Esc` or `V` to cancel. Choosing a model alone creates no file. Codex receives a request only when you send a message.
+Before clicking the canvas, choose another model to switch presets. Press `Esc`, `V` or the same shortcut again to cancel. The chat file is created on placement. Orbiwise sends your prompt to Codex only when you submit it.
 
 | Shortcut | Initial model | Reasoning effort |
 | --- | --- | --- |
@@ -210,9 +212,24 @@ Press another shortcut to change the model before placing the card. Press `Esc` 
 | `⌘3` | GPT-6.2 Sol | Normal (`medium`) |
 | `⌘4` | Unassigned | Opens settings |
 
-Use the gear beside the buttons, right-click a button or press `⌘,`. **Всегда новый** lets you place a fresh card each time. **Создать и привязать** lets you place one card and opens that conversation in a tab on subsequent presses. **Чат из папки** opens an existing conversation directly. **Не назначено** clears a button. **Сбросить** restores the initial choices. Click **Сохранить** to apply changes. Reassigning a button keeps the earlier chat and its files.
+![A new Sol Normal chat ready for typing inside the June report folder, beside a sales note and a sticky note](docs/images/quick-chat-placement.png)
 
-Bindings are saved per folder in this app or browser profile. Model and reasoning options depend on the signed-in Codex account. If a preset is unavailable, choose a model from the list in settings. On keyboards without Command or when a browser reserves a shortcut, use the buttons on the canvas.
+In this example, `⌘3` followed by a click inside **Отчёт за июнь** creates the chat in that folder. To include the sales figures in the next prompt, click **Добавить контекст** and choose **Продажи**. Placing cards side by side leaves them unconnected. See [what each connection sends](#connect-sources-to-a-chat).
+
+#### Customize a quick chat
+
+Press `⌘,`, click the gear or right-click a quick chat button. Choose an action and click **Сохранить**. Settings apply to this workspace in the current app or browser profile.
+
+| Action | What the shortcut does |
+| --- | --- |
+| **Всегда новый** | Lets you place a fresh chat each time. This is the default for `⌘1`–`⌘3`. |
+| **Создать и привязать** | Lets you place one chat. Later presses open that conversation in a tab. |
+| **Чат из папки** | Opens the conversation you select, even if its card is hidden. |
+| **Не назначено** | Opens settings so you can assign the button later. |
+
+If a shortcut opens an old conversation and you want to place new cards, set that button to **Всегда новый**. To restore all four defaults, click **Сбросить** and then **Сохранить**. Changing a binding keeps the original chat and its files. If you archive or delete a linked chat, its button offers to assign a chat again.
+
+On keyboards without Command or when a browser reserves a shortcut, use the buttons on the canvas. The number keys `1`–`4` alone leave the active tool unchanged. Model choices depend on your signed-in Codex account.
 
 ![Quick chat settings with three model presets and one unassigned button](docs/images/chat-shortcuts-settings.png)
 

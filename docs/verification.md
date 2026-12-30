@@ -83,7 +83,7 @@ The folder menu check hides a parent and the active workspace, reloads the page 
 
 The canvas removal check verifies Delete, Backspace, toolbar and context menu actions, cancellation, hiding and restoring cards, closing deleted tabs and retrying after a partial failure. It covers chat transcripts, unopened chats, unsent drafts and mixed selections. A temporary workspace registry moves files to a test directory in place of the system Trash.
 
-The quick chat check (`node scripts/check-chat-shortcuts.mjs`) uses a temporary server, two workspaces and a simulated CLI. With the hand tool active, pressing 1–4 alone should leave it active. The physical V key selects the cursor in English and Russian layouts. The check verifies the model and reasoning settings for ⌘1–3, the empty ⌘4 slot, cancellation before any file is created, repeated placement, composer focus and placement inside nested folders at reduced zoom. It also checks saved bindings, split panes, drafts, remapping, resetting and model settings on a sent turn. Set `BROWSER=webkit` to run it with WebKit.
+The [quick chat checks](#quick-chat-placement) use a temporary server, two workspaces and a simulated CLI. They cover keyboard and toolbar placement, saved bindings, split panes, drafts and the model settings sent to Codex.
 
 The folder creation check uses the board writer in a temporary directory. It verifies the sidebar context menu in an empty workspace, a populated tree and a narrow pane. It checks keyboard access, cancellation, nested paths on disk, placement, focus and reload.
 
@@ -102,6 +102,26 @@ for script in scripts/check-*.mjs; do
   [ "$script" = scripts/check-graph.mjs ] || BROWSER=webkit node "$script" || exit 1
 done
 ```
+
+## Quick chat placement
+
+Run these focused checks from the disposable build. The last command requires the WebKit installation described above.
+
+```sh
+node --test tests/chat-shortcuts.test.js tests/chat-defaults-api.test.js
+node scripts/check-chat-shortcuts.mjs
+BROWSER=webkit node scripts/check-chat-shortcuts.mjs
+```
+
+For a manual check, open a disposable workspace and use the [default shortcuts](../README.md#quick-chats).
+
+| Action | Expected result |
+| --- | --- |
+| Select **Рука** and press 1 through 4 individually. Then press the physical V key in either keyboard layout. | The digits leave the hand active. V selects the cursor. |
+| Press ⌘1, switch to ⌘3 and cancel with Escape, V or a second ⌘3. | The highlighted model changes. No chat or transcript is created. |
+| Zoom out, press ⌘2 and click inside a nested folder. | One Sol Ultra card appears under the pointer. The message field has focus, the zoom stays the same and the transcript belongs to the inner folder. |
+| Repeat the placement from a chat tab that has an unsent draft. | A separate card appears on the canvas. Returning to the original tab restores its draft. |
+| Assign ⌘4 to **Создать и привязать**, place a chat, reload and press ⌘4. | The same chat opens in a tab. No duplicate is created. |
 
 ## Performance
 
