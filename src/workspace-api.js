@@ -17,6 +17,7 @@ export function lastWorkspace() {
 }
 
 export function rememberWorkspace(id) {
+  if (independentWorkspaceWindow) return;
   try {
     if (id && validWorkspace.test(id)) localStorage.setItem(lastWorkspaceKey, id);
     else localStorage.removeItem(lastWorkspaceKey);
@@ -43,6 +44,9 @@ export function saveCanvasFolderTrail(id, previous) {
 // Only the bare start URL can resume a session. Never silently substitute
 // another folder for an invalid link or an explicit request for the picker.
 const search = globalThis.location?.search;
+const windowParameters = new URLSearchParams(search);
+export const independentWorkspaceWindow = windowParameters.get('window') === 'workspace';
+export const workspaceWindowFolder = independentWorkspaceWindow ? windowParameters.get('folder') : null;
 export const workspaceId = search ? workspaceFromSearch(search) : lastWorkspace();
 
 export function workspaceAPIPath(path, id = workspaceId) {
@@ -56,6 +60,20 @@ export function workspacePageURL(id, nodeId) {
   const query = new URLSearchParams({ workspace: id });
   if (nodeId && validNode.test(nodeId)) query.set('locate', nodeId);
   return '/?' + query;
+}
+
+export function workspaceWindowURL(id, folderPath) {
+  if (id == null && !folderPath) return '/?window=workspace';
+  if (!id || !validWorkspace.test(id)) return null;
+  const query = new URLSearchParams({ workspace: id, window: 'workspace' });
+  if (folderPath) query.set('folder', folderPath);
+  return '/?' + query;
+}
+
+export function workspaceNavigationURL(id, nodeId) {
+  const url = workspacePageURL(id, nodeId);
+  if (!independentWorkspaceWindow) return url;
+  return url + (url.includes('?') ? '&' : '?') + 'window=workspace';
 }
 
 export function workspaceLocateId(search) {

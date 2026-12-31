@@ -40,7 +40,7 @@ import { chatPresets } from './chat-presets.js';
 import { ChatShortcuts, ChatShortcutSettings } from './ChatShortcuts.jsx';
 import { readChatShortcuts, saveChatShortcuts, shortcutChat, shortcutTitle } from './chat-shortcuts.js';
 import { readCanvasFolderTrail, rememberWorkspace, saveCanvasFolderTrail, workspaceLocateId,
-  workspaceAPIPath, workspaceCatalog, workspaceId, workspacePageURL } from './workspace-api.js';
+  workspaceAPIPath, workspaceCatalog, workspaceId, workspaceNavigationURL, workspacePageURL } from './workspace-api.js';
 import { setFolderHidden, workspaceMenu } from './workspace-menu.js';
 import { saveWorkspaceSession, useChatSession } from './workspace-session.js';
 import { readCanvasSession, saveCanvasSession } from './canvas-session.js';
@@ -329,7 +329,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   });
   useEffect(() => {
     // Consume a direct chat URL once so a later reload restores the user's latest tab.
-    if (chatReference(location.search)) history.replaceState(null, '', workspacePageURL(workspaceId));
+    if (chatReference(location.search)) history.replaceState(null, '', workspaceNavigationURL(workspaceId));
   }, []);
   const chatScrollPositions = useRef(new Map());
   const [workspaces, setWorkspaces] = useState(initialWorkspaces);
@@ -585,7 +585,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       workspaceSwitchRef.current.allowNavigation();
       saveCanvasFolderTrail(targetId, trail);
       if (!targetId) rememberWorkspace(null);
-      window.location.replace(workspacePageURL(targetId, nodeId));
+      window.location.replace(workspaceNavigationURL(targetId, nodeId));
     } catch (error) {
       setSwitchingCanvas(false);
       switchingCanvasRef.current = false;
@@ -1361,7 +1361,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
 
   useEffect(() => {
     if (!locateOnLoad) return;
-    history.replaceState(null, '', workspacePageURL(workspaceId));
+    history.replaceState(null, '', workspaceNavigationURL(workspaceId));
     locateSource.current?.(workspaceId, locateOnLoad);
   }, [locateOnLoad, locateSource]);
 
@@ -1903,7 +1903,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       if (result.workspaces && !result.workspaces.some(item => item.id === workspaceId)) {
         editor.allowNavigation();
         rememberWorkspace(null);
-        window.location.replace('/');
+        window.location.replace(workspaceNavigationURL(null));
         return;
       }
       if (result.board || target.startsWith(rootPath + '/')) {

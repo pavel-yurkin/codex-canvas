@@ -2,12 +2,14 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft, ChartNoAxesCombined, Check, ChevronDown, ChevronRight, Eye, EyeOff, Folder, FolderClosed,
-  FolderOpen, FolderTree, LayoutDashboard, MoreHorizontal, Plus, Trash2,
+  ExternalLink, FolderOpen, FolderTree, LayoutDashboard, MoreHorizontal, Plus, Trash2,
 } from 'lucide-react';
 import { useFolderActions } from './useFolderActions.jsx';
 import { hiddenFoldersKey, readHiddenFolders, setFolderHidden, workspaceFolderTree, workspaceMenu } from './workspace-menu.js';
-import { workspaceCatalog } from './workspace-api.js';
+import { workspaceCatalog, workspaceWindowURL } from './workspace-api.js';
 import { isWindows, recycleBin } from './platform.js';
+
+const newWindowLabel = 'Открыть канвас в новом окне';
 
 function FolderActions({ folder, hidden, back, onVisibility, onTrash }) {
   return (
@@ -47,7 +49,7 @@ export default function WorkspaceSwitcher({
   workspaces, activeId, onSwitch, onCreate, onOpenFolder, onOpenSubfolder, onCloseFolder, onTrashFolder, onAddWorkspaceLink,
   listError, onRetry, backFolder, backLabel, onBack,
 }) {
-  const [open, setOpen] = useState(false);
+  const [menu, setMenu] = useState(null);
   const [hiddenIds, setHiddenIds] = useState(readHiddenFolders);
   const [actionsId, setActionsId] = useState(null);
   const [showHidden, setShowHidden] = useState(false);
@@ -59,8 +61,11 @@ export default function WorkspaceSwitcher({
   });
   const root = useRef(null);
   const trigger = useRef(null);
+  const windowTrigger = useRef(null);
   const popup = useRef(null);
   const panelId = useId();
+  const openingWindow = menu === 'window';
+  const anchor = openingWindow ? windowTrigger : trigger;
   const { active, hidden } = useMemo(() =>
     workspaceMenu(workspaces, activeId, hiddenIds), [workspaces, activeId, hiddenIds]);
   const { mainRow, rows, activeBranch } = useMemo(() =>
@@ -88,27 +93,38 @@ export default function WorkspaceSwitcher({
     back();
   }
 
-  function openMenu() {
+  function openMenu(next) {
+    if (pending.current) return;
     browse.current?.controller.abort();
     browse.current = { controller: new AbortController(), pending: new Set() };
     setBranchOverrides(new Map());
     setDiscovered(new Map());
-    setOpen(true);
+    returnFocus.current = null;
+    back();
+    showForm(null);
+    setMenu(next);
   }
 
   const close = useCallback((restoreFocus = false) => {
     if (pending.current) return;
     browse.current?.controller.abort();
-    setOpen(false);
+    setMenu(null);
     returnFocus.current = null;
     back();
     showForm(null);
-    if (restoreFocus) trigger.current?.focus({ preventScroll: true });
-  }, [pending, showForm, back]);
+    if (restoreFocus) anchor.current?.focus({ preventScroll: true });
+  }, [anchor, pending, showForm, back]);
+
+  function openWorkspaceWindow(id, path) {
+    const url = workspaceWindowURL(id, path);
+    if (!url) return;
+    window.open(url, '_blank', 'noopener,noreferrer');
+    close(true);
+  }
 
   useEffect(() => () => browse.current?.controller.abort(), []);
   useEffect(() => {
-    if (!open || managing || form || !browse.current || !onOpenSubfolder) return;
+    if (!menu || managing || form || !browse.current || !onOpenSubfolder) return;
     const { pending, controller: { signal } } = browse.current;
     for (const row of visible) {
       if (!row.open || !row.scope || discovered.has(row.id) || pending.has(row.id)) continue;
@@ -119,26 +135,26 @@ export default function WorkspaceSwitcher({
         () => { if (!signal.aborted) setDiscovered(current => new Map(current).set(row.id, null)); },
       ).finally(() => pending.delete(row.id));
     }
-  }, [open, managing, form, visible, discovered, onOpenSubfolder]);
+  }, [menu, managing, form, visible, discovered, onOpenSubfolder]);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!menu) return;
     setHiddenIds(readHiddenFolders());
     function sync(event) {
       if (!event.key || event.key === hiddenFoldersKey) setHiddenIds(readHiddenFolders());
     }
     window.addEventListener('storage', sync);
     return () => window.removeEventListener('storage', sync);
-  }, [open]);
+  }, [menu]);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!menu) return;
     const element = popup.current;
     const win = element.ownerDocument.defaultView;
     const doc = element.ownerDocument;
 
     function reposition() {
-      const { left, bottom } = trigger.current.getBoundingClientRect();
+      const { left, bottom } = anchor.current.getBoundingClientRect();
       const margin = 10;
       const width = Math.min(280, win.innerWidth - 2 * margin);
       const x = Math.max(margin, Math.min(left, win.innerWidth - width - margin));
@@ -168,21 +184,21 @@ export default function WorkspaceSwitcher({
       doc.removeEventListener('pointerdown', outside, true);
       win.removeEventListener('resize', reposition);
     };
-  }, [close, open, title, managing]);
+  }, [anchor, close, menu, title, managing]);
 
   function navigate(event) {
     event.stopPropagation();
-    if (event.key === 'Escape' && open) {
+    if (event.key === 'Escape' && menu) {
       event.preventDefault();
       if (managing) back();
       else close(true);
       return;
     }
     if (form || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    if (!open && !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    if (!menu && !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
     event.preventDefault();
-    if (!open) {
-      openMenu();
+    if (!menu) {
+      openMenu(event.target === windowTrigger.current ? 'window' : 'folder');
       return;
     }
     const buttons = [...popup.current.querySelectorAll('button:not(:disabled)')];
@@ -221,14 +237,21 @@ export default function WorkspaceSwitcher({
         <button type="button" className="workspace-switcher-item" title={root} data-folder={id}
           disabled={creating} aria-current={active ? 'true' : undefined}
           onClick={() => {
+            if (openingWindow) {
+              const target = id ?? row.workspace.workspaceId;
+              if (target) openWorkspaceWindow(target);
+              else openWorkspaceWindow(row.scope, row.path);
+              return;
+            }
             close(true);
             if (id) onSwitch(id);
             else onOpenSubfolder(root);
           }}>
           <Icon size={15} aria-hidden="true" /><span>{title}</span>
-          {active && <Check size={15} strokeWidth={2} aria-hidden="true" />}
+          {active ? <Check size={15} strokeWidth={2} aria-hidden="true" />
+            : openingWindow && <ExternalLink size={14} aria-hidden="true" />}
         </button>
-        {id && <button type="button" className="icon-btn workspace-folder-more" disabled={creating}
+        {id && !openingWindow && <button type="button" className="icon-btn workspace-folder-more" disabled={creating}
           title="Действия с папкой" aria-label={`Действия с папкой «${title}»`}
           onClick={() => { returnFocus.current = id; setActionsId(id); }}>
           <MoreHorizontal size={16} aria-hidden="true" />
@@ -253,15 +276,23 @@ export default function WorkspaceSwitcher({
       )}
       <button ref={trigger} type="button" className="workspace-switcher-trigger"
         aria-label={active ? 'Папка «' + active.title + '»' : 'Выбрать папку'}
-        aria-expanded={open} aria-controls={open ? panelId : undefined}
-        title={active?.root ?? 'Выбрать папку'} onClick={() => open ? close() : openMenu()}>
+        aria-expanded={menu === 'folder'} aria-controls={menu === 'folder' ? panelId : undefined}
+        title={active?.root ?? 'Выбрать папку'} onClick={() => menu === 'folder' ? close() : openMenu('folder')}>
         <FolderOpen size={15} strokeWidth={1.8} aria-hidden="true" />
         <span>{active?.title ?? 'Папки'}</span>
         <ChevronDown className="workspace-switcher-chevron" size={14} aria-hidden="true" />
       </button>
-      {open && createPortal(
+      <button ref={windowTrigger} type="button" className="workspace-window-trigger" disabled={creating}
+        aria-label={newWindowLabel} title={newWindowLabel}
+        aria-expanded={openingWindow} aria-controls={openingWindow ? panelId : undefined}
+        onClick={() => openingWindow ? close() : openMenu('window')}>
+        <ExternalLink size={15} aria-hidden="true" />
+        <span>Новое окно</span>
+      </button>
+      {menu && createPortal(
         <div ref={popup} id={panelId} className="workspace-switcher-panel" role="region"
-          aria-label={managing ? (folder?.title ?? 'Скрытые папки') : title ?? 'Папки'} aria-busy={creating} tabIndex={-1}>
+          aria-label={openingWindow ? newWindowLabel : managing ? (folder?.title ?? 'Скрытые папки') : title ?? 'Папки'}
+          aria-busy={creating} tabIndex={-1}>
           {managing ? (
             <FolderActions folder={folder} hidden={hidden} back={back} onVisibility={changeVisibility}
               onTrash={item => { close(); onTrashFolder(item); }} />
@@ -282,7 +313,11 @@ export default function WorkspaceSwitcher({
                   {onRetry && <button type="button" className="button outline" onClick={onRetry}>Повторить</button>}
                 </div>
               )}
-              <div className="workspace-switcher-actions">
+              {openingWindow ? <div className="workspace-switcher-actions">
+                <button type="button" className="workspace-switcher-item workspace-switcher-add" onClick={() => openWorkspaceWindow()}>
+                  <FolderOpen size={16} aria-hidden="true" /><span>Выбрать другую папку…</span>
+                </button>
+              </div> : <div className="workspace-switcher-actions">
                 {hidden.length > 0 && (
                   <button type="button" className="workspace-switcher-item" disabled={creating}
                     onClick={() => setShowHidden(true)}>
@@ -312,7 +347,7 @@ export default function WorkspaceSwitcher({
                   onClick={() => { close(); onCloseFolder(); }}>
                   <FolderClosed size={16} aria-hidden="true" /><span>Закрыть папку</span>
                 </button>
-              </div>
+              </div>}
             </>
           )}
         </div>,

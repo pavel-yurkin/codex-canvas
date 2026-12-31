@@ -5,7 +5,7 @@ import ThemeSwitcher, { useAppearance } from './ThemeSwitcher.jsx';
 import ThemeScene from './ThemeScene.jsx';
 import { useFolderActions } from './useFolderActions.jsx';
 import { isWindows } from './platform.js';
-import { workspaceCatalog, workspacePageURL } from './workspace-api.js';
+import { workspaceCatalog, workspaceNavigationURL } from './workspace-api.js';
 import { setFolderHidden, workspaceFolderTree } from './workspace-menu.js';
 import './workspace-start.css';
 
@@ -34,7 +34,7 @@ function FolderArt() {
 
 function openWorkspace(id) {
   setFolderHidden(id, false);
-  window.location.replace(workspacePageURL(id));
+  window.location.replace(workspaceNavigationURL(id));
 }
 
 async function openFolder(input) {

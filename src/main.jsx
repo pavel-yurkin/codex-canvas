@@ -6,7 +6,8 @@ import WorkspaceStart from './WorkspaceStart.jsx';
 import { PinnedItemProvider } from './PinnedItem.jsx';
 import { readAppearance } from './appearance.js';
 import './themes.css';
-import { lastWorkspace, rememberWorkspace, workspaceCatalog, workspaceId, workspacePageURL } from './workspace-api.js';
+import { lastWorkspace, rememberWorkspace, workspaceCatalog, workspaceId, workspaceNavigationURL,
+  workspaceWindowFolder } from './workspace-api.js';
 import { restoreWorkspaceSession } from './workspace-session.js';
 import { api } from './board.js';
 
@@ -17,6 +18,16 @@ function render(content, workspaces) {
   root.render(<PinnedItemProvider workspaces={workspaces}>{content}</PinnedItemProvider>);
 }
 
+async function openDiscoveredWorkspace(path) {
+  const parent = path.slice(0, Math.max(0, path.lastIndexOf('/')));
+  const query = parent ? '?' + new URLSearchParams({ path: parent }) : '';
+  const { folders } = await workspaceCatalog(undefined, '/' + encodeURIComponent(workspaceId) + '/folders' + query, 'GET');
+  const folder = folders.find(item => item.path === path);
+  if (!folder) throw new Error('Вложенная папка недоступна.');
+  const id = folder.workspaceId ?? (await workspaceCatalog({ path: folder.root })).workspace.id;
+  window.location.replace(workspaceNavigationURL(id));
+}
+
 async function start() {
   let workspaces;
   render(<div className="workspace-loading" role="status">{workspaceId ? 'Открываем папку…' : 'Загружаем папки…'}</div>);
@@ -25,13 +36,19 @@ async function start() {
     if (workspaceId) {
       // Check the registry first. An old link must never create a missing folder.
       const resume = !location.search;
-      if (!workspaces.some(item => item.id === workspaceId)) {
+      const workspace = workspaces.find(item => item.id === workspaceId);
+      if (!workspace) {
         if (resume && lastWorkspace() === workspaceId) rememberWorkspace(null);
         throw new Error(resume ? 'Последняя папка недоступна. Выбери другую папку.'
           : 'Папка из ссылки недоступна. Выбери другую папку.');
       }
+      if (workspaceWindowFolder) {
+        await openDiscoveredWorkspace(workspaceWindowFolder);
+        return;
+      }
       const [board, { default: App }] = await Promise.all([api('/board'), import('./App.jsx')]);
-      if (resume) history.replaceState(null, '', workspacePageURL(workspaceId));
+      if (resume) history.replaceState(null, '', workspaceNavigationURL(workspaceId));
+      document.title = workspace.title ? `${workspace.title} — Orbiwise` : 'Orbiwise';
       rememberWorkspace(workspaceId);
       // Restoring consumes the saved drafts, so wait for the folder to open.
       const savedWorkspace = await restoreWorkspaceSession(workspaceId).catch(() => undefined);

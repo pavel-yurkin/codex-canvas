@@ -3,7 +3,7 @@ import { ArrowUpRight, Layers, LocateFixed, Pin, PinOff, RefreshCw, X } from 'lu
 import ChatImage, { chatImageUrl } from './ChatImage.jsx';
 import { isPresentation } from './presentations.js';
 import { isSpreadsheet } from './spreadsheets.js';
-import { workspaceAPIPath, workspacePageURL } from './workspace-api.js';
+import { independentWorkspaceWindow, workspaceAPIPath, workspaceNavigationURL } from './workspace-api.js';
 import './pinned-item.css';
 
 const storageKey = 'orbiwise-floating-pin';
@@ -15,6 +15,7 @@ export const pinItemLabel = 'Закрепить поверх Orbiwise';
 export const unpinItemLabel = 'Открепить панель';
 
 const pinKey = ({ workspaceId, nodeId }) => `${workspaceId}:${nodeId}`;
+const pinStorage = () => independentWorkspaceWindow ? sessionStorage : localStorage;
 
 function freeSlot(slots) {
   let slot = 0;
@@ -24,7 +25,7 @@ function freeSlot(slots) {
 
 function readPins() {
   try {
-    const saved = JSON.parse(localStorage.getItem(storageKey));
+    const saved = JSON.parse(pinStorage().getItem(storageKey));
     const pins = new Map();
     const slots = new Set();
     for (const entry of Array.isArray(saved) ? saved : [saved]) {
@@ -58,8 +59,9 @@ export function PinnedItemProvider({ children, workspaces }) {
   const updatePins = useCallback(next => {
     current.current = next;
     try {
-      if (next.length) localStorage.setItem(storageKey, JSON.stringify(next));
-      else localStorage.removeItem(storageKey);
+      const storage = pinStorage();
+      if (next.length) storage.setItem(storageKey, JSON.stringify(next));
+      else storage.removeItem(storageKey);
     } catch { /* Pinning still works until the page leaves this folder. */ }
     setPins(next);
   }, []);
@@ -116,7 +118,7 @@ export function PinnedItemProvider({ children, workspaces }) {
           onUnpin={() => removePin(key)} onPosition={position => updatePin(key, entry => ({ ...entry, position }))}
           onLocate={() => {
             if (locateSource.current) locateSource.current(pin.workspaceId, pin.nodeId);
-            else location.replace(workspacePageURL(pin.workspaceId, pin.nodeId));
+            else location.replace(workspaceNavigationURL(pin.workspaceId, pin.nodeId));
           }} />;
       })}
     </div>}

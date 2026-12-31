@@ -14,6 +14,8 @@ const workspaces = [
 const unopened = { title: 'Материалы', path: 'Материалы', root: '/example/Исследования/Материалы' }
 const grandchild = { title: 'Черновики', path: 'Материалы/Черновики', root: unopened.root + '/Черновики' }
 const opened = { id: 'd', title: unopened.title, root: unopened.root, parentWorkspaceId: 'b', pathFromParent: unopened.path }
+const unopenedWindow = { title: 'Справочник', path: 'Справочник', root: '/example/Исследования/Справочник' }
+const openedWindow = { id: 'e', title: unopenedWindow.title, root: unopenedWindow.root, parentWorkspaceId: 'b', pathFromParent: unopenedWindow.path }
 const localCard = { id: 'local-card', kind: 'sticky', title: 'На отдельном канвасе', text: 'Только во вложенной папке',
   parentId: null, x: 80, y: 80, width: 280, height: 190 }
 try {
@@ -22,31 +24,42 @@ try {
   const errors = []
   const attachPaths = []
   const folderReads = []
+  const windowNavigations = []
   let discover = false
   page.on('pageerror', e => errors.push(e.message))
-  await page.route('**/*', route => {
+  page.context().on('page', popup => popup.on('pageerror', error => errors.push(error.message)))
+  await page.context().route('**/*', route => {
     const req = route.request()
     const { pathname, searchParams } = new URL(req.url())
     const send = (json, status = 200) => route.fulfill({ json, status })
-    if (discover && req.method() === 'POST' && pathname === '/api/workspaces' && req.postDataJSON().path === unopened.root) {
-      attachPaths.push(req.postDataJSON().path)
-      if (!workspaces.includes(opened)) workspaces.push(opened)
-      return send({ workspace: opened }, 201)
+    if (discover && req.method() === 'POST' && pathname === '/api/workspaces') {
+      const { path } = req.postDataJSON()
+      const workspace = [opened, openedWindow].find(item => item.root === path)
+      if (workspace) {
+        attachPaths.push(path)
+        if (!workspaces.includes(workspace)) workspaces.push(workspace)
+        return send({ workspace }, 201)
+      }
     }
     if (req.method() !== 'GET') {
       errors.push(req.method() + ' ' + pathname)
       return route.abort()
     }
     if (pathname === '/api/workspaces') return send({ workspaces })
+    if (pathname === '/' && searchParams.get('window') === 'workspace') {
+      windowNavigations.push({ id: searchParams.get('workspace'), folder: searchParams.get('folder') })
+    }
     const [, id, endpoint] = pathname.match(/^\/api\/workspaces\/([^/]+)\/(.+)$/u) ?? []
     if (endpoint === 'board') return send({ root: workspaces.find(item => item.id === id).root,
       nodes: id === opened.id ? [localCard] : [], edges: [] })
+    if (id === opened.id && endpoint === 'nodes/' + localCard.id) return send(localCard)
     if (endpoint === 'folders') {
       const path = searchParams.get('path') ?? ''
       folderReads.push({ id, path })
       if (discover && id === 'b' && path === '') {
         const registered = { title: workspaces[2].title, root: workspaces[2].root, path: workspaces[2].pathFromParent, workspaceId: 'c' }
-        return send({ folders: [registered, workspaces.includes(opened) ? { ...unopened, workspaceId: opened.id } : unopened] })
+        const discoverFolder = (folder, workspace) => workspaces.includes(workspace) ? { ...folder, workspaceId: workspace.id } : folder
+        return send({ folders: [registered, discoverFolder(unopened, opened), discoverFolder(unopenedWindow, openedWindow)] })
       }
       return send({ folders: discover && id === 'b' && path === unopened.path ? [grandchild] : [] })
     }
@@ -58,6 +71,9 @@ try {
   const more = name => button('Действия с папкой «' + name + '»')
   const trigger = page.locator('.workspace-switcher-trigger')
   const panel = page.locator('.workspace-switcher-panel')
+  const windowTitle = 'Открыть канвас в новом окне'
+  const windowTrigger = button(windowTitle)
+  const windowPicker = page.getByRole('region', { name: windowTitle, exact: true })
   const shot = async name => {
     if (process.argv[3]) await panel.screenshot({ path: resolve(process.argv[3], name + '.png') })
   }
@@ -71,6 +87,7 @@ try {
   await trigger.click()
   await shot('menu')
   await more('Исследования').click()
+  assert.equal(await panel.getByRole('button', { name: /в новом окне/u }).count(), 0)
   await shot('actions')
   await page.keyboard.press('Escape')
   await more('Исследования').waitFor()
@@ -139,8 +156,86 @@ try {
   assert.equal(await child.count(), 1)
   assert.equal(await ownCard.count(), 0)
   assert.deepEqual(attachPaths, [unopened.root])
+
+  const primaryURL = 'http://127.0.0.1/?workspace=b'
+  const primaryTab = page.getByRole('tab', { name: 'Исследования', exact: true, selected: true })
+  const primaryPins = [{ workspaceId: opened.id, nodeId: localCard.id, title: localCard.title, workspaceTitle: opened.title,
+    slot: 0, position: { left: 620, top: 100 } }]
+  await page.evaluate(pins => localStorage.setItem('orbiwise-floating-pin', JSON.stringify(pins)), primaryPins)
+  await page.reload()
+  const pinned = page.getByRole('region', { name: 'Закреплённая карточка', exact: true })
+  await pinned.getByText(localCard.text, { exact: true }).waitFor()
+
+  assert.equal(await windowTrigger.count(), 1)
+  const switcherBounds = await trigger.boundingBox()
+  const windowBounds = await windowTrigger.boundingBox()
+  assert.ok(switcherBounds && windowBounds && windowBounds.x >= switcherBounds.x + switcherBounds.width)
+  await windowTrigger.click()
+  await windowPicker.waitFor()
+  await page.keyboard.press('Escape')
+  await windowPicker.waitFor({ state: 'hidden' })
+  assert.ok(await windowTrigger.evaluate(element => element === document.activeElement))
+
+  async function openPopup(item) {
+    if (!await windowPicker.isVisible()) await windowTrigger.click()
+    const [popup] = await Promise.all([
+      page.context().waitForEvent('page', { timeout: 4000 }),
+      windowPicker.getByRole('button', { name: item, exact: true }).click(),
+    ])
+    popup.setDefaultTimeout(4000)
+    return popup
+  }
+  async function checkPrimary() {
+    await primaryTab.waitFor()
+    assert.equal(page.url(), primaryURL)
+    assert.equal(await page.evaluate(() => localStorage.getItem('orbiwise-last-workspace')), 'b')
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('orbiwise-floating-pin'))), primaryPins)
+  }
+  async function openInWindow(workspace) {
+    const popup = await openPopup(workspace.title)
+    await popup.waitForURL(`http://127.0.0.1/?workspace=${workspace.id}&window=workspace`)
+    await popup.getByRole('tab', { name: workspace.title, exact: true, selected: true }).waitFor()
+    await checkPrimary()
+    return popup
+  }
+
+  const registeredPopup = await openInWindow(opened)
+  const popupCard = registeredPopup.locator(`.react-flow__node[data-id="${localCard.id}"]`)
+  await popupCard.waitFor()
+  assert.equal(await popupCard.getByRole('textbox').inputValue(), localCard.text)
+  assert.equal(await registeredPopup.getByRole('region', { name: 'Закреплённая карточка', exact: true }).count(), 0)
+  assert.equal(await ownCard.count(), 0)
+  const hand = button('Рука')
+  await hand.click()
+  assert.equal(await hand.getAttribute('aria-pressed'), 'true')
+  assert.equal(registeredPopup.isClosed(), false)
+  await page.keyboard.press('Escape')
+  assert.equal(await hand.getAttribute('aria-pressed'), 'false')
+  await registeredPopup.close()
+  assert.deepEqual(attachPaths, [unopened.root])
+  assert.deepEqual(windowNavigations, [{ id: opened.id, folder: null }])
+
+  const newPopup = await openInWindow(openedWindow)
+  await newPopup.close()
+  assert.deepEqual(attachPaths, [unopened.root, unopenedWindow.root])
+  assert.deepEqual(windowNavigations.slice(1), [
+    { id: 'b', folder: unopenedWindow.path }, { id: openedWindow.id, folder: null },
+  ])
+  await page.reload()
+  const reopened = await openInWindow(openedWindow)
+  await reopened.close()
+  assert.deepEqual(attachPaths, [unopened.root, unopenedWindow.root])
+  assert.deepEqual(windowNavigations.slice(3), [{ id: openedWindow.id, folder: null }])
+  const otherFolder = await openPopup('Выбрать другую папку…')
+  await otherFolder.waitForURL('http://127.0.0.1/?window=workspace')
+  await otherFolder.getByRole('heading', { name: 'Выбери рабочую папку', exact: true }).waitFor()
+  await otherFolder.close()
+  assert.deepEqual(windowNavigations.slice(4), [{ id: null, folder: null }])
+  assert.deepEqual(attachPaths, [unopened.root, unopenedWindow.root])
+  await checkPrimary()
+  await pinned.getByText(localCard.text, { exact: true }).waitFor()
   assert.deepEqual(errors, [])
-  console.log('Folder hiding, restoration, Trash confirmation, nested discovery and separate canvases passed')
+  console.log('Folder hiding, nested discovery, separate canvases and independent workspace windows passed')
 } finally {
   await browser.close()
 }

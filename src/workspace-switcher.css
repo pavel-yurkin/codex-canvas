@@ -1,15 +1,16 @@
 .workspace-switcher {
   display: flex;
   flex: 0 1 auto;
+  gap: 5px;
   min-width: 0;
-  max-width: min(280px, 42vw);
+  max-width: min(400px, 42vw);
 }
 .workspace-switcher-nested {
-  max-width: min(460px, 44vw);
-  gap: 5px;
+  max-width: min(580px, 44vw);
 }
 .workspace-switcher-trigger,
-.workspace-switcher-parent {
+.workspace-switcher-parent,
+.workspace-window-trigger {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -31,6 +32,14 @@
   background: transparent;
   color: var(--muted);
 }
+.workspace-window-trigger {
+  flex: 0 0 auto;
+  justify-content: center;
+  min-width: 34px;
+  background: transparent;
+  color: var(--muted);
+  white-space: nowrap;
+}
 .workspace-switcher-parent > span,
 .workspace-switcher-trigger > span {
   min-width: 0;
@@ -39,9 +48,11 @@
   white-space: nowrap;
 }
 .workspace-switcher-parent > svg,
+.workspace-window-trigger > svg,
 .workspace-switcher-trigger > svg { flex: 0 0 auto; color: var(--accent-text); }
 .workspace-switcher-trigger .workspace-switcher-chevron { color: var(--quiet); }
 .workspace-switcher-parent:hover,
+.workspace-window-trigger:hover, .workspace-window-trigger[aria-expanded='true'],
 .workspace-switcher-trigger:hover, .workspace-switcher-trigger[aria-expanded='true'] {
   border-color: var(--line-active);
   background: var(--hover);
@@ -204,7 +215,8 @@
 
 @media (max-width: 860px) {
   .workspace-switcher-parent { flex: 0 0 34px; justify-content: center; }
-  .workspace-switcher-parent > span { display: none; }
+  .workspace-switcher-parent > span,
+  .workspace-window-trigger > span { display: none; }
 }
 @media (max-width: 480px) {
   .workspace-switcher { max-width: min(170px, 40vw); }

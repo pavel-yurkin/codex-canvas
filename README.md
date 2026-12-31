@@ -99,6 +99,8 @@ Use the folder name in the top bar to switch workspaces. **Закрыть пап
 
 The folder menu keeps the top-level board for the current hierarchy under **Основная доска**, even while a subfolder is open. Separate hierarchies appear under **Другие доски**. Use the chevron to browse a folder's immediate subfolders, then click a folder name to open its own canvas. This works the first time you visit a subfolder. The back arrow beside the current folder returns to the previous board or goes to its parent when there is no previous board.
 
+In the Windows app, click **Новое окно** to the right of the current folder and select a canvas. In a narrow window, the button appears as an arrow leaving a square. Choose **Выбрать другую папку…** to open an unlisted folder or create one in the new window. You can minimize or close either window independently. Selecting an open folder from **Новое окно** brings its existing window to the front.
+
 To hide a folder from the switcher, click **…** beside its name and choose **Убрать из списка**. This only changes the menu in the current app or browser profile. The open folder stays open, and its files, chats and child workspaces remain available.
 
 Choose **Скрытые папки** in the switcher and click a folder to restore it without leaving the current workspace. Reopening it from **Мои папки** or the folder picker also puts it back in the menu.

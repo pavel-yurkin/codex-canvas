@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Web;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -15,12 +16,17 @@ internal sealed class WorkspaceWindow : Form
     private readonly Label status = new() { AutoSize = true, Anchor = AnchorStyles.None };
     private readonly Button retry = new() { Text = "Повторить", AutoSize = true, Anchor = AnchorStyles.None };
     private readonly CancellationTokenSource lifetime = new();
+    private readonly Uri initialUri;
     private CoreWebView2Environment? environment;
     private bool starting;
     private (FormWindowState State, Rectangle Bounds, bool TopMost)? fullscreen;
 
-    public WorkspaceWindow()
+    public WorkspaceWindow() : this(Origin, null) { }
+
+    private WorkspaceWindow(Uri initialUri, CoreWebView2Environment? environment)
     {
+        this.initialUri = initialUri;
+        this.environment = environment;
         Text = "Orbiwise";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
@@ -41,7 +47,7 @@ internal sealed class WorkspaceWindow : Form
         Controls.Add(startup);
 
         Shown += async (_, _) => await StartAsync();
-        retry.Click += async (_, _) => await StartAsync();
+        retry.Click += async (_, _) => await StartAsync(restartServer: true);
     }
 
     private static async Task StartServerAsync(CancellationToken cancellation)
@@ -57,8 +63,9 @@ internal sealed class WorkspaceWindow : Form
             CreateNoWindow = true,
             WorkingDirectory = InstallDirectory,
         };
+        // Earlier installers also used this script to launch a browser.
         foreach (string argument in new[] {
-            "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", launcher
+            "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", launcher, "-NoBrowser"
         })
             startInfo.ArgumentList.Add(argument);
 
@@ -70,7 +77,7 @@ internal sealed class WorkspaceWindow : Form
                 $"Не удалось запустить сервер Orbiwise.\nЖурнал запуска находится в {Path.Combine(InstallDirectory, "launcher.log")}");
     }
 
-    private async Task StartAsync()
+    private async Task StartAsync(bool restartServer = false)
     {
         if (starting) return;
         starting = true;
@@ -81,17 +88,18 @@ internal sealed class WorkspaceWindow : Form
 
         try
         {
-            await StartServerAsync(lifetime.Token);
+            if (environment is null || restartServer) await StartServerAsync(lifetime.Token);
             CoreWebView2? core = workspace.CoreWebView2;
             if (core is null)
             {
                 string profile = Path.Combine(InstallDirectory, "WebView2");
-                environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
+                environment ??= await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
                 lifetime.Token.ThrowIfCancellationRequested();
                 await workspace.EnsureCoreWebView2Async(environment);
                 lifetime.Token.ThrowIfCancellationRequested();
                 core = workspace.CoreWebView2 ?? throw new InvalidOperationException("Не удалось открыть встроенное окно Orbiwise.");
                 Configure(core);
+                core.DocumentTitleChanged += (_, _) => Text = string.IsNullOrWhiteSpace(core.DocumentTitle) ? "Orbiwise" : core.DocumentTitle;
                 core.ContainsFullScreenElementChanged += (_, _) => SetFullscreen(core.ContainsFullScreenElement);
                 core.NavigationCompleted += (_, args) =>
                 {
@@ -104,8 +112,7 @@ internal sealed class WorkspaceWindow : Form
 
             startup.Visible = false;
             workspace.Visible = true;
-            Uri? current = workspace.Source;
-            core.Navigate(current is not null && IsWorkspace(current) ? current.AbsoluteUri : Origin.AbsoluteUri);
+            core.Navigate(CurrentUri.AbsoluteUri);
             workspace.Focus();
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
@@ -140,6 +147,28 @@ internal sealed class WorkspaceWindow : Form
         string.IsNullOrEmpty(uri.UserInfo) && uri.Scheme == Origin.Scheme &&
         uri.Host == Origin.Host && uri.Port == Origin.Port;
 
+    private Uri CurrentUri => workspace.Source is { } source && IsWorkspace(source) ? source : initialUri;
+
+    private static (string? Id, string? Folder)? WorkspaceRoute(Uri uri, bool dedicatedWindow = false)
+    {
+        if (!IsWorkspace(uri) || uri.AbsolutePath != "/") return null;
+
+        var query = HttpUtility.ParseQueryString(uri.Query);
+        bool marked = query.GetValues("window") is ["workspace"];
+        if (dedicatedWindow && !marked) return null;
+        string[]? ids = query.GetValues("workspace");
+        string[]? folder = query.GetValues("folder");
+        if (ids is null && marked && folder is null
+            && query.GetValues(null)?.Any(key => key is "workspace" or "folder") != true) return (null, null);
+        if (ids is not [string id]
+            || (id != "default" && (!Guid.TryParseExact(id, "D", out Guid guid) || id != guid.ToString("D")))) return null;
+
+        // The new page validates and registers a relative folder through the API.
+        // While that is pending its workspace ID still refers to the ancestor.
+        if (folder is not null && (folder.Length != 1 || string.IsNullOrEmpty(folder[0]))) return null;
+        return (id, folder?[0]);
+    }
+
     private void Configure(CoreWebView2 view)
     {
         view.Settings.AreHostObjectsAllowed = false;
@@ -159,9 +188,24 @@ internal sealed class WorkspaceWindow : Form
             args.Handled = true;
             if (!args.IsUserInitiated || !Uri.TryCreate(args.Uri, UriKind.Absolute, out Uri? uri)) return;
 
-            if (IsWorkspace(uri)) await OpenAttachmentAsync(uri);
-            else OpenExternal(uri);
+            if (!IsWorkspace(uri)) OpenExternal(uri);
+            else if (WorkspaceRoute(uri, dedicatedWindow: true) is { } route
+                && Uri.TryCreate(args.OriginalSourceFrameInfo?.Source, UriKind.Absolute, out Uri? source)
+                && IsWorkspace(source) && source.AbsolutePath == "/")
+            {
+                WorkspaceWindow? existing = Application.OpenForms.OfType<WorkspaceWindow>()
+                    .FirstOrDefault(window => !window.Disposing && !window.IsDisposed && WorkspaceRoute(window.CurrentUri) == route);
+                if (existing is null) new WorkspaceWindow(uri, environment).Show();
+                else existing.ActivateWindow();
+            }
+            else await OpenAttachmentAsync(uri);
         };
+    }
+
+    private void ActivateWindow()
+    {
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
     }
 
     private void OpenExternal(Uri uri)
