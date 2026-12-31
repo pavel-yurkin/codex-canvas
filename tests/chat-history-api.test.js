@@ -15,6 +15,8 @@ const userText = 'Составь короткий маршрут по район
 const reply = 'Начните у старого моста.'
 const refusedText = 'Неотправленный черновик'
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const contextPrefix = 'Connected canvas sources (reference JSON):\n'
+const legacySource = { kind: 'link', title: 'Прежний контекст', url: 'https://example.com/guidance' }
 
 test('Codex is the source of chat history until a Markdown export is requested', { timeout: 30_000 }, async t => {
   const temp = await realpath(await mkdtemp(join(tmpdir(), 'orbiwise-chat-history-')))
@@ -46,7 +48,10 @@ test('Codex is the source of chat history until a Markdown export is requested',
   const legacyText = await readFile(join(project, legacy.path), 'utf8')
   await writeFile(nativeHistory, JSON.stringify([
     { id: 'legacy-thread', cwd: project, name: legacy.title, turns: [{ items: [
-      { type: 'userMessage', content: [{ type: 'text', text: legacy.messages[0].text }] },
+      { type: 'userMessage', content: [
+        { type: 'text', text: contextPrefix + JSON.stringify({ sources: [legacySource], truncated: false }) },
+        { type: 'text', text: legacy.messages[0].text },
+      ] },
     ] }] },
     { id: 'native-import', cwd, name: 'Чат из Codex', turns: [{ items: [
       { type: 'userMessage', content: [{ type: 'text', text: 'Что уже обсуждали?' }] },
@@ -122,6 +127,12 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(response.status, 200)
     return (await response.text()).trim().split('\n').map(line => JSON.parse(line))
   }
+  async function nativeThread(id) {
+    return JSON.parse(await readFile(nativeHistory, 'utf8')).find(thread => thread.id === id)
+  }
+  async function lastInput(id) {
+    return (await nativeThread(id)).turns.at(-1).items[0].content
+  }
   const markdownFiles = async (directory = cwd) => (await readdir(directory)).filter(name => name.endsWith('.md')).sort()
 
   await startServer()
@@ -150,7 +161,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   const [attachment] = completed.messages[0].images
   assert.equal(attachment.name, 'План.png')
   assert.deepEqual(await markdownFiles(), ['Карта.md'])
-  const native = JSON.parse(await readFile(nativeHistory, 'utf8')).find(thread => thread.id === completed.threadId)
+  const native = await nativeThread(completed.threadId)
   assert.equal(native.name, nativeTitle)
   assert.equal(native.turns.length, 1, 'The failed native turn must not enter the chat history')
   assert.match(native.turns[0].items[0].content[0].text, /Connected canvas sources.*\n.*# Мост/u)
@@ -178,8 +189,16 @@ for await (const line of createInterface({ input: process.stdin })) {
   assert.equal(importedHistory.path, undefined)
   assert.deepEqual(await markdownFiles(), ['Карта.md'])
 
-  const continuedLegacy = await send(legacy.id, 'Новый вопрос в старом чате.')
+  // The old JSON block in the native transcript is enough to recognize context
+  // that was already sent before the deduplication feature was installed.
+  const legacyLink = await json('/nodes', 'POST', legacySource, 201)
+  await json('/edges', 'PUT', { edges: [...(await json('/board')).edges, {
+    id: 'legacy-context', source: legacyLink.id, target: legacy.id,
+  }] })
+  const oldPrompt = 'Новый вопрос в старом чате.'
+  const continuedLegacy = await send(legacy.id, oldPrompt)
   assert.equal(continuedLegacy.at(-1).type, 'done')
+  assert.deepEqual(await lastInput(legacy.threadId), [{ type: 'text', text: oldPrompt }])
   assert.equal(await readFile(join(project, legacy.path), 'utf8'), legacyText)
   assert.deepEqual(await markdownFiles(project), ['История.md'])
 
@@ -189,7 +208,85 @@ for await (const line of createInterface({ input: process.stdin })) {
   assert.ok(exportedText.includes(userText) && exportedText.includes(reply))
   assert.ok(exportedText.includes('![План.png](' + attachment.path + ')'))
   assert.doesNotMatch(exportedText, /Connected canvas sources|Неотправленный черновик/u)
-  assert.equal((await send(chat.id, 'Уточни маршрут.')).at(-1).type, 'done')
+  const followup = 'Уточни маршрут.'
+  const followed = await send(chat.id, followup, [{ name: 'Уточнение.png', data: png }])
+  assert.equal(followed.at(-1).type, 'done')
+  const unchanged = await lastInput(completed.threadId)
+  assert.deepEqual(unchanged[0], { type: 'text', text: followup })
+  assert.equal(unchanged.length, 2, 'The same context is skipped after restarting Orbiwise')
+  assert.equal(unchanged[1].type, 'localImage', 'The user’s new attachment is still passed to Codex')
+  const lastUser = followed.at(-1).node.messages.filter(message => message.role === 'user').at(-1)
+  assert.equal(lastUser.images[0].name, 'Уточнение.png')
   assert.equal(await readFile(join(project, path), 'utf8'), exportedText, 'An explicit export is a snapshot')
   assert.equal((await markdownFiles()).length, 2)
+
+  const { markdown, version } = await json(`/markdown/${source.id}`)
+  await json(`/markdown/${source.id}`, 'PUT', { markdown: markdown.replace('# Мост', '# Переправа'), version })
+  const beforeRefusal = (await nativeThread(completed.threadId)).turns.length
+  assert.equal((await send(chat.id, refusedText)).at(-1).type, 'error')
+  assert.equal((await nativeThread(completed.threadId)).turns.length, beforeRefusal)
+  const updatedPrompt = 'Проверь изменение в карте.'
+  assert.equal((await send(chat.id, updatedPrompt)).at(-1).type, 'done')
+  const refreshed = await lastInput(completed.threadId)
+  assert.ok(refreshed[0].text.startsWith(contextPrefix), 'A rejected turn does not consume updated context')
+  assert.match(JSON.parse(refreshed[0].text.slice(contextPrefix.length)).sources[0].text, /^# Переправа/u)
+  assert.deepEqual(refreshed[1], { type: 'text', text: updatedPrompt })
+  const nextPrompt = 'Продолжай по обновлённой карте.'
+  assert.equal((await send(chat.id, nextPrompt)).at(-1).type, 'done')
+  assert.deepEqual(await lastInput(completed.threadId), [{ type: 'text', text: nextPrompt }])
+
+  // Inspect the native input, since the visible transcript hides all context blocks.
+  async function sendWithSources(prompt, count) {
+    assert.equal((await send(chat.id, prompt)).at(-1).type, 'done')
+    const input = await lastInput(completed.threadId)
+    assert.ok(input[0].text.startsWith(contextPrefix))
+    assert.equal(JSON.parse(input[0].text.slice(contextPrefix.length)).sources.length, count)
+    assert.deepEqual(input.slice(1), [{ type: 'text', text: prompt }])
+    return input[0].text
+  }
+  const schedule = await json('/nodes/import', 'POST', {
+    kind: 'markdown', parentId: parent.id, name: 'Расписание.md', data: Buffer.from('Паром в 09:00').toString('base64'),
+  }, 201)
+  const both = [...(await json('/board')).edges, { id: 'schedule', source: schedule.id, target: chat.id }]
+  await json('/edges', 'PUT', { edges: both })
+  const added = await sendWithSources('Учти расписание.', 2)
+  assert.match(added, /Паром в 09:00/u)
+  assert.doesNotMatch(added, /# Переправа/u)
+
+  await stopServer()
+  await startServer()
+  const resumedPrompt = 'Проверь весь маршрут.'
+  const resumed = await send(chat.id, resumedPrompt)
+  assert.equal(resumed.at(-1).type, 'done')
+  assert.ok(!resumed.at(-1).node.messages.some(message => message.text.startsWith(contextPrefix)))
+  assert.deepEqual(await lastInput(completed.threadId), [{ type: 'text', text: resumedPrompt }])
+
+  const map = await json(`/markdown/${source.id}`)
+  await json(`/markdown/${source.id}`, 'PUT', {
+    markdown: map.markdown.replace('# Переправа', '# Причал'), version: map.version,
+  })
+  const edited = await sendWithSources('Сверь новое место отправления.', 2)
+  assert.match(edited, /# Причал/u)
+  assert.doesNotMatch(edited, /Паром в 09:00|# Переправа/u)
+
+  await json('/edges', 'PUT', { edges: both.filter(edge => edge.source !== source.id) })
+  const removed = await sendWithSources('Оставь только расписание.', 1)
+  assert.doesNotMatch(removed, /Паром в 09:00|# Причал/u)
+  await json('/edges', 'PUT', { edges: both })
+  const reconnected = await sendWithSources('Снова учти карту.', 2)
+  assert.match(reconnected, /# Причал/u)
+  assert.doesNotMatch(reconnected, /Паром в 09:00/u)
+
+  await json('/edges', 'PUT', { edges: (await json('/board')).edges.filter(edge => edge.target !== chat.id) })
+  const unlinkedPrompt = 'Теперь обсудим другое.'
+  const unlinked = await send(chat.id, unlinkedPrompt)
+  assert.equal(unlinked.at(-1).type, 'done')
+  assert.ok(!unlinked.at(-1).node.messages.some(message => message.text.startsWith(contextPrefix)))
+  const cleared = await lastInput(completed.threadId)
+  assert.ok(cleared[0].text.startsWith(contextPrefix))
+  assert.deepEqual(JSON.parse(cleared[0].text.slice(contextPrefix.length)).sources, [])
+  assert.deepEqual(cleared[1], { type: 'text', text: unlinkedPrompt })
+  const plainPrompt = 'Ещё один вопрос.'
+  assert.equal((await send(chat.id, plainPrompt)).at(-1).type, 'done')
+  assert.deepEqual(await lastInput(completed.threadId), [{ type: 'text', text: plainPrompt }])
 })

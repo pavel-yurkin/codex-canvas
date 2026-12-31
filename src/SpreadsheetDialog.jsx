@@ -43,13 +43,13 @@ export default function SpreadsheetDialog({ pending, submit, close }) {
         <label htmlFor="sheet-name">Название таблицы</label>
         <input type="text" id="sheet-name" aria-label="Название таблицы" maxLength={100} disabled={pending}
           value={title} onChange={event => setTitle(event.target.value)} placeholder={name} />
-        <p>Создадим файл .xlsx в папке доски и откроем его во вкладке.</p>
+        <p>Создадим файл .xlsx в папке доски и добавим карточку на канвас.</p>
       </>}
       {error && <div role="alert" className="dialog-error">{error}</div>}
       <div className="dialog-actions">
         <button type="button" className="button outline" disabled={pending} onClick={close}>Отмена</button>
         <button type="submit" className="button primary" disabled={pending || (mode === 1 && !file)}>
-          {pending ? 'Открываем…' : mode === 1 ? 'Импортировать' : 'Создать'}
+          {mode === 1 ? (pending ? 'Импортируем…' : 'Импортировать') : (pending ? 'Создаём…' : 'Создать')}
         </button>
       </div>
     </form>

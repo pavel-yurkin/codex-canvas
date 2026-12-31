@@ -93,6 +93,20 @@ export function cellFillStyle(fill) {
   return { backgroundColor: fill, color: luminance > 0.18 ? '#000' : '#fff' };
 }
 
+export function cellDisplayStyle(fill, format, paper) {
+  const fillStyle = cellFillStyle(fill);
+  if (!format) return fillStyle;
+  return {
+    ...fillStyle,
+    color: (paper || fillStyle) && format.color ? format.color : fillStyle?.color,
+    fontSize: format.fontSize,
+    fontWeight: format.bold ? 700 : undefined,
+    fontStyle: format.italic ? 'italic' : undefined,
+    textAlign: format.horizontal,
+    borderBottom: format.bottomBorder ? `1px solid ${format.bottomBorder}` : undefined,
+  };
+}
+
 // Workbooks are replaced on save/refresh. Reuse an immutable sheet's sparse
 // index across tab switches without retaining closed workbooks.
 const indices = new WeakMap();

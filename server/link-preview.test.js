@@ -86,6 +86,98 @@ test("an HTML title is used when Open Graph tags are missing", async (t) => {
   });
 });
 
+test("previews fall back to Twitter cards and schema.org metadata", async (t) => {
+  mockWeb(t, (url) => ({
+    body: url.pathname === "/twitter" ? `<head><title>Site headline</title>
+      <meta name="twitter:title" content="Article &amp; source">
+      <meta name="twitter:description" content="Short description">
+      <meta name="twitter:image:src" content="./story.png">
+      <meta itemprop="name" content="Schema headline">
+      </head>` : `<head><title>Shop</title>
+      <meta itemprop="name" content="A desk lamp">
+      <meta itemprop="description" content="A detailed product description">
+      <link itemprop="image" href="/desk-lamp.jpg">
+      </head>`,
+  }));
+  assert.deepEqual(await linkPreview("https://metadata.com/twitter"), {
+    title: "Article & source", description: "Short description", image: "https://metadata.com/story.png",
+  });
+  assert.deepEqual(await linkPreview("https://metadata.com/product"), {
+    title: "A desk lamp", description: "A detailed product description", image: "https://metadata.com/desk-lamp.jpg",
+  });
+});
+
+test("Google Workspace sign-in redirects do not become document previews", async (t) => {
+  const { requested } = mockWeb(t, (url) => {
+    assert.equal(url.hostname, "docs.google.com");
+    return url.pathname === "/document/d/restricted/edit"
+      ? { status: 302, headers: { location: "https://accounts.google.com/ServiceLogin" } }
+      : { body: "<head><title>Public document</title></head>" };
+  });
+  const restricted = "https://docs.google.com/document/d/restricted/edit";
+  const shared = "https://docs.google.com/document/d/shared/edit";
+  await assert.rejects(linkPreview(restricted), { statusCode: 401 });
+  assert.deepEqual(await linkPreview(shared), { title: "Public document", description: "", image: null });
+  assert.deepEqual(requested, [restricted, shared]);
+});
+
+test("YouTube URL variants share one structured title, author and verified thumbnail", async (t) => {
+  const videoId = "abc123XYZ_-";
+  const watch = `https://www.youtube.com/watch?v=${videoId}`;
+  const thumbnail = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  const { requested } = mockWeb(t, (url) => {
+    assert.equal(url.origin + url.pathname, "https://www.youtube.com/oembed");
+    assert.equal(url.searchParams.get("url"), watch);
+    assert.equal(url.searchParams.get("format"), "json");
+    return {
+      headers: { "content-type": "application/json; charset=UTF-8" },
+      body: JSON.stringify({
+        title: " A & B ", author_name: "The channel", thumbnail_url: thumbnail,
+        html: '<iframe src="https://www.youtube.com/embed/abc123XYZ_-"></iframe>',
+      }),
+    };
+  });
+  const expected = { title: "A & B", description: "The channel", image: thumbnail };
+  const results = await Promise.all([
+    linkPreview(`https://youtu.be/${videoId}?t=30`),
+    linkPreview(`https://www.youtube.com/shorts/${videoId}`),
+    linkPreview(watch + "&feature=share"),
+  ]);
+  assert.deepEqual(results, [expected, expected, expected]);
+  assert.deepEqual(await linkPreview(watch), expected);
+  assert.equal(requested.length, 1);
+});
+
+test("YouTube uses HTML metadata when oEmbed is unavailable and ignores unverified thumbnails", async (t) => {
+  const missingId = "ZYX321abc-_";
+  const invalidImageId = "nop456QRS_-";
+  const missing = `https://www.youtube.com/watch?v=${missingId}`;
+  const invalidImage = `https://www.youtube.com/watch?v=${invalidImageId}`;
+  const officialImage = `https://i.ytimg.com/vi/${invalidImageId}/hqdefault.jpg`;
+  const { requested } = mockWeb(t, (url) => {
+    if (url.pathname === "/oembed") {
+      if (url.searchParams.get("url") === missing) return { status: 404 };
+      assert.equal(url.searchParams.get("url"), invalidImage);
+      return {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Structured title", author_name: "The channel",
+          thumbnail_url: `https://i.ytimg.com/vi/${missingId}/hqdefault.jpg` }),
+      };
+    }
+    assert.equal(url.pathname, "/watch");
+    return { body: url.searchParams.get("v") === missingId
+      ? "<head><title>Fallback title</title><meta name='description' content='Fallback description'></head>"
+      : `<head><title>HTML title</title><meta property="og:image" content="${officialImage}"></head>` };
+  });
+  assert.deepEqual(await linkPreview(missing), {
+    title: "Fallback title", description: "Fallback description", image: null,
+  });
+  assert.deepEqual(await linkPreview(invalidImage), {
+    title: "Structured title", description: "The channel", image: officialImage,
+  });
+  assert.deepEqual(requested.filter((href) => new URL(href).pathname === "/watch"), [missing, invalidImage]);
+});
+
 test("only public default-port HTTP(S) hosts and DNS answers reach HTTP", async (t) => {
   const { resolved, requested } = mockWeb(t, () => assert.fail("Invalid destinations must never be fetched"), () => [
     publicIPv4,
@@ -135,6 +227,7 @@ test("image proxy accepts raster files whose signature matches their media type"
   mockWeb(t, (url) => {
     const samples = new Map([
       ["/photo.png", ["image/png", png]],
+      ["/view/Sunset%20cover", ["image/png", png]],
       ["/mismatch.jpg", ["image/jpeg", png]],
       ["/mislabelled.png", ["image/png", "<html>Not an image</html>"]],
       ["/vector.svg", ["image/svg+xml", "<svg></svg>"]],
@@ -146,7 +239,10 @@ test("image proxy accepts raster files whose signature matches their media type"
   assert.deepEqual(await linkPreviewImage("https://images.com/photo.png"), { type: "image/png", bytes: png });
   for (const path of ["/mismatch.jpg", "/mislabelled.png", "/vector.svg"]) {
     await assert.rejects(linkPreviewImage(`https://images.com${path}`), { statusCode: 415 });
+    await assert.rejects(linkPreview(`https://images.com${path}`), { statusCode: 415 });
   }
   await assert.rejects(linkPreviewImage("https://images.com/too-large.png"), { statusCode: 413 });
-  await assert.rejects(linkPreview("https://images.com/photo.png"), { statusCode: 415 });
+  await assert.rejects(linkPreview("https://images.com/too-large.png"), { statusCode: 413 });
+  const image = "https://images.com/view/Sunset%20cover";
+  assert.deepEqual(await linkPreview(image), { title: "Sunset cover", description: "", image });
 });

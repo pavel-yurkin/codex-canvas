@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { chatPreviewText, hasChatVisualization, remarkChatMarkup } from '../src/chat-markup.js'
+import { chatPreviewText, hasChatVisualization, remarkChatMarkup, stripChatControls } from '../src/chat-markup.js'
 
 function parse(source, assistant = true, streaming = false) {
   const formulas = []
@@ -66,6 +66,44 @@ test('plain chat previews keep literal code, escaped tags and other HTML', () =>
   const literal = 'Код `<mark>пример</mark>` и ' + String.raw`\<mark>текст\</mark>` + '\n\n' + fenced
   assert.equal(chatPreviewText(literal), literal)
   assert.equal(chatPreviewText('<small>Текст</small>'), '<small>Текст</small>')
+})
+
+const browserControl = String.raw`::browser-complete{title="Открыл страницу \"Таблица\""}`
+
+test('standalone browser completion controls disappear from assistant text and previews', () => {
+  const following = String.raw`<mark>Дальше</mark> \(x\).`
+  const text = `Готово.\r\n  ${browserControl}\r\n\r\n${following}`
+  assert.equal(stripChatControls(text), `Готово.\r\n\r\n${following}`)
+  assert.equal(chatPreviewText(`${browserControl}\n\n<mark>Результат</mark>`), 'Результат')
+  assert.equal(chatPreviewText(`${browserControl}\n\n    <mark>Код</mark>`), '<mark>Код</mark>')
+  assert.equal(chatPreviewText(browserControl, { assistant: false }), browserControl)
+  assert.equal(stripChatControls(`${browserControl}\n${browserControl}`), '')
+})
+
+test('Codex completion controls stay literal in examples, code and other Markdown blocks', () => {
+  const samples = [
+    '```text\n' + browserControl + '\n```',
+    '`Пример\n' + browserControl + '\nконец`',
+    '    ' + browserControl,
+    '- Пример\n  ' + browserControl,
+    '> Цитата\n' + browserControl,
+    '\\' + browserControl,
+    'Пример ' + browserControl,
+    browserControl + ' с пояснением',
+    '::other-complete{title="Другая запись"}',
+  ]
+  for (const sample of samples) assert.equal(stripChatControls(sample), sample)
+})
+
+test('an unfinished browser completion control is hidden while streaming', () => {
+  for (let count = 2; count < browserControl.length; count++) {
+    const text = 'Сообщение\n' + browserControl.slice(0, count)
+    assert.equal(stripChatControls(text, true), 'Сообщение\n')
+    assert.equal(chatPreviewText(text, { streaming: true }), 'Сообщение')
+    assert.equal(stripChatControls(text), text)
+  }
+  const code = '```text\n' + browserControl.slice(0, -1)
+  assert.equal(stripChatControls(code, true), code)
 })
 
 test('formulas in tables and quotes keep Markdown structure and omit quote prefixes', () => {

@@ -35,6 +35,7 @@ try {
   const url = 'https://example.test/guide?chapter=2#details'
   const otherURL = 'https://example.test/help'
   const preview = { title: 'Справочное руководство', description: 'Пример карточки с изображением', hasImage: true }
+  const previewsByNode = new Map()
   const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4yMAARAAIgAHj6JENKwAAAABJRU5ErkJggg==', 'base64')
   browser = process.env.BROWSER === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'chrome' })
   const page = await browser.newPage({ viewport: { width: 1420, height: 920 }, serviceWorkers: 'block' })
@@ -57,7 +58,10 @@ try {
     }
     if (pathname === scope + '/project/chats') return route.fulfill({ json: { chats: [], nodes: [] } })
     if (pathname.startsWith(scope + '/nodes/')) {
-      if (pathname.endsWith('/link-preview')) return route.fulfill({ json: preview })
+      if (pathname.endsWith('/link-preview')) {
+        const id = pathname.split('/').at(-2)
+        return route.fulfill({ json: previewsByNode.get(id) ?? preview })
+      }
       if (pathname.endsWith('/link-image')) return route.fulfill({ contentType: 'image/png', body: image })
       if (request.method() === 'DELETE') {
         deletions.push(pathname)
@@ -93,6 +97,8 @@ try {
   const thumbnail = linkCard.locator('img')
   await thumbnail.evaluate(image => image.decode())
   assert.equal(await thumbnail.evaluate(image => new URL(image.currentSrc).pathname), scope + '/nodes/' + link.id + '/link-image')
+  await linkCard.getByText(preview.description, { exact: true }).waitFor()
+  await linkCard.getByText('example.test', { exact: true }).waitFor()
   const exported = (await request(scope + '/canvas')).nodes.find(node => node.id === link.id)
   assert.equal(exported.type, 'link')
   assert.equal(exported.url, url)
@@ -150,8 +156,51 @@ try {
   assert.deepEqual((await readdir(workspace.root)).sort(), filesBefore)
   assert.equal(await readFile(join(workspace.root, note.path), 'utf8'), otherURL)
   assert.deepEqual((await request(scope + '/canvas')).nodes.filter(node => node.type === 'link').map(node => node.url), [otherURL])
+
+  const videoURL = 'https://youtu.be/aBcDeFgHiJ0?t=37'
+  const documentURL = 'https://docs.google.com/document/d/1aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789/edit?tab=t.0#heading=h.demo'
+  const video = await request(scope + '/nodes', { kind: 'link', url: videoURL, x: 470, y: 440 })
+  const googleDoc = await request(scope + '/nodes', { kind: 'link', url: documentURL, x: 870, y: 440 })
+  const videoPreview = { title: 'Запись демонстрации', description: 'Короткий обзор', hasImage: true }
+  previewsByNode.set(video.id, videoPreview)
+  previewsByNode.set(googleDoc.id, { title: 'docs.google.com', description: '', hasImage: false })
+  const googlePreview = page.waitForResponse(response =>
+    new URL(response.url()).pathname === `${scope}/nodes/${googleDoc.id}/link-preview`)
+  await page.reload()
+  await page.getByRole('button', { name: 'Показать всю доску', exact: true }).click()
+  const videoCard = card(video.id)
+  await videoCard.locator('[data-canvas-title]').filter({ hasText: videoPreview.title }).waitFor()
+  await videoCard.getByText('YouTube', { exact: true }).waitFor()
+  const playVideo = videoCard.getByRole('link', { name: 'Открыть видео на YouTube', exact: true })
+  assert.equal(await playVideo.getAttribute('href'), videoURL)
+  const videoImage = videoCard.locator('img')
+  await videoImage.evaluate(image => image.decode())
+  assert.equal(await videoImage.evaluate(image => new URL(image.currentSrc).pathname), scope + '/nodes/' + video.id + '/link-image')
+
+  assert.ok((await googlePreview).ok())
+  const documentCard = card(googleDoc.id)
+  const documentTitle = documentCard.locator('[data-canvas-title]')
+  await documentTitle.filter({ hasText: 'Документ Google' }).waitFor()
+  await documentCard.getByText('Google Docs', { exact: true }).waitFor()
+  await documentCard.getByText('Название страницы недоступно', { exact: true }).waitFor()
+  assert.equal(await documentCard.locator('img').count(), 0)
+  await documentCard.locator('.media-node-heading').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Переименовать ссылку', exact: true }).click()
+  const rename = page.getByRole('dialog', { name: 'Переименовать ссылку', exact: true })
+  const customTitle = 'Документ для обсуждения'
+  await rename.getByLabel('Название', { exact: true }).fill(customTitle)
+  await rename.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await rename.waitFor({ state: 'hidden' })
+  await documentTitle.filter({ hasText: customTitle }).waitFor()
+  const renamed = (await request(scope + '/board')).nodes.find(node => node.id === googleDoc.id)
+  assert.equal(renamed.title, customTitle)
+  assert.equal(renamed.url, documentURL)
+  await page.reload()
+  await documentTitle.filter({ hasText: customTitle }).waitFor()
+  assert.equal(await documentCard.getByRole('link', { name: 'Открыть ссылку', exact: true }).getAttribute('href'), documentURL)
+  assert.deepEqual((await readdir(workspace.root)).sort(), filesBefore)
   assert.deepEqual(errors, [])
-  console.log('Canvas link paste, Markdown paste, manual URL entry, previews, export, opening and removal passed')
+  console.log('Canvas link paste, manual URL entry, provider previews, rename, export, opening and removal passed')
 } finally {
   await browser?.close()
   if (server.kill()) await once(server, 'exit')

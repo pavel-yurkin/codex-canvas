@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stateFileName } from '../server/board.js'
 import { createWorkspaceRegistry } from '../server/workspaces.js'
 
@@ -16,10 +16,11 @@ async function fixture(t) {
   return { temp, vault: join(temp, 'vault'), storage: join(temp, 'boards') }
 }
 
-async function start(t, { temp, vault, storage }) {
-  const server = spawn(process.execPath, [fileURLToPath(new URL('../server/index.js', import.meta.url))], {
+async function start(t, { temp, vault, storage, preload, codexBinary = join(temp, 'no-codex') }) {
+  const args = preload ? ['--import', pathToFileURL(preload).href] : []
+  const server = spawn(process.execPath, [...args, fileURLToPath(new URL('../server/index.js', import.meta.url))], {
     env: { ...process.env, PORT: '0', CANVAS_VAULT_DIR: vault, CANVAS_WORKSPACES_DIR: storage,
-      CODEX_HOME: temp, CANVAS_CODEX_BIN: join(temp, 'no-codex') },
+      CODEX_HOME: temp, CANVAS_CODEX_BIN: codexBinary },
     stdio: ['ignore', 'pipe', 'inherit'],
   })
   t.after(async () => {
@@ -27,11 +28,11 @@ async function start(t, { temp, vault, storage }) {
   })
   const [line] = await once(createInterface({ input: server.stdout }), 'line', { signal: AbortSignal.timeout(6000) })
   const base = line.match(/http:\/\/127\.0\.0\.1:\d+/u)[0]
-  async function request(path, body, status = body ? 201 : 200) {
+  async function request(path, body, status = body ? 201 : 200, { stream = false } = {}) {
     const response = await fetch(base + '/api/' + path, { method: body ? 'POST' : 'GET',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) })
     assert.equal(response.status, status)
-    return response.json()
+    return stream ? response : response.json()
   }
 
   return request
@@ -62,6 +63,7 @@ test('health and folder selection do not initialize the legacy board', async t =
   assert.deepEqual(await request('workspaces'), { workspaces: [] })
   await request('not-an-api', undefined, 404)
   await request('workspaces/missing/board', undefined, 404)
+  await request('chat/missing/open-codex', {}, 404)
   assert.deepEqual(await readdir(temp), [])
 
   const project = join(temp, 'Project')
@@ -98,6 +100,130 @@ test('reading a canvas node uses its own board and does not initialize or sync l
   assert.deepEqual(await request(`${nodesPath}/${legacyNode.id}`, undefined, 404), { message: 'Карточка не найдена.' })
   await request(`nodes/${projectNode.id}`, undefined, 404)
   assert.equal(await readFile(layout, 'utf8'), saved)
+})
+
+async function mockShellOpen(temp, log) {
+  const preload = join(temp, 'mock-shell.mjs')
+  await writeFile(preload, `
+    import childProcess from 'node:child_process'
+    import { appendFileSync } from 'node:fs'
+    import { syncBuiltinESMExports } from 'node:module'
+    childProcess.execFile = (_file, args, options, callback) => {
+      const target = options?.env?.ORBIWISE_SHELL_PATH ?? args[0]
+      appendFileSync(${JSON.stringify(log)}, JSON.stringify(target) + '\\n')
+      const done = typeof options === 'function' ? options : callback
+      done(null, '', '')
+    }
+    syncBuiltinESMExports()
+  `)
+  return preload
+}
+
+test('opening Codex uses only the stored local thread of the selected chat', async t => {
+  const paths = await fixture(t)
+  const log = join(paths.temp, 'opened-threads.jsonl')
+  const preload = await mockShellOpen(paths.temp, log)
+  const registry = createWorkspaceRegistry(paths.vault, paths.storage)
+  const workspace = registry.create('Fixture')
+  const { board } = registry.open(workspace.id)
+  const legacy = registry.open('default').board
+  function chat(target, threadId) {
+    const node = target.create({ kind: 'chat', title: 'Fixture chat' })
+    return threadId ? target.update(node.id, { threadId }) : node
+  }
+  const linked = chat(board, 'fixture_Thread-1')
+  const legacyChat = chat(legacy, 'legacy-Thread')
+  const empty = chat(board)
+  const invalid = chat(board, 'other/path?prompt=test')
+  const reserved = chat(board, 'new')
+  const note = board.create({ kind: 'sticky', text: 'Not a chat' })
+
+  const request = await start(t, { ...paths, preload })
+  const scope = `workspaces/${workspace.id}/`
+  const action = id => `${scope}chat/${id}/open-codex`
+  await request(action(legacyChat.id), {}, 404)
+  await request(action(note.id), {}, 400)
+  for (const node of [empty, invalid, reserved]) await request(action(node.id), {}, 409)
+  await request(action(linked.id), { url: 'codex://threads/new?prompt=test' }, 400)
+  await request(action(linked.id) + '?prompt=test', {}, 400)
+  await request(action(linked.id), undefined, 404)
+  await assert.rejects(readFile(log), { code: 'ENOENT' })
+
+  if (!['win32', 'darwin'].includes(process.platform)) {
+    await request(action(linked.id), {}, 501)
+    await assert.rejects(readFile(log), { code: 'ENOENT' })
+    return
+  }
+  assert.deepEqual(await request(action(linked.id), {}, 200), { opened: 'codex' })
+  assert.deepEqual(await request(`chat/${legacyChat.id}/open-codex`, {}, 200), { opened: 'codex' })
+  assert.deepEqual(await request(scope + 'reveal', { id: linked.id }, 200), { opened: 'codex' })
+  assert.deepEqual((await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line)), [
+    'codex://threads/fixture_Thread-1', 'codex://threads/legacy-Thread', 'codex://threads/fixture_Thread-1',
+  ])
+})
+
+test('Windows handoff opens Codex after only the selected thread closes', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const paths = await fixture(t)
+  const log = join(paths.temp, 'handoff.jsonl')
+  const preload = await mockShellOpen(paths.temp, log)
+  const codexBinary = join(paths.temp, 'mock-codex.mjs')
+  const registry = createWorkspaceRegistry(paths.vault, paths.storage)
+  const workspace = registry.create('Fixture')
+  const { board, root } = registry.open(workspace.id)
+  const chat = threadId => board.update(board.create({ kind: 'chat', title: threadId }).id, { threadId })
+  const selected = chat('selected-thread')
+  const other = chat('other-thread')
+  await writeFile(codexBinary, `
+    import { appendFileSync } from 'node:fs'
+    import { createInterface } from 'node:readline'
+    const send = value => console.log(JSON.stringify(value))
+    const record = value => appendFileSync(${JSON.stringify(log)}, JSON.stringify(value) + '\\n')
+    const loaded = new Set()
+    record('app-server started')
+    for await (const line of createInterface({ input: process.stdin })) {
+      const { id, method, params } = JSON.parse(line)
+      if (id === undefined) continue
+      let result = {}
+      if (method === 'thread/read') {
+        result = { thread: { id: params.threadId, cwd: ${JSON.stringify(root)}, turns: [] } }
+      }
+      if (method === 'thread/resume') {
+        loaded.add(params.threadId)
+        result = { thread: { id: params.threadId } }
+      }
+      if (method === 'turn/start') result = { turn: { id: 'turn-' + id } }
+      if (method === 'thread/unsubscribe') {
+        record('unsubscribe ' + params.threadId)
+        result = { status: loaded.delete(params.threadId) ? 'unsubscribed' : 'notLoaded' }
+      }
+      send({ id, result })
+      if (method === 'turn/start') send({ method: 'turn/completed', params: {
+        threadId: params.threadId, turn: { ...result.turn, status: 'completed', items: [] }
+      } })
+      if (result.status === 'unsubscribed') setTimeout(() => {
+        record('closed ' + params.threadId)
+        send({ method: 'thread/closed', params: { threadId: params.threadId } })
+      }, 100)
+    }
+  `)
+
+  const request = await start(t, { ...paths, preload, codexBinary })
+  const action = (node, verb) => `workspaces/${workspace.id}/chat/${node.id}/${verb}`
+  const events = async () => (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+  const uri = 'codex://threads/' + selected.threadId
+
+  assert.deepEqual(await request(`workspaces/${workspace.id}/project/writer-locks`), { locked: [] })
+  assert.deepEqual(await request(action(selected, 'open-codex'), {}, 200), { opened: 'codex' })
+  assert.deepEqual(await events(), [uri], 'handoff does not start a Codex app-server')
+  for (const node of [selected, other]) {
+    const stream = await request(action(node, 'send'), { text: 'Fixture message' }, 200, { stream: true })
+    const completed = JSON.parse((await stream.text()).trim().split('\n').at(-1))
+    assert.equal(completed.type, 'done', JSON.stringify(completed))
+  }
+  assert.deepEqual(await request(action(selected, 'open-codex'), {}, 200), { opened: 'codex' })
+  assert.deepEqual(await events(), [uri, 'app-server started', 'unsubscribe selected-thread', 'closed selected-thread', uri])
 })
 
 test('only an explicitly opened folder gets a layout, preserving legacy links and IDs', async t => {

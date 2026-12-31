@@ -1,20 +1,23 @@
 // Exercise the folder switcher against a synthetic catalog without touching disk.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 
 const { chromium, webkit } = createRequire(import.meta.url)('playwright-core')
 const dist = resolve(process.argv[2] ?? 'dist')
 const browser = process.env.BROWSER === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'chrome' })
+const fixtureRoot = process.platform === 'win32' ? 'C:\\Orbiwise example' : '/example'
+const researchRoot = join(fixtureRoot, 'Исследования')
+const interviewRoot = join(researchRoot, 'Интервью')
 const workspaces = [
-  { id: 'a', title: 'План запуска', root: '/example/План запуска' },
-  { id: 'b', title: 'Исследования', root: '/example/Исследования' },
-  { id: 'c', title: 'Интервью', root: '/example/Исследования/Интервью', parentWorkspaceId: 'b', pathFromParent: 'Интервью' },
+  { id: 'a', title: 'План запуска', root: join(fixtureRoot, 'План запуска') },
+  { id: 'b', title: 'Исследования', root: researchRoot },
+  { id: 'c', title: 'Интервью', root: interviewRoot, parentWorkspaceId: 'b', pathFromParent: 'Интервью' },
 ]
-const unopened = { title: 'Материалы', path: 'Материалы', root: '/example/Исследования/Материалы' }
-const grandchild = { title: 'Черновики', path: 'Материалы/Черновики', root: unopened.root + '/Черновики' }
+const unopened = { title: 'Материалы', path: 'Материалы', root: join(researchRoot, 'Материалы') }
+const grandchild = { title: 'Черновики', path: 'Материалы/Черновики', root: join(unopened.root, 'Черновики') }
 const opened = { id: 'd', title: unopened.title, root: unopened.root, parentWorkspaceId: 'b', pathFromParent: unopened.path }
-const unopenedWindow = { title: 'Справочник', path: 'Справочник', root: '/example/Исследования/Справочник' }
+const unopenedWindow = { title: 'Справочник', path: 'Справочник', root: join(researchRoot, 'Справочник') }
 const openedWindow = { id: 'e', title: unopenedWindow.title, root: unopenedWindow.root, parentWorkspaceId: 'b', pathFromParent: unopenedWindow.path }
 const localCard = { id: 'local-card', kind: 'sticky', title: 'На отдельном канвасе', text: 'Только во вложенной папке',
   parentId: null, x: 80, y: 80, width: 280, height: 190 }
@@ -24,14 +27,22 @@ try {
   const errors = []
   const attachPaths = []
   const folderReads = []
+  const revealRequests = []
   const windowNavigations = []
   let discover = false
   page.on('pageerror', e => errors.push(e.message))
   page.context().on('page', popup => popup.on('pageerror', error => errors.push(error.message)))
+  await page.addInitScript(() => {
+    window.folderPathClipboard = []
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      async writeText(text) { window.folderPathClipboard.push(text) },
+    } })
+  })
   await page.context().route('**/*', route => {
     const req = route.request()
     const { pathname, searchParams } = new URL(req.url())
     const send = (json, status = 200) => route.fulfill({ json, status })
+    if (pathname.endsWith('/reveal')) revealRequests.push(pathname)
     if (discover && req.method() === 'POST' && pathname === '/api/workspaces') {
       const { path } = req.postDataJSON()
       const workspace = [opened, openedWindow].find(item => item.root === path)
@@ -74,6 +85,8 @@ try {
   const windowTitle = 'Открыть канвас в новом окне'
   const windowTrigger = button(windowTitle)
   const windowPicker = page.getByRole('region', { name: windowTitle, exact: true })
+  const copyFolderPath = page.locator('#canvas-inspector')
+    .getByRole('button', { name: 'Скопировать полный путь папки', exact: true })
   const shot = async name => {
     if (process.argv[3]) await panel.screenshot({ path: resolve(process.argv[3], name + '.png') })
   }
@@ -83,7 +96,15 @@ try {
     await more(name).waitFor({ state: 'detached' })
     assert.equal(await panel.isVisible(), true)
   }
+  async function checkCopiedPath(expected) {
+    const url = page.url()
+    await copyFolderPath.click()
+    await page.waitForFunction(() => window.folderPathClipboard.length > 0)
+    assert.deepEqual(await page.evaluate(() => window.folderPathClipboard), [expected])
+    assert.equal(page.url(), url)
+  }
   await page.goto('http://127.0.0.1/?workspace=c')
+  await checkCopiedPath(interviewRoot)
   await trigger.click()
   await shot('menu')
   await more('Исследования').click()
@@ -124,6 +145,7 @@ try {
   discover = true
   await page.evaluate(() => localStorage.removeItem('orbiwise-hidden-workspace-ids'))
   await page.goto('http://127.0.0.1/?workspace=b')
+  await checkCopiedPath(researchRoot)
   await trigger.click()
   const primary = panel.getByRole('list', { name: 'Основная доска', exact: true })
   await primary.getByRole('button', { name: 'Исследования', exact: true }).waitFor()
@@ -161,11 +183,16 @@ try {
   const primaryTab = page.getByRole('tab', { name: 'Исследования', exact: true, selected: true })
   const primaryPins = [{ workspaceId: opened.id, nodeId: localCard.id, title: localCard.title, workspaceTitle: opened.title,
     slot: 0, position: { left: 620, top: 100 } }]
-  await page.evaluate(pins => localStorage.setItem('orbiwise-floating-pin', JSON.stringify(pins)), primaryPins)
+  const legacyAppearance = { theme: 'amber', paused: true }
+  await page.evaluate(({ pins, appearance }) => {
+    localStorage.setItem('orbiwise-floating-pin', JSON.stringify(pins))
+    localStorage.setItem('orbiwise-appearance', JSON.stringify(appearance))
+  }, { pins: primaryPins, appearance: legacyAppearance })
   await page.reload()
   const pinned = page.getByRole('region', { name: 'Закреплённая карточка', exact: true })
   await pinned.getByText(localCard.text, { exact: true }).waitFor()
 
+  await windowTrigger.waitFor()
   assert.equal(await windowTrigger.count(), 1)
   const switcherBounds = await trigger.boundingBox()
   const windowBounds = await windowTrigger.boundingBox()
@@ -198,8 +225,24 @@ try {
     await checkPrimary()
     return popup
   }
+  async function checkTheme(targetPage, id, label) {
+    await targetPage.getByRole('button', { name: `Тема оформления «${label}»`, exact: true }).waitFor()
+    assert.equal(await targetPage.locator('html').getAttribute('data-theme'), id)
+  }
+  async function chooseTheme(targetPage, id, label) {
+    await targetPage.getByRole('button', { name: /^Тема оформления «/u }).click()
+    await targetPage.getByRole('listbox', { name: 'Тема оформления', exact: true })
+      .getByRole('option', { name: label, exact: true }).click()
+    await checkTheme(targetPage, id, label)
+  }
 
   const registeredPopup = await openInWindow(opened)
+  await checkTheme(page, 'amber', 'Янтарь')
+  await checkTheme(registeredPopup, 'amber', 'Янтарь')
+  await chooseTheme(page, 'black', 'Оникс')
+  await checkTheme(registeredPopup, 'amber', 'Янтарь')
+  await chooseTheme(registeredPopup, 'sapphire', 'Сапфир')
+  await checkTheme(page, 'black', 'Оникс')
   const popupCard = registeredPopup.locator(`.react-flow__node[data-id="${localCard.id}"]`)
   await popupCard.waitFor()
   assert.equal(await popupCard.getByRole('textbox').inputValue(), localCard.text)
@@ -216,12 +259,14 @@ try {
   assert.deepEqual(windowNavigations, [{ id: opened.id, folder: null }])
 
   const newPopup = await openInWindow(openedWindow)
+  await checkTheme(newPopup, 'amber', 'Янтарь')
   await newPopup.close()
   assert.deepEqual(attachPaths, [unopened.root, unopenedWindow.root])
   assert.deepEqual(windowNavigations.slice(1), [
     { id: 'b', folder: unopenedWindow.path }, { id: openedWindow.id, folder: null },
   ])
   await page.reload()
+  await checkTheme(page, 'black', 'Оникс')
   const reopened = await openInWindow(openedWindow)
   await reopened.close()
   assert.deepEqual(attachPaths, [unopened.root, unopenedWindow.root])
@@ -229,13 +274,25 @@ try {
   const otherFolder = await openPopup('Выбрать другую папку…')
   await otherFolder.waitForURL('http://127.0.0.1/?window=workspace')
   await otherFolder.getByRole('heading', { name: 'Выбери рабочую папку', exact: true }).waitFor()
+  await checkTheme(otherFolder, 'amber', 'Янтарь')
+  await chooseTheme(otherFolder, 'amethyst', 'Аметист')
+  await checkTheme(page, 'black', 'Оникс')
   await otherFolder.close()
   assert.deepEqual(windowNavigations.slice(4), [{ id: null, folder: null }])
   assert.deepEqual(attachPaths, [unopened.root, unopenedWindow.root])
+
+  const restoredWorkspace = await openInWindow(opened)
+  await checkTheme(restoredWorkspace, 'sapphire', 'Сапфир')
+  await restoredWorkspace.close()
+  const restoredPicker = await openPopup('Выбрать другую папку…')
+  await checkTheme(restoredPicker, 'amethyst', 'Аметист')
+  await restoredPicker.close()
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('orbiwise-appearance'))), legacyAppearance)
   await checkPrimary()
   await pinned.getByText(localCard.text, { exact: true }).waitFor()
+  assert.deepEqual(revealRequests, [])
   assert.deepEqual(errors, [])
-  console.log('Folder hiding, nested discovery, separate canvases and independent workspace windows passed')
+  console.log('Folder hiding, absolute paths, nested discovery, separate windows and per-workspace themes passed')
 } finally {
   await browser.close()
 }

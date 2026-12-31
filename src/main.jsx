@@ -9,9 +9,10 @@ import './themes.css';
 import { lastWorkspace, rememberWorkspace, workspaceCatalog, workspaceId, workspaceNavigationURL,
   workspaceWindowFolder } from './workspace-api.js';
 import { restoreWorkspaceSession } from './workspace-session.js';
+import { initialWriterLocks } from './useWriterLocks.js';
 import { api } from './board.js';
 
-document.documentElement.dataset.theme = readAppearance().theme.id;
+document.documentElement.dataset.theme = readAppearance(workspaceWindowFolder ? undefined : workspaceId).theme.id;
 const root = createRoot(document.getElementById('root'));
 
 function render(content, workspaces) {
@@ -51,8 +52,12 @@ async function start() {
       document.title = workspace.title ? `${workspace.title} — Orbiwise` : 'Orbiwise';
       rememberWorkspace(workspaceId);
       // Restoring consumes the saved drafts, so wait for the folder to open.
-      const savedWorkspace = await restoreWorkspaceSession(workspaceId).catch(() => undefined);
-      render(<App initialBoard={board} initialWorkspaces={workspaces} savedWorkspace={savedWorkspace} />, workspaces);
+      const [savedWorkspace, writerStatus] = await Promise.all([
+        restoreWorkspaceSession(workspaceId).catch(() => undefined),
+        initialWriterLocks(board.nodes),
+      ]);
+      render(<App initialBoard={board} initialWorkspaces={workspaces} savedWorkspace={savedWorkspace}
+        writerStatus={writerStatus} />, workspaces);
       return;
     }
   } catch (error) {

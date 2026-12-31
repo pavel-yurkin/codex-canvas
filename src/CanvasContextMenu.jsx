@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { ArchiveRestore, ArrowUpRight, Columns2, Copy, Eye, EyeOff, FileDown, FolderOpen, FolderPlus, Maximize, MessageSquarePlus, PanelsTopLeft, Pencil, Trash2, Unlink2 } from 'lucide-react';
 import { canRenameMarkdownFile, canSaveChatTranscript } from './board.js';
 import { CanvasColorPalette } from './CanvasColorPalette.jsx';
+import { OpenCodexLink } from './ChatPanel.jsx';
 import { canHideCard, planCardRemoval } from './canvas-removal.js';
 import { fileManager } from './platform.js';
 import './canvas-menu.css';
@@ -42,7 +43,7 @@ export function CardRemovalActions({ nodes, onVisibility, onRemove, closeMenu })
   );
 }
 
-export default function CanvasContextMenu({ menu, nodes, edge, onColor, discuss, rename, reveal, openFolder, trashFolder, openPresentation, openTab, openBesideCanvas, reopen,
+export default function CanvasContextMenu({ menu, nodes, edge, onColor, discuss, rename, reveal, openInCodex, openFolder, trashFolder, openPresentation, openTab, openBesideCanvas, reopen,
   openWorkspaceLink, copyWorkspaceLink, removeWorkspaceLink, exportChat, onVisibility, onRemove, close }) {
   const menuRef = useRef(null);
   const grouped = nodes.length > 1;
@@ -133,10 +134,10 @@ export default function CanvasContextMenu({ menu, nodes, edge, onColor, discuss,
               <Maximize size={16} aria-hidden="true" /> На весь экран
             </button>
           )}
-          {(node.kind === 'chat' || node.kind === 'markdown' || isSpreadsheet(node) || isPresentation(node)) && <>
+          {(['chat', 'markdown', 'link'].includes(node.kind) || isSpreadsheet(node) || isPresentation(node)) && <>
             <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
               onClick={() => openTab(node.id)}>
-              <PanelsTopLeft size={16} aria-hidden="true" /> Открыть в отдельной вкладке
+              <PanelsTopLeft size={16} aria-hidden="true" /> {node.kind === 'link' ? 'Открыть во вкладке' : 'Открыть в отдельной вкладке'}
             </button>
             <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
               onClick={() => openBesideCanvas(node.id)}>
@@ -144,10 +145,11 @@ export default function CanvasContextMenu({ menu, nodes, edge, onColor, discuss,
             </button>
           </>}
           {!edge && (canRenameMarkdownFile(node) || (!node.imported &&
-            (isPresentation(node) || isSpreadsheet(node) || ['image', 'chat', 'sticky', 'frame'].includes(node.kind)))) && (
+            (isPresentation(node) || isSpreadsheet(node) || ['image', 'chat', 'sticky', 'frame', 'link'].includes(node.kind)))) && (
             <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
               onClick={() => { close(); rename(node); }}>
-              <Pencil size={16} aria-hidden="true" /> {canRenameMarkdownFile(node) ? 'Переименовать файл' : 'Переименовать'}
+              <Pencil size={16} aria-hidden="true" /> {canRenameMarkdownFile(node) ? 'Переименовать файл'
+                : node.kind === 'link' ? 'Переименовать ссылку' : 'Переименовать'}
             </button>
           )}
           {node.kind === 'chat' && node.archived && (
@@ -190,13 +192,12 @@ export default function CanvasContextMenu({ menu, nodes, edge, onColor, discuss,
               Показать в {fileManager}
             </button>
           )}
-          {node.kind === 'chat' && node.threadId && (
-            <a className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
-              href={'codex://threads/' + encodeURIComponent(node.threadId)}
-              onClick={() => requestAnimationFrame(close)}>
+          {node.kind === 'chat' && (
+            <OpenCodexLink className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
+              node={node} openInCodex={openInCodex} onClick={() => requestAnimationFrame(close)}>
               <ArrowUpRight size={16} aria-hidden="true" />
               Открыть в Codex
-            </a>
+            </OpenCodexLink>
           )}
           {(node.kind === 'frame' || node.kind === 'folder') && node.path && (
             <button type="button" className="canvas-context-menu-item" data-trash role="menuitem" tabIndex={-1}

@@ -81,7 +81,12 @@
 }
 .swatch-taiga { background: linear-gradient(160deg, #24b590, #afff93 65%); }
 .swatch-black { background: radial-gradient(circle at 73% 26%, #d7dbe5, #24252b 34%, #000 68%); }
+.swatch-sapphire { background: #102b57; }
+.swatch-amethyst { background: #351961; }
+.swatch-amber { background: #622707; }
+.swatch-titans { background: linear-gradient(125deg, #932cda, #1ed5fa); }
 .swatch-oni { background: linear-gradient(#ff7846, #a30526); }
+.swatch-club { background: linear-gradient(135deg, #591037, #260442); }
 .swatch-phantom { background: #101638; }
 .swatch-allin { background: linear-gradient(140deg, #178365, #02271c); }
 .swatch-venom { background: #c0ff32; }

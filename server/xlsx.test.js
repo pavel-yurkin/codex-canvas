@@ -183,6 +183,32 @@ function fixture(bytes, transform) {
   ].join('\n')], { input: bytes })
 }
 
+test('XLSX uses the XML default for the workbook type unless the workbook has an override', async () => {
+  const seeded = await editWorkbook(await blankWorkbook(), [edit(0, 0, '10'), edit(8, 0, '=A1+1')])
+  const source = fixture(seeded, [
+    'from xml.etree import ElementTree as ET',
+    'ET.register_namespace("", "http://schemas.openxmlformats.org/package/2006/content-types")',
+    'name = "[Content_Types].xml"',
+    'types = ET.fromstring(files[name])',
+    'override = types.find("{*}Override[@PartName=\'/xl/workbook.xml\']")',
+    'types.find("{*}Default[@Extension=\'xml\']").set("ContentType", override.get("ContentType"))',
+    'types.remove(override)',
+    'files[name] = ET.tostring(types, encoding="unicode")',
+    'files["_rels/.rels"] = files["_rels/.rels"].replace(\'Target="xl/workbook.xml"\', \'Target="/xl/workbook.xml"\')',
+  ].join('\n'))
+  assert.deepEqual((await readWorkbook(source, { preview: true })).sheets[0].cells, [[0, 0, 10]])
+  assert.deepEqual((await readWorkbook(source)).sheets[0].cells, [[0, 0, 10], [8, 0, '=A1+1', '=A1+1']])
+  const { updated } = await editAndReadWorkbook(source, [edit(0, 0, '12')])
+  assert.deepEqual((await readWorkbook(updated)).sheets[0].cells, [[0, 0, 12], [8, 0, '=A1+1', '=A1+1']])
+
+  const overridden = fixture(source, [
+    'name = "[Content_Types].xml"',
+    'override = \'<Override PartName="/xl/workbook.xml" ContentType="application/vnd.ms-excel.sheet.macroEnabled.main+xml" />\'',
+    'files[name] = files[name].replace("</Types>", override + "</Types>")',
+  ].join('\n'))
+  await assert.rejects(readWorkbook(overridden), { status: 415 })
+})
+
 test('XLSX reads imported dimensions and resizes sections of existing column spans without changing their other attributes', async () => {
   const source = fixture(await blankWorkbook(), [
     'files["xl/calcChain.xml"] = "<calcChain/>"',
@@ -272,6 +298,38 @@ test('Imported XLSX fills resolve solid colors and changing them preserves the o
     'assert cells["B1"].find("{*}f").get("ref") == "B1:B2"',
     'assert files["xl/calcChain.xml"] == "<calcChain/>"',
   ].join('\n'))
+})
+
+test('XLSX reads worksheet gridline preference and sparse cell appearance in previews and the editor', async () => {
+  const source = fixture(await blankWorkbook(), [
+    'files[rels] = files[rels].replace("</Relationships>", \'<Relationship Id="rId2" Type="r/styles" Target="styles.xml"/></Relationships>\')',
+    'files["xl/styles.xml"] = """<x:styleSheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+    '<x:fonts><x:font><x:sz val="11"/><x:color rgb="FF223A4A"/></x:font>',
+    '<x:font><x:b/><x:i val="true"/><x:sz val="14"/><x:color rgb="FF125B68"/></x:font></x:fonts>',
+    '<x:borders><x:border/><x:border><x:bottom style="thin"><x:color rgb="FFA9C3CE"/></x:bottom></x:border></x:borders>',
+    '<x:cellStyleXfs><x:xf fontId="0" borderId="0"><x:alignment horizontal="left" vertical="bottom"/></x:xf></x:cellStyleXfs>',
+    '<x:cellXfs><x:xf/><x:xf fontId="1" borderId="1"><x:alignment horizontal="center" vertical="top" wrapText="1"/></x:xf>',
+    '<x:xf fontId="1" borderId="1" xfId="0" applyFont="0" applyBorder="0" applyAlignment="0">',
+    '<x:alignment horizontal="right" wrapText="1"/></x:xf></x:cellXfs></x:styleSheet>"""',
+    'files[one] = files[one].replace("<sheetData/>", """<sheetViews><sheetView workbookViewId="0" showGridLines="0"/></sheetViews>',
+    '<sheetData><row r="1"><c r="A1" s="1"><v>1</v></c><c r="B1" s="1"/></row>',
+    '<row r="9"><c r="A9" s="2"><v>2</v></c><c r="B9" s="2"/></row></sheetData>""")',
+  ].join('\n'))
+  const firstFormat = {
+    color: '#125B68', bold: true, italic: true, fontSize: 18.67, horizontal: 'center', vertical: 'top',
+    wrap: true, bottomBorder: '#A9C3CE',
+  }
+  const { sheets: [preview] } = await readWorkbook(source, { preview: true })
+  assert.equal(preview.showGridLines, false)
+  assert.deepEqual(preview.formatCells, [[0, 0, 1], [0, 1, 1]])
+  assert.deepEqual(preview.cellFormats, { 1: firstFormat })
+
+  const { sheets: [sheet] } = await readWorkbook(source)
+  assert.equal(sheet.showGridLines, false)
+  assert.deepEqual(sheet.formatCells, [[0, 0, 1], [0, 1, 1], [8, 0, 2]])
+  assert.deepEqual(sheet.cellFormats, {
+    1: firstFormat, 2: { color: '#223A4A', horizontal: 'left', vertical: 'bottom' },
+  })
 })
 
 test('XLSX keeps other sheets, namespace declarations, styles, cached formulas, rich text and unrelated parts', async () => {

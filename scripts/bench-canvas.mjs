@@ -19,6 +19,7 @@ const endpoints = {
   '/api/workspaces': { workspaces: [{ id: 'default', root: board.root, title: 'Example' }] },
   '/api/board': board,
   '/api/project/chats': { chats: [], nodes: [] },
+  '/api/project/writer-locks': { locked: [] },
   '/api/models': { models: [] },
   '/api/markdown/links': { documents: notes, edges: [] },
 }
@@ -71,7 +72,8 @@ try {
     await settle()
     const typing = (await scriptTime()) - before
     assert.equal(await input.inputValue(), '0123456789')
-    assert.match(await page.locator('.chat-card .card-status').textContent(), /черновик/)
+    assert.equal(await page.locator('.chat-collapsed [data-canvas-title]').textContent(), chat.title)
+    assert.equal(await page.locator('.chat-collapsed .card-status').count(), 0)
     assert.equal(await page.locator('.chat-log .message strong').last().textContent(), '79')
     results.push({ startup: Math.round(startup), typing: Math.round(typing) })
   }

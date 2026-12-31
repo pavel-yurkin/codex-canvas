@@ -424,6 +424,8 @@ def sheet_values(root, shared, formats, epoch1904, preview, budget, images, styl
     cells = []
     cell_images = []
     fills = []
+    cell_formats = {}
+    format_cells = []
     heights = []
     columns = column_styles(root)
     r = -1
@@ -448,18 +450,28 @@ def sheet_values(root, shared, formats, epoch1904, preview, budget, images, styl
             vm = number(cell.get('vm'))
             is_image = vm in images.sources and cell.find(p + 'f') is None
             content = [] if is_image else cell_value(cell, shared, formats, epoch1904)
-            color = styles.color(cell_style(cell, row, c, columns))
-            if not content and not is_image and not color:
+            style = cell_style(cell, row, c, columns)
+            color = styles.color(style)
+            appearance = styles.format(style)
+            if content or is_image or color:
+                budget[0] -= 1
+                if budget[0] < 0:
+                    fail(413, 'В книге больше 100 000 заполненных ячеек.')
+            elif 'bottomBorder' in appearance and budget[3]:
+                # Decorative borders have their own budget so they cannot make
+                # a workbook with supported cell data unreadable.
+                budget[3] -= 1
+            else:
                 continue
             rows = max(rows, r + 1)
             cols = max(cols, c + 1)
-            budget[0] -= 1
-            if budget[0] < 0:
-                fail(413, 'В книге больше 100 000 заполненных ячеек.')
             if preview and (r >= 8 or c >= 8):
                 continue
             if color:
                 fills.append([r, c, color])
+            if appearance:
+                cell_formats[style] = appearance
+                format_cells.append([r, c, style])
             if is_image and not preview:
                 source = images.data_url(vm, budget[2])
                 if source:
@@ -478,6 +490,12 @@ def sheet_values(root, shared, formats, epoch1904, preview, budget, images, styl
         result['images'] = cell_images
     if fills:
         result['fills'] = fills
+    if format_cells:
+        result['cellFormats'] = cell_formats
+        result['formatCells'] = format_cells
+    view = next(children(root, 'sheetViews', 'sheetView'), None)
+    if view is not None and view.get('showGridLines') in ('0', 'false'):
+        result['showGridLines'] = False
     if not preview:
         widths = column_widths(root, p, MAX_COLS)
         if widths:
@@ -553,6 +571,25 @@ def write_changes(package, changed, recalculate):
     return out.getvalue()
 
 
+def is_xlsx_workbook(package, types):
+    workbook_type = TYPE + 'sheet.main+xml'
+    p = prefix(types)
+    for part in types.findall(p + 'Override'):
+        if part.get('PartName') == '/xl/workbook.xml':
+            return part.get('ContentType') == workbook_type
+
+    # Some writers assign the workbook MIME type to the XML extension.
+    # In that case the package relationship must point to the workbook part.
+    if not any(part.get('Extension', '').lower() == 'xml' and part.get('ContentType') == workbook_type
+               for part in types.findall(p + 'Default')):
+        return False
+    rels = parse_xml(package, '_rels/.rels')
+    return any(rel.get('Type') == DOC + '/officeDocument'
+               and rel.get('TargetMode', 'Internal') == 'Internal'
+               and rel.get('Target') in ('xl/workbook.xml', '/xl/workbook.xml')
+               for rel in rels.findall(prefix(rels) + 'Relationship'))
+
+
 def process(package, edits, mode):
     names = set()
     size = 0
@@ -570,8 +607,7 @@ def process(package, edits, mode):
             fail(413, LARGE)
 
     types = parse_xml(package, '[Content_Types].xml')
-    if not any(node.get('PartName') == '/xl/workbook.xml' and node.get('ContentType') == TYPE + 'sheet.main+xml'
-               for node in types):
+    if not is_xlsx_workbook(package, types):
         fail(415, 'Открой обычную книгу Excel в формате XLSX.')
     book = parse_xml(package, 'xl/workbook.xml')
     p = prefix(book)
@@ -603,7 +639,7 @@ def process(package, edits, mode):
     props = book.find(p + 'workbookPr')
     epoch1904 = props is not None and props.get('date1904') in ('true', '1')
     sheets = []
-    budget = [100000, 8 * MIB, MAX_IMAGE_OUTPUT]
+    budget = [100000, 8 * MIB, MAX_IMAGE_OUTPUT, 100000]
     changed = {}
     seen = set()
     for item in children(book, 'sheets', 'sheet'):

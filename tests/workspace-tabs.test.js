@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CANVAS_TAB_ID as canvas, initialWorkspace, openForkBeside, restoreWorkspace, updateWorkspace } from '../src/workspace-tabs.js'
+import { siteAddress, webLink } from '../src/web-links.js'
 
 const apply = (workspace, ...actions) => actions.reduce(updateWorkspace, workspace)
 const open = (tabId, paneId) => ({ type: 'open', tabId, paneId })
@@ -9,6 +10,38 @@ const pin = tabId => ({ type: 'pin', tabId })
 const move = (tabId, paneId, index) => ({ type: 'move', tabId, paneId, index })
 const split = { type: 'split' }
 const reopen = { type: 'reopen' }
+
+test('site fields infer HTTPS without relaxing canvas paste or accepting unsafe URLs', () => {
+  assert.equal(siteAddress(' EXAMPLE.com/guide?q=1#start '), 'https://example.com/guide?q=1#start')
+  assert.equal(siteAddress('пример.рф'), 'https://xn--e1afmkfd.xn--p1ai/')
+  assert.equal(siteAddress('http://127.0.0.1:8080/'), 'http://127.0.0.1:8080/')
+  const long = 'https://example.com/' + 'a'.repeat(2050)
+  assert.equal(siteAddress(long), long)
+  assert.equal(webLink(long), null)
+  assert.equal(webLink('example.com'), null)
+  for (const address of [null, 'one note', 'https://u:p@example.com', 'javascript:1', 'file:///local', 'data:text/html,test',
+    'http://127.0.0.1:4322/api/board', 'http://localhost:5174', 'https://127.1:5174']) {
+    assert.equal(siteAddress(address), null)
+  }
+})
+
+test('sites stay independent of board nodes and expire along with closed tabs', () => {
+  const id = 'web-' + crypto.randomUUID()
+  const create = { type: 'open-site', tabId: id, value: { url: '' } }
+  const change = { type: 'update-site', tabId: id, value: { url: 'https://example.test/guide', title: 'Guide' } }
+  const start = apply(initialWorkspace, create, change, split, pin(id))
+  assert.equal(start.panes[1].activeId, id)
+  assert.deepEqual(start.sites[id], change.value)
+  assert.deepEqual(restoreWorkspace(start, new Set()), start)
+  assert.deepEqual(restoreWorkspace({ ...start, sites: { [id]: { url: 'javascript:1' } } }), initialWorkspace)
+  assert.equal(apply(start, close(id)), start)
+  const closed = apply(start, pin(id), close(id))
+  assert.equal(apply(closed, change), closed)
+  assert.deepEqual(apply(restoreWorkspace(closed, new Set()), reopen).sites, start.sites)
+  let state = closed
+  for (let i = 0; i < 20; i++) state = apply(state, open(String(i)), close(String(i)))
+  assert.equal(state.sites, undefined)
+})
 
 test('tab drag uses the original drop slot in both directions and keeps the canvas open', () => {
   const start = apply(initialWorkspace, open('note'), open('chat'), open('other'))

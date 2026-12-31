@@ -6,6 +6,12 @@ const visualization = /\uE200visualize\uE202([^\uE200\uE201\r\n]*)(\uE201?)/gu;
 const visualizationAt = new RegExp(visualization.source, 'uy');
 const markTag = /^<(\/?)mark\s*>$/iu;
 const previewMarkdown = parser.configure(GFM);
+const browserCompletionPrefix = '::browser-complete{';
+const browserCompletion = /^::browser-complete\{[ \t]*title[ \t]*=[ \t]*"(?:[^"\\\r\n]|\\[^\r\n])*"[ \t]*\}/u;
+
+export function remarkHighlights() {
+  return renderHighlights;
+}
 
 function renderHighlights(node) {
   if (!node.children) return;
@@ -42,8 +48,33 @@ export function hasChatVisualization(text, path) {
   return false;
 }
 
-export function chatPreviewText(text) {
+export function stripChatControls(text, streaming = false) {
+  if (!text?.includes('::')) return text;
+  let syntax;
+  let start = 0;
+  let visible = '';
+  for (const match of text.matchAll(/^( {0,3})(::[^\r\n]*)(\r\n?|\n|$)/gmu)) {
+    const [, indent, line, newline] = match;
+    const control = line.trimEnd();
+    const complete = browserCompletion.exec(control)?.[0];
+    const partial = streaming && !newline && !complete &&
+      (browserCompletionPrefix.startsWith(control) || control.startsWith(browserCompletionPrefix));
+    if (complete !== control && !partial) continue;
+    syntax ??= previewMarkdown.parse(text);
+    // Require a top-level paragraph rather than code, a quote or a list continuation.
+    const node = syntax.resolveInner(match.index + indent.length, 1);
+    if (node.name !== 'Paragraph' || node.parent?.name !== 'Document') continue;
+    visible += text.slice(start, match.index);
+    start = match.index + match[0].length;
+  }
+  return start ? visible + text.slice(start) : text;
+}
+
+export function chatPreviewText(text, { assistant = true, streaming = false } = {}) {
   if (!text) return text;
+  const visible = assistant ? stripChatControls(text, streaming) : text;
+  const removedControls = visible !== text;
+  text = visible;
   if (/<\/?mark\s*>/iu.test(text)) {
     let visible = '';
     let start = 0;
@@ -58,11 +89,13 @@ export function chatPreviewText(text) {
     });
     text = visible + text.slice(start);
   }
-  if (!text.includes('\uE200')) return text;
-  return text.replace(visualization, (_, payload, end) => {
-    const path = end && visualizationPath(payload);
-    return path ? 'Визуализация · ' + path.split(/[\\/]/u).pop() : 'Визуализация';
-  });
+  if (text.includes('\uE200')) {
+    text = text.replace(visualization, (_, payload, end) => {
+      const path = end && visualizationPath(payload);
+      return path ? 'Визуализация · ' + path.split(/[\\/]/u).pop() : 'Визуализация';
+    });
+  }
+  return removedControls ? text.trim() : text;
 }
 
 // Read the original delimiters before Markdown consumes backslash escapes.

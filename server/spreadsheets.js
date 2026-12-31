@@ -35,10 +35,19 @@ function rememberRevision(absolute, version, bytes) {
 const previews = new Map()
 function rememberPreview(version, { sheets }) {
   if (previews.has(version)) return
-  const sample = sheets.map(({ name, rows, cols, cells, fills }) => ({
-    name, rows, cols, cells: cells.filter(([row, col]) => row < 8 && col < 8),
-    ...(fills && { fills: fills.filter(([row, col]) => row < 8 && col < 8) }),
-  }))
+  const inSample = ([row, col]) => row < 8 && col < 8
+  const sample = sheets.map(({ name, rows, cols, cells, fills, showGridLines, cellFormats, formatCells }) => {
+    const formats = formatCells?.filter(inSample)
+    return {
+      name, rows, cols, cells: cells.filter(inSample),
+      ...(fills && { fills: fills.filter(inSample) }),
+      ...(showGridLines === false && { showGridLines }),
+      ...(formats?.length && {
+        cellFormats: Object.fromEntries([...new Set(formats.map(([, , id]) => id))].map(id => [id, cellFormats[id]])),
+        formatCells: formats,
+      }),
+    }
+  })
   const json = JSON.stringify(sample)
   if (json.length > 65536) return
   if (previews.size >= 32) previews.delete(previews.keys().next().value)

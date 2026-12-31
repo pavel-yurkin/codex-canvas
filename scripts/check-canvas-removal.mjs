@@ -78,6 +78,7 @@ try {
       if (pathname === '/api/workspaces') return send({ workspaces: registry.list() })
       if (api === '/board') return send(board.syncFolder())
       if (api === '/models') return send({ models: [] })
+      if (api === '/project/writer-locks') return send({ locked: [] })
       if (api === '/project/chats') {
         const { nodes } = board.syncFolder({ threads })
         return send({ chats: threads.filter(thread => !board.isThreadRemoved(thread.id)), nodes: nodes.filter(node => node.imported) })
@@ -175,7 +176,7 @@ try {
   assert.deepEqual(removedChats, [])
   assert.equal(readFileSync(join(root, chat.path), 'utf8'), transcript)
 
-  await card(chat).getByRole('button', { name: 'Открыть чат в отдельной вкладке' }).click()
+  await card(chat).getByRole('button', { name: 'Открыть чат в отдельной вкладке' }).press('Enter')
   const draft = page.locator('.chat-tab textarea')
   await draft.fill('Ещё не отправлено')
   await tab('Проверка').click()
@@ -271,7 +272,7 @@ try {
   })
   await page.reload()
   await page.getByRole('button', { name: 'Показать всю доску', exact: true }).click()
-  await card(pending).getByRole('button', { name: 'Открыть чат в отдельной вкладке' }).click()
+  await card(pending).getByRole('button', { name: 'Открыть чат в отдельной вкладке' }).press('Enter')
   await draft.fill('Черновик во вложенной папке')
   await tab('Проверка').click()
   await card(project).locator('.frame-heading').click({ button: 'right' })

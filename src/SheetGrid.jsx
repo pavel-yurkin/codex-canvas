@@ -6,7 +6,7 @@ import { calculateSpreadsheet } from './spreadsheet-formulas.js';
 import { readViewState, saveViewState } from './view-state.js';
 import { maxSpreadsheetImageBytes } from './spreadsheets.js';
 import {
-  address, asText, cellFillStyle, changesCellContent, columnName, copyRange, keyFor, maxCellLength, maxChanges,
+  address, asText, cellDisplayStyle, changesCellContent, columnName, copyRange, keyFor, maxCellLength, maxChanges,
   indexCells, maxCols, maxRows, maxSheetColumnWidth, maxSheetRowHeight, minSheetColumnWidth,
   minSheetRowHeight, parseAddress, parseTSV, pendingNumber, selectionRange,
   sheetColumnLayout, sheetRowHeight, sheetRowLayout, tooManyCells,
@@ -26,6 +26,7 @@ const resizeSize = (axis, size) => axis === 'row'
   ? Math.min(maxSheetRowHeight, Math.max(minSheetRowHeight, Math.round(size)))
   : Math.min(maxSheetColumnWidth, Math.max(minSheetColumnWidth, Math.round(size)));
 const pointerPosition = (event, axis) => axis === 'row' ? event.clientY : event.clientX;
+const verticalAlignment = { top: 'flex-start', bottom: 'flex-end' };
 
 function useViewport(scroll, rowLayout, columnLayout, gutter) {
   const [view, setView] = useState({ row: 0, col: 0, rows: 25, cols: 10 });
@@ -65,6 +66,18 @@ function readFill({ fills, edits }, key) {
   return pending === undefined ? fills?.get(key)?.[2] : pending;
 }
 
+function overflowWidth(data, row, columns, index, columnLayout) {
+  const start = columns[index];
+  let end = index + 1;
+  for (; end < columns.length; end++) {
+    const key = keyFor(row, columns[end]);
+    const value = readValue(data, key, true);
+    if ((value !== undefined && value !== '') || data.images.has(key) || readFill(data, key)) break;
+  }
+  if (end <= index + 1) return undefined;
+  return columnLayout.top(columns[end - 1] + 1) - columnLayout.top(start);
+}
+
 function summary(data, range) {
   if (range.size === 1) return '';
   const count = 'Ячеек ' + format.format(range.size);
@@ -94,20 +107,29 @@ const Row = memo(function Row({ row, columns, columnLayout, data, top, height, g
         {!readOnly && <button type="button" className="sheet-row-resize" data-row={row} tabIndex={current >= 0 ? 0 : -1}
           aria-label={`Изменить высоту строки ${row + 1}`} title={`Высота строки ${row + 1}`} />}
       </div>
-      {columns.map(col => {
+      {columns.map((col, index) => {
         const key = keyFor(row, col);
         const cell = address({ row, col });
         const image = data.images.get(key);
         const value = readValue(data, key);
         const text = asText(value);
+        const format = data.cellFormats?.[data.formatted?.get(key)?.[2]];
+        const extendText = data.paper && !format?.wrap && (!format?.horizontal || format.horizontal === 'left') &&
+          typeof value === 'string' && value.length > 0;
+        const spanWidth = extendText ? overflowWidth(data, row, columns, index, columnLayout) : undefined;
         return (
           <div key={col} role="gridcell" data-cell={cell} aria-colindex={col + 1}
             data-current={current === col} data-pending={data.edits.has(key)} data-image={Boolean(image)}
             aria-selected={col >= left && col <= right}
             data-number={typeof value === 'number' || (data.edits.get(key)?.value !== undefined && pendingNumber(text) !== undefined)}
-            style={{ left: gutter + columnLayout.top(col), width: columnLayout.height(col), ...cellFillStyle(readFill(data, key)) }}
+            data-wrap={format?.wrap} data-overflow-text={Boolean(spanWidth)}
+            style={{ left: gutter + columnLayout.top(col), width: columnLayout.height(col),
+              alignItems: verticalAlignment[format?.vertical], ...cellDisplayStyle(readFill(data, key), format, data.paper) }}
             title={image ? imageLabel(cell) : text}>
-            {image ? <img src={image} alt={imageLabel(cell)} draggable={false} /> : text}
+            {image ? <img src={image} alt={imageLabel(cell)} draggable={false} /> :
+              <span className="sheet-cell-content" style={spanWidth ? { '--sheet-text-span': spanWidth + 'px' } : undefined}>
+                {text}
+              </span>}
           </div>
         );
       })}
@@ -115,7 +137,8 @@ const Row = memo(function Row({ row, columns, columnLayout, data, top, height, g
   );
 }, (a, b) => {
   if (a.row !== b.row || a.columns !== b.columns || a.columnLayout !== b.columnLayout || a.readOnly !== b.readOnly ||
-      a.data.values !== b.data.values || a.gutter !== b.gutter ||
+      a.data.values !== b.data.values || a.data.paper !== b.data.paper || a.data.formatted !== b.data.formatted ||
+      a.data.cellFormats !== b.data.cellFormats || a.gutter !== b.gutter ||
       a.top !== b.top || a.height !== b.height || a.left !== b.left || a.right !== b.right || a.current !== b.current) return false;
   return a.data === b.data || a.columns.every(col => {
     const key = keyFor(a.row, col);
@@ -266,6 +289,9 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
   const range = useMemo(() => headerRange ?? selectionRange(anchor, active), [anchor, active, headerRange]);
   const values = indexCells(current.cells);
   const fills = current.fills && indexCells(current.fills);
+  const formatted = current.formatCells && indexCells(current.formatCells);
+  const { cellFormats } = current;
+  const paper = current.showGridLines === false;
   const calculation = useMemo(() => calculateSpreadsheet(sheets, changes), [sheets, changes]);
   const formulas = useMemo(() => {
     const result = new Map();
@@ -311,7 +337,8 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
     }
     return { edits, images, rowHeights, columnWidths, usedRows, usedCols };
   }, [changes, sheet, current]);
-  const data = useMemo(() => ({ values, fills, edits, images, formulas }), [values, fills, edits, images, formulas]);
+  const data = useMemo(() => ({ values, fills, edits, images, formulas, paper, formatted, cellFormats }),
+    [values, fills, edits, images, formulas, paper, formatted, cellFormats]);
   const rowLayout = useMemo(() => sheetRowLayout(images, rowHeights), [images, rowHeights]);
   const columnLayout = useMemo(() => sheetColumnLayout(current.columnWidths, columnWidths), [current.columnWidths, columnWidths]);
   const rows = Math.min(maxRows, Math.max(100, usedRows + 25, headerRange ? range.bottom + 1 : range.bottom + 16));
@@ -708,7 +735,7 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
   const inputProps = { maxLength: maxCellLength, rows: 1, spellCheck: false, value: draft?.value ?? raw,
     onChange: type, onKeyDown: editKey, onBlur: () => finish() };
   return (
-    <div className="sheet-grid" style={{ '--sheet-row': sheetRowHeight + 'px' }}
+    <div className="sheet-grid" data-gridlines={!paper} style={{ '--sheet-row': sheetRowHeight + 'px' }}
       onPaste={paste}>
       {fillToolbar && createPortal(
         <FillPalette fill={readFill(data, activeKey)} disabled={readOnly} onApply={fillSelection} />,

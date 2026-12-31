@@ -14,14 +14,36 @@ function storage(t, value) {
 test('the theme and animation pause round-trip without saving any board state', t => {
   const values = new Map()
   storage(t, { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) })
-  assert.equal(readAppearance().theme.id, 'taiga')
+  assert.equal(readAppearance('canvas-a').theme.id, 'taiga')
   for (const theme of themes) {
     for (const paused of [true, false]) {
-      saveAppearance({ theme, paused })
-      assert.deepEqual(readAppearance(), { theme, paused })
+      saveAppearance({ theme, paused }, 'canvas-a')
+      assert.deepEqual(readAppearance('canvas-a'), { theme, paused })
     }
   }
-  assert.deepEqual([...values.keys()], [appearanceKey])
+  assert.deepEqual([...values.keys()], [appearanceKey('canvas-a')])
+})
+
+test('workspaces and the folder picker have separate preferences with a legacy starting theme', t => {
+  const legacy = JSON.stringify({ theme: themes[1].id, paused: true })
+  const values = new Map([['orbiwise-appearance', legacy]])
+  storage(t, { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) })
+
+  assert.deepEqual(readAppearance('canvas-a'), { theme: themes[1], paused: true })
+  assert.deepEqual(readAppearance(), { theme: themes[1], paused: true })
+
+  const first = { theme: themes[2], paused: false }
+  const second = { theme: themes[0], paused: true }
+  const picker = { theme: themes[1], paused: false }
+  saveAppearance(first, 'canvas-a')
+  saveAppearance(second, 'canvas-b')
+  saveAppearance(picker)
+
+  assert.deepEqual(readAppearance('canvas-a'), first)
+  assert.deepEqual(readAppearance('canvas-b'), second)
+  assert.deepEqual(readAppearance(), picker)
+  assert.deepEqual(readAppearance('canvas-c'), { theme: themes[1], paused: true })
+  assert.equal(values.get('orbiwise-appearance'), legacy)
 })
 
 test('a removed theme falls back to Taiga and keeps the motion preference', t => {

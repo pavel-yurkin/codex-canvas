@@ -20,6 +20,7 @@ try {
   const created = []
   let pickers = 0
   let saveGate
+  let saveError
   page.on('pageerror', error => errors.push(error.message))
   page.on('filechooser', () => { pickers++ })
   await page.route('**/*', async route => {
@@ -42,6 +43,7 @@ try {
     if (markdown && req.method() === 'GET') return send(board.getMarkdown(markdown[1]))
     if (markdown && req.method() === 'PUT') {
       await saveGate
+      if (saveError) return route.fulfill({ status: 409, json: { message: saveError } })
       return send(board.saveMarkdown(markdown[1], req.postDataJSON()))
     }
     if (api.startsWith('/nodes/') && req.method() === 'PATCH') return send(board.update(api.split('/').pop(), req.postDataJSON()))
@@ -176,6 +178,45 @@ try {
   await inline.waitFor({ state: 'detached' })
   await card.getByText(savedText, { exact: true }).waitFor()
 
+  const second = page.locator('.react-flow__node-markdown[data-id="' + created[1].id + '"]')
+  const secondEdit = second.getByRole('button', { name: 'Редактировать Markdown на канвасе' })
+  const secondText = second.getByLabel('Текст Markdown')
+  await card.locator('[data-canvas-title]').dblclick()
+  await inlineText.waitFor()
+  await secondEdit.click()
+  await inline.waitFor({ state: 'detached' })
+  await secondText.waitFor()
+  const markup = second.getByRole('button', { name: 'Разметка', exact: true })
+  await markup.focus()
+  await markup.click()
+  await markup.click()
+  await secondText.click()
+  await page.keyboard.insertText('Правки перед выходом')
+  await page.mouse.move(350, 640)
+  assert.ok(await secondText.isVisible(), 'Moving the pointer alone must not end editing')
+  await page.mouse.click(350, 640)
+  await secondText.waitFor({ state: 'detached' })
+  await second.getByText('Правки перед выходом', { exact: true }).waitFor()
+  assert.equal(await readFile(join(root, created[1].path), 'utf8'), 'Правки перед выходом')
+
+  await secondEdit.click()
+  await secondText.press('End')
+  saveError = 'Файл изменён на диске'
+  await page.keyboard.insertText('!')
+  await tool.focus()
+  await secondText.waitFor({ state: 'detached' })
+  await page.getByRole('alert').filter({ hasText: saveError }).waitFor()
+  assert.ok(await tool.evaluate(element => element === document.activeElement), 'Leaving the card must preserve the new focus')
+  assert.equal(await readFile(join(root, created[1].path), 'utf8'), 'Правки перед выходом')
+  saveError = undefined
+  await secondEdit.click()
+  await secondText.getByText('Правки перед выходом!', { exact: true }).waitFor()
+  await second.getByRole('button', { name: 'Сохранить Markdown' }).click()
+  await second.locator('.md-editor-file-status[data-dirty=false]').waitFor()
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await secondText.waitFor({ state: 'detached' })
+  assert.equal(await readFile(join(root, created[1].path), 'utf8'), 'Правки перед выходом!')
+
   await card.locator('[data-canvas-title]').dblclick()
   await inlineText.getByText(savedText, { exact: true }).waitFor()
   await checkInlineGeometry()
@@ -201,6 +242,12 @@ try {
   await tabEditor.locator('.md-editor-file-status[data-dirty=false]').waitFor()
   assert.equal(await readFile(notePath, 'utf8'), `${savedText}\n${newLine}`)
   await canvasTab.click()
+  await card.locator('[data-canvas-title]').dblclick()
+  await inlineText.waitFor()
+  await noteTab.click()
+  await tabText.getByText(newLine, { exact: true }).waitFor()
+  await canvasTab.click()
+  await inline.waitFor({ state: 'detached' })
   await card.getByRole('button', { name: 'Открыть заметку', exact: true }).click()
   await tabText.getByText(newLine, { exact: true }).waitFor()
   await canvasTab.click()
@@ -230,7 +277,16 @@ try {
   assert.equal(created.length, 4)
 
   const heading = 'Заголовок остаётся прежним'
-  const contents = `# ${heading}\n\nТекст в исходном файле.\n`
+  const contents = `# ${heading}
+
+<mark>Текст в исходном файле.</mark>
+
+| Навык | Значение |
+| --- | --- |
+| Точность | <mark>**Высокая**</mark> |
+
+\`<mark>пример</mark>\`
+`
   const compact = [
     board.create({ kind: 'markdown', title: 'Длинное название компактной заметки', x: 1650, y: 1450, width: 180, height: 140, text: 'Текст' }),
     board.create({ kind: 'markdown', title: 'Широкая и низкая заметка', x: 1890, y: 1450, width: 438, height: 126, text: contents }),
@@ -284,6 +340,11 @@ try {
   }
 
   const targetCard = markdownCard(target)
+  const targetPreview = targetCard.getByRole('region', { name: 'Предпросмотр Markdown' })
+  await targetPreview.locator('p > mark').first().waitFor({ state: 'attached' })
+  assert.equal(await targetPreview.locator('p > mark').textContent(), 'Текст в исходном файле.')
+  assert.equal(await targetPreview.locator('td mark strong').textContent(), 'Высокая')
+  assert.equal(await targetPreview.locator('code').textContent(), '<mark>пример</mark>')
   await targetCard.getByRole('button', { name: 'Редактировать Markdown на канвасе' }).click()
   const targetEditor = targetCard.locator('.canvas-markdown-editor').getByLabel('Текст Markdown')
   await targetEditor.waitFor()
@@ -302,7 +363,7 @@ try {
   assert.equal(afterSync.length, 1)
   assert.equal(afterSync[0].id, synced.id)
   assert.deepEqual(errors, [])
-  console.log('Markdown creation, inline editing, draft transfer, file rename, nested placement and import passed')
+  console.log('Markdown creation, highlights, inline editing, automatic collapse, draft recovery and transfer, file rename, nested placement and import passed')
 } finally {
   await browser.close()
   await rm(root, { force: true, recursive: true })

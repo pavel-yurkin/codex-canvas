@@ -144,6 +144,7 @@ try {
     return chat
   }
   async function openTab(chat) {
+    await card(chat).hover()
     await card(chat).getByRole('button', { name: 'Открыть чат в отдельной вкладке' }).click()
     await composer(chat).waitFor()
   }

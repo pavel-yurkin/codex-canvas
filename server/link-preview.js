@@ -3,6 +3,7 @@ import http from "node:http";
 import https from "node:https";
 import { BlockList, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
+import { youtubeVideoId } from "../src/web-links.js";
 
 const MAX_URL = 4096;
 const MAX_REDIRECTS = 4;
@@ -12,6 +13,10 @@ const METADATA_TTL = 5 * 60 * 1000;
 const MAX_CACHED_PREVIEWS = 128;
 const HTML_TYPES = ["text/html", "application/xhtml+xml"];
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
+const METADATA_TYPES = [...HTML_TYPES, ...IMAGE_TYPES];
+const MAX_HTML_BYTES = 512 * 1024;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const YOUTUBE_THUMBNAIL_HOSTS = new Set(["i.ytimg.com", "img.youtube.com"]);
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const metadataCache = new Map();
 const metadataRequests = new Map();
@@ -131,7 +136,11 @@ async function requestPublic(url, accept, signal) {
   });
 }
 
-async function fetchResource(initialUrl, types, maxBytes, allowPartial = false) {
+function googleWorkspaceHost(hostname) {
+  return /^(?:(?:docs|drive)\.google\.com|forms\.gle)\.?$/i.test(hostname);
+}
+
+async function fetchResource(initialUrl, types, maxBytes, partialHtmlBytes = 0) {
   if (activeRequests >= MAX_ACTIVE_REQUESTS) throw new PreviewError(503, "Too many link previews are loading.");
   activeRequests++;
   const signal = AbortSignal.timeout(FETCH_TIMEOUT);
@@ -144,7 +153,12 @@ async function fetchResource(initialUrl, types, maxBytes, allowPartial = false) 
           if (redirects >= MAX_REDIRECTS || !response.headers.location) {
             throw new PreviewError(502, "Link redirected too many times or has no destination.");
           }
-          url = parsePublicUrl(response.headers.location, url);
+          const next = parsePublicUrl(response.headers.location, url);
+          if (partialHtmlBytes && /^accounts\.google\.com\.?$/i.test(next.hostname)
+            && (googleWorkspaceHost(initialUrl.hostname) || googleWorkspaceHost(url.hostname))) {
+            throw new PreviewError(401, "The Google Workspace link requires sign-in.");
+          }
+          url = next;
           continue;
         }
         if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -156,19 +170,21 @@ async function fetchResource(initialUrl, types, maxBytes, allowPartial = false) 
         if (!types.includes(type) || (encoding && encoding !== "identity")) {
           throw new PreviewError(415, "Link returned an unsupported content type or encoding.");
         }
-        if (!allowPartial && Number(response.headers["content-length"]) > maxBytes) {
-          throw new PreviewError(413, "Link image is too large.");
+        const partial = HTML_TYPES.includes(type) && partialHtmlBytes;
+        const limit = partial || maxBytes;
+        if (!partial && Number(response.headers["content-length"]) > limit) {
+          throw new PreviewError(413, "Link resource is too large.");
         }
         let length = 0;
         const chunks = [];
         for await (const chunk of response) {
-          if (!allowPartial && length + chunk.length > maxBytes) {
-            throw new PreviewError(413, "Link image is too large.");
+          if (!partial && length + chunk.length > limit) {
+            throw new PreviewError(413, "Link resource is too large.");
           }
-          const part = chunk.subarray(0, maxBytes - length);
+          const part = chunk.subarray(0, limit - length);
           chunks.push(part);
           length += part.length;
-          if (allowPartial && length === maxBytes) break;
+          if (partial && length === limit) break;
         }
         return { url, bytes: Buffer.concat(chunks, length), type, contentType };
       } finally {
@@ -249,19 +265,28 @@ function metadataFrom(html, url) {
       if (!closing) break;
       if (name === "title" && !htmlTitle) htmlTitle = html.slice(tags.lastIndex, closing.index);
       tags.lastIndex = closingTag.lastIndex;
-    } else if (name === "meta") {
+    } else if (name === "meta" || name === "link") {
       const attributes = new Map();
       const pattern = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
       for (const [, key, double, single, bare] of html.slice(attributeStart, tagEnd).matchAll(pattern)) {
         if (!attributes.has(key.toLowerCase())) attributes.set(key.toLowerCase(), double ?? single ?? bare ?? "");
       }
-      const key = (attributes.get("property") || attributes.get("name"))?.trim().toLowerCase();
-      const content = attributes.get("content")?.trim();
-      if (key && content && !metadata.has(key)) metadata.set(key, content);
+      const content = attributes.get(name === "meta" ? "content" : "href")?.trim();
+      if (!content) continue;
+      if (name === "meta") {
+        const key = (attributes.get("property") || attributes.get("name"))?.trim().toLowerCase();
+        if (key && !metadata.has(key)) metadata.set(key, content);
+      }
+      for (const prop of (attributes.get("itemprop") ?? "").toLowerCase().split(/\s+/)) {
+        const key = `itemprop:${prop}`;
+        if ((prop === "image" || (name === "meta" && ["name", "description"].includes(prop))) && !metadata.has(key)) {
+          metadata.set(key, content);
+        }
+      }
     }
   }
   let image = null;
-  for (const key of ["og:image:secure_url", "og:image", "og:image:url", "twitter:image"]) {
+  for (const key of ["og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src", "itemprop:image"]) {
     const candidate = metadata.get(key);
     if (!candidate) continue;
     try {
@@ -272,8 +297,10 @@ function metadataFrom(html, url) {
     }
   }
   return {
-    title: plainText(metadata.get("og:title"), 300) || plainText(htmlTitle, 300) || url.hostname,
-    description: plainText(metadata.get("og:description"), 500) || plainText(metadata.get("description"), 500),
+    title: plainText(metadata.get("og:title"), 300) || plainText(metadata.get("twitter:title"), 300)
+      || plainText(metadata.get("itemprop:name"), 300) || plainText(htmlTitle, 300) || url.hostname,
+    description: plainText(metadata.get("og:description"), 500) || plainText(metadata.get("twitter:description"), 500)
+      || plainText(metadata.get("itemprop:description"), 500) || plainText(metadata.get("description"), 500),
     image,
   };
 }
@@ -305,15 +332,66 @@ function matchesImageSignature(bytes, type) {
   }
 }
 
+function requireRaster(bytes, type) {
+  if (!matchesImageSignature(bytes, type)) throw new PreviewError(415, "Link image does not match its content type.");
+}
+
+async function pageMetadata(input) {
+  const { url, bytes, type, contentType } = await fetchResource(input, METADATA_TYPES, MAX_IMAGE_BYTES, MAX_HTML_BYTES);
+  if (HTML_TYPES.includes(type)) return metadataFrom(decodeHtml(bytes, contentType), url);
+  requireRaster(bytes, type);
+  let filename = url.pathname.split("/").at(-1);
+  try { filename = decodeURIComponent(filename); } catch { /* Keep a malformed percent escape as written. */ }
+  return { title: plainText(filename, 300) || url.hostname, description: "", image: url.href };
+}
+
+function youtubeThumbnail(value, videoId) {
+  try {
+    const url = parsePublicUrl(value);
+    const [, format, id, filename, ...extra] = url.pathname.split("/");
+    if (url.protocol === "https:" && YOUTUBE_THUMBNAIL_HOSTS.has(url.hostname)
+      && (format === "vi" || format === "vi_webp") && id === videoId && filename && extra.length === 0) {
+      return url.href;
+    }
+  } catch (error) {
+    if (!(error instanceof PreviewError)) throw error;
+  }
+  return null;
+}
+
+async function youtubeMetadata(watchUrl, videoId) {
+  const endpoint = new URL("https://www.youtube.com/oembed");
+  endpoint.search = new URLSearchParams({ url: watchUrl.href, format: "json" });
+  const { bytes } = await fetchResource(endpoint, ["application/json"], 32 * 1024);
+  const data = JSON.parse(bytes.toString("utf8"));
+  const title = typeof data?.title === "string" ? plainText(data.title, 300) : "";
+  if (!title) return null;
+  return {
+    title,
+    description: typeof data.author_name === "string" ? plainText(data.author_name, 500) : "",
+    image: youtubeThumbnail(data.thumbnail_url, videoId),
+  };
+}
+
+async function loadMetadata(url, videoId) {
+  if (!videoId) return pageMetadata(url);
+  const preview = await youtubeMetadata(url, videoId).catch(() => null);
+  if (!preview) return pageMetadata(url);
+  if (preview.image) return preview;
+  const fallback = await pageMetadata(url).catch(() => null);
+  return { ...preview, image: fallback?.image ?? null };
+}
+
 export async function linkPreview(input) {
   const initialUrl = parsePublicUrl(input);
-  const key = initialUrl.href;
+  const videoId = youtubeVideoId(initialUrl);
+  const url = videoId ? new URL("https://www.youtube.com/watch?" + new URLSearchParams({ v: videoId })) : initialUrl;
+  const key = url.href;
   const cached = metadataCache.get(key);
   if (cached?.expires > Date.now()) return cached.preview;
   metadataCache.delete(key);
   if (metadataRequests.has(key)) return metadataRequests.get(key);
-  const request = fetchResource(initialUrl, HTML_TYPES, 512 * 1024, true).then(({ url, bytes, contentType }) => {
-    const preview = metadataFrom(decodeHtml(bytes, contentType), url);
+  const request = loadMetadata(url, videoId).then((preview) => {
     if (metadataCache.size >= MAX_CACHED_PREVIEWS) metadataCache.delete(metadataCache.keys().next().value);
     metadataCache.set(key, { preview, expires: Date.now() + METADATA_TTL });
     return preview;
@@ -327,7 +405,7 @@ export async function linkPreview(input) {
 }
 
 export async function linkPreviewImage(input) {
-  const { bytes, type } = await fetchResource(parsePublicUrl(input), IMAGE_TYPES, 5 * 1024 * 1024);
-  if (!matchesImageSignature(bytes, type)) throw new PreviewError(415, "Link image does not match its content type.");
+  const { bytes, type } = await fetchResource(parsePublicUrl(input), IMAGE_TYPES, MAX_IMAGE_BYTES);
+  requireRaster(bytes, type);
   return { bytes, type };
 }

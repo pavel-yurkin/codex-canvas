@@ -1,9 +1,10 @@
 import { isSpreadsheet } from './spreadsheets.js';
 import { isPresentation } from './presentations.js';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArchiveRestore, ArrowLeft, ArrowUpRight, ChevronRight, EyeOff, File, FileText, Folder, Globe,
-  FolderOpen, Image, LayoutDashboard, MessageSquare, Pencil, Plus, Presentation, Table2, RefreshCw, StickyNote, X } from 'lucide-react';
+import { ArchiveRestore, ArrowLeft, ArrowUpRight, ChevronRight, Copy, EyeOff, File, FileText, Folder, Globe,
+  FolderOpen, Image, LayoutDashboard, LockKeyhole, MessageSquare, Pencil, Plus, Presentation, Table2, RefreshCw, StickyNote, X } from 'lucide-react';
 import { CardRemovalActions, isContextMenuKey } from './CanvasContextMenu.jsx';
+import { OpenCodexLink } from './ChatPanel.jsx';
 import { canDeleteCard, isRemovalKey } from './canvas-removal.js';
 import { canvasStroke } from './canvas-colors.js';
 import { canRenameMarkdownFile } from './board.js';
@@ -51,6 +52,7 @@ function Tree({ parentId, level = 0, ...tree }) {
     onOpenFolder, openThread, openingThread, onVisibility, onRemove } = tree;
   return (childrenByParent.get(parentId) ?? []).map(node => {
     const { Icon } = detailsFor(node);
+    const locked = tree.writerLocked?.has(node.id);
     const markdown = node.kind === 'markdown' || (node.archived && node.artifactPath);
     const hasChildren = isFolder(node) && childrenByParent.has(node.id);
     const expanded = hasChildren && isExpanded(node.id);
@@ -85,7 +87,7 @@ function Tree({ parentId, level = 0, ...tree }) {
           {node.folderOnly && !hasChildren
             ? <span className="tree-entry" title={node.path}><Icon size={15} aria-hidden="true" /><span>{node.title}</span></span>
             : <button type="button" className="tree-entry" id={'tree-entry-' + node.id}
-              title={restoreOnClick ? restoreLabel : node.path ?? node.title}
+              title={restoreOnClick ? restoreLabel : locked ? node.title + ' · Открыт в Codex' : node.path ?? node.title}
               disabled={node.historyOnly && Boolean(openingThread)} onClick={() => {
               if (markdown) onOpenMarkdown(node.id);
               else if (restoreOnClick) onVisibility([node], false);
@@ -94,7 +96,8 @@ function Tree({ parentId, level = 0, ...tree }) {
               else if (open) open(node.id);
               else setExpanded(node.id, !expanded);
             }} {...rowEvents}>
-              <Icon size={15} strokeWidth={1.8} style={{ color: canvasStroke(node.color) }} aria-hidden="true" />
+              {locked ? <LockKeyhole size={15} className="writer-lock-icon" aria-label="Чат открыт в Codex" />
+                : <Icon size={15} strokeWidth={1.8} style={{ color: canvasStroke(node.color) }} aria-hidden="true" />}
               <span>{node.historyOnly && openingThread === node.threadId ? 'Открываем чат…' : node.title}</span>
             </button>}
           {node.hidden && (
@@ -230,8 +233,8 @@ function FolderNavigator({ board, notes, history, openChat, refresh, ...tree }) 
 }
 
 export default memo(function Inspector({ board, title, node, run, visible, close, closeNavigator, open,
-  onOpenMarkdown, onContextMenu, onOpenFolder, onNewFolder, onVisibility, onRemove, create, reveal, rename, reopen,
-  folder, importPresentation, previousFolder, onBack, backDisabled }) {
+  onOpenMarkdown, onContextMenu, onOpenFolder, onNewFolder, onVisibility, onRemove, create, reveal, openInCodex, rename, reopen,
+  folder, copyFolderPath, importPresentation, previousFolder, onBack, backDisabled, writerLocked }) {
   const [collapsed, setCollapsed] = useState(() => readCollapsedFolders(board.root));
   const navigator = useRef(null);
   const treeReady = !node && folder.notes.status !== 'loading' && folder.history.status !== 'loading';
@@ -295,7 +298,7 @@ export default memo(function Inspector({ board, title, node, run, visible, close
     };
   }
 
-  const tree = { childrenByParent, isExpanded: id => !collapsed.has(id), setExpanded, open, onOpenMarkdown,
+  const tree = { childrenByParent, writerLocked, isExpanded: id => !collapsed.has(id), setExpanded, open, onOpenMarkdown,
     onContextMenu: (event, item) => onContextMenu(event, item.id, item.kind === 'frame' ? newFolderAction(item.id) : undefined),
     onOpenFolder, onVisibility, onRemove };
   const { Icon, label } = node ? detailsFor(node) : {};
@@ -374,10 +377,11 @@ export default memo(function Inspector({ board, title, node, run, visible, close
                   <button type="button" className="button outline" title={node.path} onClick={() => reveal(node.id, false)}>
                     <FileText size={15} /> Переписка
                   </button>
-                ) : node.threadId && (
-                  <a className="button outline" href={'codex://threads/' + encodeURIComponent(node.threadId)}>
-                    <ArrowUpRight size={15} /> Codex
-                  </a>
+                ) : (
+                  <OpenCodexLink node={node} openInCodex={openInCodex} className="button outline" aria-label="Открыть в Codex"
+                    data-writer-locked={writerLocked?.has(node.id) || undefined}>
+                    <ArrowUpRight size={15} aria-hidden="true" /> {writerLocked?.has(node.id) ? 'Открыть в Codex' : 'Codex'}
+                  </OpenCodexLink>
                 )}
               </div>}
               <CardRemovalActions nodes={[node]} onVisibility={onVisibility} onRemove={onRemove} />
@@ -390,11 +394,17 @@ export default memo(function Inspector({ board, title, node, run, visible, close
         </>
       ) : (
         <div ref={navigator} className="navigator-body" {...folderArea(null)}>
-          <button className="root-folder" title={board.root} onClick={() => reveal()} type="button">
-            <span className="root-folder-icon"><FolderOpen size={19} strokeWidth={1.7} /></span>
-            <span><strong>{board.root?.split(/[\\/]/).filter(Boolean).at(-1) || 'Рабочая папка'}</strong><small>Показать в {fileManager}</small></span>
-            <ArrowUpRight size={15} />
-          </button>
+          <div className="root-folder">
+            <button type="button" className="root-folder-reveal" title={board.root} onClick={() => reveal()}>
+              <span className="root-folder-icon"><FolderOpen size={19} strokeWidth={1.7} aria-hidden="true" /></span>
+              <span><strong>{board.root?.split(/[\\/]/).filter(Boolean).at(-1) || 'Рабочая папка'}</strong><small>Показать в {fileManager}</small></span>
+              <ArrowUpRight size={15} aria-hidden="true" />
+            </button>
+            <button type="button" className="icon-btn root-folder-copy" title="Скопировать полный путь папки"
+              aria-label="Скопировать полный путь папки" onClick={copyFolderPath}>
+              <Copy size={15} aria-hidden="true" />
+            </button>
+          </div>
           <FolderNavigator {...tree} {...folder} board={board} />
         </div>
       )}

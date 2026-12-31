@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense } from 'react';
+import { lazy, memo, Suspense, useEffect } from 'react';
 import CatScene from './CatScene.jsx';
 import './theme-scene.css';
 
@@ -108,7 +108,9 @@ function Motes() {
 }
 
 const scenes = {
+  titans: lazy(() => import('./TitansScene.jsx')),
   oni: lazy(() => import('./OniScene.jsx')),
+  club: lazy(() => import('./club/ClubScene.jsx')),
   phantom: lazy(() => import('./PhantomScene.jsx')),
   allin: lazy(() => import('./AllInScene.jsx')),
   venom: () => <div className="theme-print venom-snake" />,
@@ -123,11 +125,28 @@ const scenes = {
 
 export default memo(function ThemeScene({ theme, paused, visible = true, footer }) {
   const Scene = scenes[theme];
+  const framed = theme === 'titans' || theme === 'club';
+  useEffect(() => {
+    if (!framed || !visible) return;
+    const dock = footer?.current;
+    const panel = dock?.closest('.canvas-panel');
+    if (!panel) return;
+    // Keep the welcome card and artwork above the toolbar as its rows wrap.
+    const measure = () => panel.style.setProperty('--scene-dock', dock.offsetHeight + 24 + 'px');
+    const observer = new ResizeObserver(measure);
+    measure();
+    observer.observe(dock);
+    return () => {
+      observer.disconnect();
+      panel.style.removeProperty('--scene-dock');
+    };
+  }, [footer, framed, visible]);
+
   if (!Scene || (theme === 'anime' && !visible)) return null;
   return (
-    <div className="theme-scene" aria-hidden="true">
+    <div className={framed ? 'theme-scene theme-framed' : 'theme-scene'} aria-hidden="true">
       <Suspense fallback={null}>
-        {['oni', 'phantom', 'allin'].includes(theme) && <Motes />}
+        {['oni', 'club', 'phantom', 'allin'].includes(theme) && <Motes />}
         <Scene paused={paused} footer={footer} />
       </Suspense>
     </div>

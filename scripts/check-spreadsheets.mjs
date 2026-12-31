@@ -53,6 +53,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     window.setTimeout = (callback, timeout, ...args) => schedule(callback, timeout === delay ? 60 * 60 * 1000 : timeout, ...args)
   }, spreadsheetAutosaveDelay)
   const button = (parent, name) => parent.getByRole('button', { name, exact: true })
+  const tableTool = button(page.locator('.canvas-foot'), 'Таблица')
   const dialog = page.locator('dialog.name-dialog')
   const title = dialog.getByLabel('Название таблицы', { exact: true })
   const tab = page.locator('.spreadsheet-tab')
@@ -60,9 +61,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   const inline = page.getByRole('region', { name: 'Редактор таблицы на канвасе' })
   const grid = tab.getByRole('grid')
   const cell = address => grid.locator('[data-cell="' + address + '"]')
-  const canvas = () => page.getByRole('tab', { name: 'Канвас', exact: true }).click()
-  async function openDialog() {
-    await button(page.locator('.canvas-foot'), 'Таблица').click()
+  const canvasTab = page.getByRole('tab', { name: 'Канвас', exact: true })
+  const canvas = () => canvasTab.click()
+  async function openDialog(activate = () => tableTool.click()) {
+    await activate()
     await title.waitFor()
     assert.deepEqual(await dialog.locator('button[aria-pressed]').allTextContents(), ['Новая XLSX', 'Открыть файл'])
     assert.equal(await dialog.locator('input[type="url"]').count(), 0)
@@ -115,14 +117,28 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
 
   await page.goto(base + '/?workspace=' + workspace.id)
-  await openDialog()
+  await tableTool.waitFor()
+  assert.equal(await tableTool.getAttribute('aria-keyshortcuts'), 'T')
+  const newTab = page.getByRole('dialog', { name: 'Новая вкладка', exact: true })
+  await page.keyboard.press('Control+KeyT')
+  await newTab.waitFor()
+  assert.equal(await dialog.isVisible(), false)
+  await page.keyboard.press('Escape')
+  await newTab.waitFor({ state: 'hidden' })
+  await openDialog(() => page.keyboard.press('KeyT'))
   await title.fill('Продажи')
   const book = await submit('Создать')
   const workbookNode = page.locator('.react-flow__node[data-id="' + book.id + '"]')
   const nodeEditor = workbookNode.locator('.canvas-sheet-editor')
   const viewportTransform = () => page.locator('.react-flow__viewport').evaluate(element => getComputedStyle(element).transform)
+  await workbookNode.locator('.spreadsheet-card').waitFor()
+  assert.equal(await canvasTab.getAttribute('aria-selected'), 'true')
+  assert.equal(await page.getByRole('tab', { name: /Продажи/u }).count(), 0)
+  assert.equal(await tab.count(), 0)
+  assert.equal(await inline.count(), 0)
   const original = await readFile(file(book))
   assert.deepEqual((await readWorkbook(original)).sheets[0].cells, [])
+  await button(workbookNode, 'Открыть таблицу').click()
   const columnWidth = await resizeHeader(grid.locator('.sheet-column-resize[data-col="0"]'), cell('A1'), 'width', 28)
   await cell('A1').click()
   const paste = text => page.evaluate(text => {
@@ -186,8 +202,13 @@ for await (const line of createInterface({ input: process.stdin })) {
   await checkCardGeometry()
   assert.equal(await cell('B4').innerText(), '65')
   await cell('B3').dblclick()
-  await nodeEditor.locator('.sheet-editor').fill('27')
-  await nodeEditor.locator('.sheet-editor').press('Enter')
+  const inlineCell = nodeEditor.locator('.sheet-editor')
+  await inlineCell.fill('')
+  await inlineCell.press('KeyT')
+  assert.equal(await inlineCell.inputValue(), 't')
+  assert.equal(await dialog.isVisible(), false)
+  await inlineCell.fill('27')
+  await inlineCell.press('Enter')
   assert.equal(await cell('B4').innerText(), '67', 'Changing a value in the card must recalculate its formula')
   await button(workbookNode, 'Отменить правку').click()
   assert.equal(await cell('B4').innerText(), '65')
@@ -512,8 +533,71 @@ for await (const line of createInterface({ input: process.stdin })) {
   assert.notEqual(conflictLog, -1)
   errors.splice(conflictLog, 1)
 
+  // Exercise the styles returned by the XLSX reader in all three views.
+  await page.close()
+  page = await newPage()
+  const formattedBook = {
+    version: 'formatted',
+    sheets: [{
+      name: 'Оформление', rows: 2, cols: 3,
+      cells: [[0, 0, 'Заголовок в несколько строк'], [1, 0, 'Длинное название для двух соседних колонок'], [1, 2, 'Соседняя ячейка']],
+      fills: [[0, 0, '#D8EFED']], rowHeights: [[0, 64], [1, 32]],
+      showGridLines: false,
+      cellFormats: {
+        1: { color: '#125B68', bold: true, italic: true, fontSize: 18, horizontal: 'center', vertical: 'center', wrap: true },
+        2: { color: '#125B68', horizontal: 'left', bottomBorder: '#A9C3CE' },
+      },
+      formatCells: [[0, 0, 1], [1, 0, 2]],
+    }],
+  }
+  await page.route(url => url.pathname === path + '/' + automatic.id, route => route.fulfill({ json: formattedBook }))
+  const styling = (target, properties) => target.evaluate((element, properties) => {
+    const style = getComputedStyle(element)
+    return properties.map(property => style[property])
+  }, properties)
+  const paper = 'rgb(255, 255, 255)'
+  const blue = 'rgb(18, 91, 104)'
+  const teal = 'rgb(216, 239, 237)'
+  await page.goto(base + '/?workspace=' + workspace.id)
+  const styledCard = page.locator(`.react-flow__node[data-id="${automatic.id}"]`)
+  const styledPreview = styledCard.locator('.spreadsheet-mini')
+  await styledPreview.waitFor()
+  assert.equal(await styledPreview.getAttribute('data-gridlines'), 'false')
+  assert.deepEqual(await styling(styledPreview.locator('[data-sheet-preview-cell="A1"]'),
+    ['color', 'backgroundColor', 'fontWeight', 'fontStyle']), [blue, teal, '700', 'italic'])
+
+  async function checkGridFormatting(styledGrid) {
+    await styledGrid.waitFor()
+    assert.equal(await styledGrid.evaluate(element => element.closest('.sheet-grid')?.dataset.gridlines), 'false')
+    assert.deepEqual(await styling(styledGrid, ['backgroundColor']), [paper])
+    const header = styledGrid.locator('[data-cell="A1"]')
+    const content = header.locator('.sheet-cell-content')
+    assert.deepEqual(await styling(header, ['backgroundColor', 'alignItems']), [teal, 'center'])
+    assert.deepEqual(await styling(content, ['color', 'fontSize', 'fontWeight', 'fontStyle', 'textAlign', 'whiteSpace']),
+      [blue, '18px', '700', 'italic', 'center', 'pre-wrap'])
+    assert.ok(await content.evaluate(element => {
+      const text = document.createRange()
+      text.selectNodeContents(element)
+      return text.getClientRects().length > 1
+    }), 'Wrapped workbook text should occupy multiple lines')
+    const divider = styledGrid.locator('[data-cell="A2"]')
+    assert.deepEqual(await styling(divider, ['borderBottomStyle', 'borderBottomColor']), ['solid', 'rgb(169, 195, 206)'])
+    assert.ok(await divider.evaluate(element => {
+      const labelRight = element.querySelector('.sheet-cell-content').getBoundingClientRect().right
+      const nextValueLeft = element.parentElement.querySelector('[data-cell="C2"]').getBoundingClientRect().left
+      return labelRight > element.getBoundingClientRect().right && labelRight <= nextValueLeft
+    }), 'A title should extend into a blank cell and stop before the next value')
+    const plainCell = styledGrid.locator('[data-cell="B1"]')
+    const [borderWidth, borderColor] = await styling(plainCell, ['borderBottomWidth', 'borderBottomColor'])
+    assert.ok(borderWidth === '0px' || borderColor === 'rgba(0, 0, 0, 0)', 'Workbook without gridlines should show only authored borders')
+  }
+  await button(styledCard, 'Редактировать на канвасе').click()
+  await checkGridFormatting(page.getByRole('region', { name: 'Редактор таблицы на канвасе' }).getByRole('grid'))
+  await button(styledCard, 'Открыть во вкладке').click()
+  await checkGridFormatting(page.locator('.spreadsheet-tab').getByRole('grid'))
+
   assert.deepEqual(errors, [])
-  console.log('XLSX in-card and tab editing, row and column resizing, fixed card geometry, cell images, live formulas, fill colors, autosave, conflicts and import passed in', browser.browserType().name())
+  console.log('XLSX in-card and tab editing, row and column resizing, fixed card geometry, cell images, live formulas, formatting, autosave, conflicts and import passed in', browser.browserType().name())
 } catch (error) {
   console.error(errors)
   if (page) console.error(await page.locator('body').innerText().catch(() => ''))

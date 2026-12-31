@@ -99,6 +99,9 @@ internal sealed class WorkspaceWindow : Form
                 lifetime.Token.ThrowIfCancellationRequested();
                 core = workspace.CoreWebView2 ?? throw new InvalidOperationException("Не удалось открыть встроенное окно Orbiwise.");
                 Configure(core);
+                var webTabs = new WebTabHost(workspace, Origin, Path.Combine(InstallDirectory, "WebTabs"));
+                await webTabs.AttachAsync();
+                lifetime.Token.ThrowIfCancellationRequested();
                 core.DocumentTitleChanged += (_, _) => Text = string.IsNullOrWhiteSpace(core.DocumentTitle) ? "Orbiwise" : core.DocumentTitle;
                 core.ContainsFullScreenElementChanged += (_, _) => SetFullscreen(core.ContainsFullScreenElement);
                 core.NavigationCompleted += (_, args) =>

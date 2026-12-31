@@ -1,5 +1,6 @@
-"""Sparse cell fills backed by the workbook's own OOXML style records."""
+"""Cell appearance backed by the workbook's own OOXML style records."""
 import colorsys
+import math
 import re
 from copy import deepcopy
 from xml.etree import ElementTree as ET
@@ -73,6 +74,9 @@ class WorkbookStyles:
         self.fills = [] if self.fill_group is None else self.fill_group.findall(p + 'fill')
         self.xfs = [] if self.xf_group is None else self.xf_group.findall(p + 'xf')
         self.bases = descendants(tree, p + 'cellStyleXfs', p + 'xf')
+        self.fonts = descendants(tree, p + 'fonts', p + 'font')
+        self.borders = descendants(tree, p + 'borders', p + 'border')
+        self.formats = {}
         self.indexed = [
             item.get('rgb') for item in descendants(tree, p + 'colors', p + 'indexedColors', p + 'rgbColor')
         ]
@@ -130,6 +134,59 @@ class WorkbookStyles:
             foreground = None if pattern is None or pattern.get('patternType') != 'solid' else pattern.find(self.p + 'fgColor')
             self.colors[key] = self.resolve(foreground) if foreground is not None else None
         return self.colors[key]
+
+    def format(self, style):
+        if style not in self.formats:
+            self.formats[style] = self.read_format(at(self.xfs, style))
+        return self.formats[style]
+
+    def read_format(self, xf):
+        if xf is None:
+            return {}
+        p = self.p
+        result = {}
+        base = at(self.bases, index(xf.get('xfId')))
+
+        def applied(subset):
+            return base if xf.get('apply' + subset) in ('0', 'false') else xf
+
+        font_record = applied('Font')
+        font_id = 0 if font_record is None else index(font_record.get('fontId'))
+        font = at(self.fonts, font_id) if font_record is not None else None
+        if font is not None:
+            color = font.find(p + 'color')
+            if color is not None and (resolved := self.resolve(color)):
+                result['color'] = resolved
+            for tag, name in (('b', 'bold'), ('i', 'italic')):
+                flag = font.find(p + tag)
+                if flag is not None and flag.get('val', '1') in ('1', 'true'):
+                    result[name] = True
+            size = font.find(p + 'sz')
+            try:
+                points = float(size.get('val', '0')) if size is not None else 0
+            except ValueError:
+                points = 0
+            # The workbook's first font is the baseline. Orbiwise's generated
+            # style table uses the ordinary Calibri 11 baseline for fill edits.
+            if math.isfinite(points) and points > 0 and (font_id != 0 or points != 11):
+                result['fontSize'] = round(max(6, min(96, points * 4 / 3)), 2)
+
+        alignment_record = applied('Alignment')
+        alignment = alignment_record.find(p + 'alignment') if alignment_record is not None else None
+        if alignment is not None:
+            for name, options in (('horizontal', ('left', 'center', 'right')), ('vertical', ('top', 'center', 'bottom'))):
+                if alignment.get(name) in options:
+                    result[name] = alignment.get(name)
+            if alignment.get('wrapText') in ('1', 'true'):
+                result['wrap'] = True
+
+        border_record = applied('Border')
+        border = at(self.borders, index(border_record.get('borderId'))) if border_record is not None else None
+        bottom = border.find(p + 'bottom') if border is not None else None
+        if bottom is not None and bottom.get('style') == 'thin':
+            color = bottom.find(p + 'color')
+            result['bottomBorder'] = (self.resolve(color) if color is not None else None) or '#000000'
+        return result
 
     def append_fill(self, color):
         p = self.p

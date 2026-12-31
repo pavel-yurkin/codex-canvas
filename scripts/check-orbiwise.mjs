@@ -116,12 +116,22 @@ try {
       .filter(animation => animation instanceof CSSAnimation)
     return animations?.length && animations.every(animation => animation.playState === expected)
   }, state)
+  const sceneImages = (selector, count) => page.waitForFunction(({selector, count}) => {
+    const images = document.querySelectorAll(selector)
+    return images.length === count && [...images].every(img => img.complete && img.naturalWidth > 0)
+  }, {selector, count})
   for (const theme of themes.slice(1)) {
     await themeTrigger.click()
     await themeOption(theme).click()
     await page.waitForFunction(id => document.documentElement.dataset.theme === id, theme.id)
     assert.equal(await themeTrigger.getAttribute('aria-expanded'), 'false')
-    if (['oni', 'phantom', 'allin'].includes(theme.id)) {
+    if (['black', 'sapphire', 'amethyst', 'amber'].includes(theme.id)) {
+      assert.equal(await page.locator('.theme-scene, .theme-motion').count(), 0)
+      assert.doesNotMatch(await page.locator('.workspace-start').evaluate(el => getComputedStyle(el).backgroundImage), /gradient|url\(/)
+    }
+    if (theme.id === 'club') await sceneImages('.club-stage img.club-portrait', 2)
+    if (theme.id === 'titans') await sceneImages('img.titans-art', 1)
+    if (['oni', 'phantom', 'allin', 'club', 'titans'].includes(theme.id)) {
       const motion = page.locator('.theme-motion')
       await sceneMotion('running')
       await motion.click()
@@ -255,6 +265,7 @@ try {
   assert.equal(await page.locator('.relationship-node').count(),3)
   await shot('graph')
   await tool('Курсор').click()
+  await card(chat).hover()
   await card(chat).getByLabel('Открыть чат в отдельной вкладке').click()
   await page.locator('.chat-tab summary').click()
   await waitWrite(() => button('Отключить источник «Карта»').click())
@@ -396,6 +407,7 @@ try {
   await renameChat(autoTab, generatedTitle, tabTitle)
   await chatHeading(tabTitle).waitFor()
   await autoTab.getByRole('button', { name: 'Показать карточку на канвасе', exact: true }).click()
+  await renameButton(card(autoChat)).focus()
   await renameChat(card(autoChat), tabTitle, cardTitle)
   assert.equal(await card(autoChat).locator('[data-canvas-title]').textContent(), cardTitle)
   await page.getByRole('tab', { name: cardTitle, exact: true }).click()

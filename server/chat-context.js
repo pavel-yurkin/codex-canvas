@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { linkedSources } from '../src/chat-sources.js'
@@ -18,6 +19,46 @@ const xlsxEditor = {
   ],
 }
 export const contextHeader = 'Connected canvas sources (reference JSON):'
+const canvasChatLink = /^\[Чат · (?:\\[^\r\n]|[^\]\\\r\n])*\]\((\?workspace=[\w-]+&node=[\w-]+)\)$/gmu
+
+function sourceRevision(source, bytes) {
+  // Only the user-visible name of a generated backlink changes on chat rename.
+  if (source?.kind === 'markdown' && typeof source.text === 'string') {
+    source = { ...source, text: source.text.replace(canvasChatLink, '[Чат]($1)') }
+  }
+  const hash = createHash('sha256').update(JSON.stringify(source))
+  if (bytes) hash.update(bytes)
+  return hash.digest('base64url').slice(0, 16)
+}
+
+// Keep only fingerprints in memory. A single block must be enough to restore
+// them from Codex history, even if some entries refer to much earlier turns.
+export function linkedContextState({ sources = [], truncated = false } = {}) {
+  const sourceRevisions = sources.map(source => {
+    if (source?.unchangedFrom || source?.kind === 'image' && source.revision) {
+      return typeof source.revision === 'string' && /^[\w-]{16}$/u.test(source.revision) ? source.revision : null
+    }
+    // Older image blocks have no individual digest. Refresh those images once.
+    if (Number.isInteger(source?.imageAttachment)) return null
+    return sourceRevision(source)
+  })
+  const revision = sourceRevisions.length
+    ? createHash('sha256').update(JSON.stringify({ sourceRevisions, truncated })).digest('hex')
+    : ''
+  return { revision, sourceRevisions }
+}
+
+function contextUpdate(sources, truncated, state, previous) {
+  if (state.revision === (previous?.revision ?? '')) return ''
+  const updated = sources.map((source, i) => {
+    const revision = state.sourceRevisions[i]
+    const index = previous?.sourceRevisions.indexOf(revision) ?? -1
+    if (index < 0) return source
+    const label = source.path ? { path: source.path } : { title: source.title }
+    return { unchangedFrom: index + 1, ...label, revision }
+  })
+  return `${contextHeader}\n${JSON.stringify({ sources: updated, truncated })}`
+}
 
 function clipText(value, limit) {
   const text = typeof value === 'string' ? value.trim() : ''
@@ -67,7 +108,7 @@ function recentTranscript(messages, limit) {
 
 // A frame contributes only cards on the board inside the frame. Never enumerate
 // arbitrary files or follow other links from a linked card.
-export async function collectLinkedContext(board, chatId, chatFolder, uploads, readDeferredChat) {
+export async function collectLinkedContext(board, chatId, chatFolder, uploads, readDeferredChat, previous) {
   const snapshot = board.get({ includeMessages: false })
   const { root } = snapshot
   const { nodes: linked, truncated, byId, children } = linkedSources(snapshot, chatId)
@@ -159,17 +200,20 @@ export async function collectLinkedContext(board, chatId, chatFolder, uploads, r
         try {
           const file = board.getCanvasFile(node.id)
           source.path = portablePath(relative(chatFolder, file.absolute))
-          if (uploads.length + images.length >= maxImageCount || remainingImageBytes <= 0) {
-            source.truncated = true
+          const { bytes } = await readLocalImage(file.absolute, dirname(file.absolute), root)
+          // A reused image consumes no attachment slot or bytes in this turn.
+          const revision = sourceRevision(source, bytes)
+          if (previous?.sourceRevisions.includes(revision)) {
+            source.revision = revision
             break
           }
-          const { bytes } = await readLocalImage(file.absolute, dirname(file.absolute), root)
-          if (bytes.length > maxImageBytes || bytes.length > remainingImageBytes) {
+          if (uploads.length + images.length >= maxImageCount || bytes.length > maxImageBytes || bytes.length > remainingImageBytes) {
             source.truncated = true
             break
           }
           images.push(file.absolute)
           remainingImageBytes -= bytes.length
+          source.revision = revision
           source.imageAttachment = uploads.length + images.length
         } catch {
           source.unavailable = true
@@ -182,11 +226,11 @@ export async function collectLinkedContext(board, chatId, chatFolder, uploads, r
     sources.push(source)
   }
 
+  const state = linkedContextState({ sources, truncated })
   return {
     images,
+    ...state,
     sourceTitles: sources.map(source => source.title),
-    text: sources.length
-      ? `${contextHeader}\n${JSON.stringify({ sources, truncated })}`
-      : '',
+    text: contextUpdate(sources, truncated, state, previous),
   }
 }

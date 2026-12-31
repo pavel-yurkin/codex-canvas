@@ -72,6 +72,11 @@ export async function importCanvasFile(file, kind, bounds) {
   return api('/nodes/import', 'POST', { kind, ...bounds, ...await encodeFile(file) });
 }
 
+export async function steerChat(id, turnId, text, files) {
+  const images = await Promise.all(files.map(encodeFile));
+  return api('/chat/' + encodeURIComponent(id) + '/steer', 'POST', { turnId, text, images });
+}
+
 export async function streamChat(id, { text, files, options }, onEvent) {
   const images = await Promise.all(files.map(encodeFile));
   const response = await fetch(workspaceAPIPath('/chat/' + encodeURIComponent(id) + '/send'), {

@@ -1,0 +1,86 @@
+.club-stage {
+  inset: 0;
+  container-type: size;
+}
+.club-wing {
+  --light: #ff2c7d;
+  --phase: 0s;
+  --inward: to right;
+  position: absolute;
+  top: 0;
+  width: min(39%, 58cqh, max(62px, (100cqh - var(--scene-dock, 0px)) * .7));
+  aspect-ratio: 1 / 2;
+  mask-image: linear-gradient(var(--inward), black 57%, #000e 74%, #0009 86%, transparent),
+    linear-gradient(black 63%, #0009 79%, transparent 99%);
+  mask-composite: intersect;
+}
+.club-left { left: 0; }
+.club-right {
+  --light: #529aff;
+  --inward: to left;
+  --phase: -2.35s;
+  right: 0;
+}
+.club-portrait, .club-lights {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.club-lights, .club-spotlight { mix-blend-mode: screen; }
+.club-spotlight {
+  position: absolute;
+  inset: 0;
+  background: conic-gradient(from 147deg at 50% 0, transparent, var(--light) 17deg,
+    transparent 26deg, var(--light) 29deg, transparent 33deg);
+  transform-origin: 50% 0;
+  animation: club-sweep 6s var(--phase) ease-in-out infinite;
+}
+.club-glint {
+  fill: #fff;
+  filter: drop-shadow(0 0 7px white) drop-shadow(0 0 14px var(--light));
+  animation: club-spark 6s infinite;
+}
+.club-highlight {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 4;
+  stroke-dasharray: .22 1.1;
+  filter: drop-shadow(0 0 5px white);
+  animation: club-shine 6s infinite ease-in-out;
+}
+@keyframes club-sweep {
+  0%, 100% { transform: rotate(-24deg); opacity: .03; }
+  25%, 75% { opacity: .29; }
+  50% { transform: rotate(49deg); opacity: .07; }
+}
+@keyframes club-shine {
+  0% { opacity: 0; stroke-dashoffset: .23; }
+  11% { opacity: .86; }
+  22%, 100% { opacity: 0; stroke-dashoffset: -1; }
+}
+@keyframes club-spark {
+  0%, 20%, 100% { opacity: 0; transform: scale(.1); }
+  6% { opacity: 1; transform: rotate(21deg) scale(.93); }
+  12% { opacity: .55; transform: rotate(32deg) scale(.5); }
+}
+
+.canvas-panel:has(.board-flow .react-flow__node) .club-stage { opacity: .54; }
+
+/* Leave the faces outside the folder picker and welcome card. */
+.workspace-start .club-wing { max-width: max(125px, 53.5% - 243px); }
+.canvas-panel:has(> .canvas-empty) .club-wing { max-width: max(108px, 53.5% - 216px); }
+
+@media (max-width: 720px) and (min-height: 540px) {
+  [data-theme="club"] .start-scroll { padding-block: 24vh 3vh; }
+  .workspace-start .club-wing { max-width: 17vh; }
+}
+@container workspace-canvas (max-width: 720px) {
+  .club-stage { top: 50px; mask-image: linear-gradient(transparent, black 5%); }
+}
+@container canvas (max-width: 620px) {
+  .canvas-panel:has(> .placement-hint) .club-stage { top: 88px; }
+  .canvas-panel:has(> .canvas-empty) .club-wing {
+    max-width: clamp(64px, (100cqh - var(--scene-dock, 0px) - 190px) * .7, 140px);
+  }
+}

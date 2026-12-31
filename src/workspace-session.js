@@ -1,7 +1,7 @@
 import { useLayoutEffect } from 'react';
 
 const storeName = 'sessions';
-const fields = ['chatDrafts', 'chatFiles', 'runOptions'];
+const fields = ['chatDrafts', 'chatFiles', 'runOptions', 'chatQueues'];
 const writers = new Map();
 let connection;
 
@@ -52,7 +52,7 @@ export function chatChanges(previous, current) {
     for (const chatId of new Set([...Object.keys(before), ...Object.keys(after)])) {
       if (before[chatId] === after[chatId]) continue;
       const value = after[chatId];
-      changes.push({ field, chatId, value: field === 'chatFiles' && !value?.length ? undefined : value });
+      changes.push({ field, chatId, value: (field === 'chatFiles' || field === 'chatQueues') && !value?.length ? undefined : value });
     }
   }
   return changes;
@@ -60,12 +60,23 @@ export function chatChanges(previous, current) {
 
 // WebKit can reject File objects in IndexedDB. Read bytes only when the
 // attachment list changes, before opening the transaction.
+async function serializeFiles(files) {
+  return Promise.all(files.map(async file => ({
+    name: file.name, type: file.type, lastModified: file.lastModified, bytes: await file.arrayBuffer(),
+  })));
+}
+
+function restoreFiles(files) {
+  return files.map(file => file instanceof File ? file : new File([file.bytes], file.name, file));
+}
+
 async function serializeAttachments(changes) {
   for (const entry of changes) {
-    if (entry.field !== 'chatFiles' || !entry.value) continue;
-    entry.value = await Promise.all(entry.value.map(async file => ({
-      name: file.name, type: file.type, lastModified: file.lastModified, bytes: await file.arrayBuffer(),
-    })));
+    if (!entry.value) continue;
+    if (entry.field === 'chatFiles') entry.value = await serializeFiles(entry.value);
+    if (entry.field === 'chatQueues') {
+      entry.value = await Promise.all(entry.value.map(async item => ({ ...item, files: await serializeFiles(item.files) })));
+    }
   }
 }
 
@@ -93,12 +104,12 @@ export async function restoreWorkspaceSession(id) {
       restored = snapshot.result;
       if (restored) store.delete(id);
       if (chats.result.length) {
-        restored = { ...restored, chatDrafts: {}, chatFiles: {}, runOptions: {} };
+        restored = { ...restored, ...Object.fromEntries(fields.map(field => [field, {}])) };
         for (const { field, chatId, value } of chats.result) {
           if (!fields.includes(field)) continue;
-          restored[field][chatId] = field === 'chatFiles'
-            ? value.map(file => file instanceof File ? file : new File([file.bytes], file.name, file))
-            : value;
+          if (field === 'chatFiles') restored[field][chatId] = restoreFiles(value);
+          else if (field === 'chatQueues') restored[field][chatId] = value.map(item => ({ ...item, files: restoreFiles(item.files) }));
+          else restored[field][chatId] = value;
         }
       } else if (restored) {
         // Migrate a folder last closed by an older version without losing images.
@@ -135,10 +146,10 @@ function persist(id, current, switching) {
   return write;
 }
 
-export function useChatSession(id, { chatDrafts, chatFiles, runOptions }) {
+export function useChatSession(id, { chatDrafts, chatFiles, runOptions, chatQueues }) {
   useLayoutEffect(() => {
-    persist(id, { chatDrafts, chatFiles, runOptions }, false);
-  }, [id, chatDrafts, chatFiles, runOptions]);
+    persist(id, { chatDrafts, chatFiles, runOptions, chatQueues }, false);
+  }, [id, chatDrafts, chatFiles, runOptions, chatQueues]);
 }
 
 export function saveWorkspaceSession(id, snapshot) {

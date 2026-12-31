@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef } from 'react';
-import { FileDown, FileOutput, GitFork, LoaderCircle, LocateFixed, MessageSquare, Pencil } from 'lucide-react';
+import { ArrowUpRight, FileDown, FileOutput, GitFork, LoaderCircle, LocateFixed, LockKeyhole, MessageSquare, Pencil, X } from 'lucide-react';
 import { canSaveChatTranscript } from './board.js';
+import { isWindows } from './platform.js';
 import ChatContext from './ChatContext.jsx';
 import ChatTranscript, { ChatPreview, ExampleDialogue } from './ChatTranscript.jsx';
 import MessageEditor from './MessageEditor.jsx';
@@ -13,14 +14,55 @@ import './chat-tab.css';
 export const ChatDraftsContext = createContext(null);
 export const ChatRunsContext = createContext(null);
 
+export function OpenCodexLink({ node, openInCodex, onClick, onDoubleClick, children, ...props }) {
+  if (!node.threadId) return null;
+  return <a {...props} href={'codex://threads/' + encodeURIComponent(node.threadId)} title="Открыть в Codex"
+    onClick={event => {
+      event.stopPropagation();
+      if (isWindows && openInCodex) {
+        event.preventDefault();
+        openInCodex(node.id);
+      }
+      onClick?.(event);
+    }}
+    onDoubleClick={event => {
+      event.stopPropagation();
+      onDoubleClick?.(event);
+    }}>{children}</a>;
+}
+
+export function ChatWriterNotice({ data }) {
+  if (!data.writerLocked) return null;
+  return (
+    <div className="chat-writer-notice">
+      <div role="status"><LockKeyhole size={16} aria-hidden="true" />
+        {data.dismissWriterWarning ? 'Чат был открыт в Codex' : 'Чат открыт в Codex'}
+        {data.dismissWriterWarning && <button type="button" className="dismiss-writer-warning nodrag nopan"
+          title="Не удалось обновить статус. Снять отметку и разрешить повторную отправку"
+          aria-label="Снять отметку и разрешить повторную отправку"
+          onClick={event => { event.stopPropagation(); data.dismissWriterWarning(data.node.id); }}>
+          <X size={15} aria-hidden="true" />
+        </button>}
+      </div>
+      {!data.placing && <OpenCodexLink node={data.node} openInCodex={data.openInCodex}
+        className="chat-open-codex nodrag nopan" aria-label="Открыть в Codex">
+        Открыть в Codex <ArrowUpRight size={16} aria-hidden="true" />
+      </OpenCodexLink>}
+    </div>
+  );
+}
+
 // A stream updates its card and tab without replacing the canvas node list.
 export function useChatData(data) {
-  const { running, chatActivity, chatHistoryStatus } = useContext(ChatRunsContext);
+  const { running, chatActivity, chatHistoryStatus, chatQueues, writerLocked: lockedIds, dismissWriterWarning } = useContext(ChatRunsContext);
   const { id } = data.node;
   const run = running[id];
   const activity = chatActivity[id];
   const historyStatus = chatHistoryStatus[id];
-  return useMemo(() => ({ ...data, run, activity, historyStatus }), [data, run, activity, historyStatus]);
+  const queue = chatQueues?.[id];
+  const writerLocked = Boolean(data.node.threadId && !data.node.archived && run?.kind !== 'chat' && lockedIds?.has(id));
+  return useMemo(() => ({ ...data, run, activity, historyStatus, queue, writerLocked, dismissWriterWarning }),
+    [data, run, activity, historyStatus, queue, writerLocked, dismissWriterWarning]);
 }
 
 export function exampleForChat(node) {
@@ -90,6 +132,7 @@ export function ChatRunActions({ data, compact }) {
 
 export function ChatContent({ data, inline = false, autoFocus = true, scrollPositions }) {
   const { node, run, historyStatus, loadHistory, send, stop, decideApproval, answerQuestion, contextSources = [] } = data;
+  const { queue, removeQueued, retryQueued } = data;
   const { drafts, changeDraft, files, changeFiles, options, catalog, changeOptions } = useContext(ChatDraftsContext);
   const draft = drafts[node.id] || '';
   const attachments = files[node.id] || [];
@@ -122,6 +165,7 @@ export function ChatContent({ data, inline = false, autoFocus = true, scrollPosi
       {!node.archived && (
         <MessageEditor
           chatId={node.id}
+          writerLocked={data.writerLocked}
           runControls={<ComposerOptions catalog={catalog} options={settings}
             onChange={value => changeOptions(node.id, value)} disabled={Boolean(run)} />}
           promptTemplate={promptTemplate}
@@ -129,13 +173,15 @@ export function ChatContent({ data, inline = false, autoFocus = true, scrollPosi
           onChange={value => changeDraft(node.id, value)}
           files={attachments}
           onFiles={value => changeFiles(node.id, value)}
-          onSend={text => {
+          onSend={(text, mode) => {
             if (inline) openChat();
-            send(node.id, text, draft, attachments, settings);
+            send(node.id, text, draft, attachments, settings, mode);
           }}
-          busy={Boolean(run)}
+          run={run}
           onStop={run?.kind === 'chat' ? () => stop(node.id) : undefined}
-          stopping={run?.stopping}
+          queue={queue}
+          onRemoveQueued={removeQueued && (id => removeQueued(node.id, id))}
+          onRetryQueued={retryQueued && (id => retryQueued(node.id, id))}
           autoFocus={expanded && autoFocus}
           onExpand={inline ? openChat : undefined}
           contextCount={contextSources.length}
@@ -156,7 +202,7 @@ export default function ChatTab({ data: card, focused, onLocate, scrollPositions
     if (!focused) focusOnOpen.current = false;
   }, [focused]);
   return (
-    <section className="chat-tab" data-chat-id={node.id} aria-label={`Чат Codex «${node.title}»`}>
+    <section className="chat-tab" data-chat-id={node.id} data-writer-locked={data.writerLocked || undefined} aria-label={`Чат Codex «${node.title}»`}>
       <header className="chat-tab-heading">
         <MessageSquare size={17} aria-hidden="true" />
         <div className="chat-tab-title">
@@ -168,10 +214,14 @@ export default function ChatTab({ data: card, focused, onLocate, scrollPositions
             aria-label={node.hidden ? 'Вернуть на канвас' : 'Показать карточку на канвасе'} onClick={() => onLocate(node.id)}>
             <LocateFixed size={15} /><span>{node.hidden ? 'Вернуть на канвас' : 'На канвас'}</span>
           </button>
+          {!data.writerLocked && <OpenCodexLink node={node} openInCodex={data.openInCodex} className="button outline chat-open-codex" aria-label="Открыть в Codex">
+            <ArrowUpRight size={15} aria-hidden="true" /><span>Codex</span>
+          </OpenCodexLink>}
           <ForkChatButton data={data} inTab />
           <ChatRunActions data={data} />
         </div>
       </header>
+      <ChatWriterNotice data={data} />
       <ChatContent data={data} autoFocus={focused && focusOnOpen.current} scrollPositions={scrollPositions} />
     </section>
   );

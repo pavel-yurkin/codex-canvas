@@ -38,40 +38,6 @@
 }
 .markdown-edit-button, .image-open-button { width: 26px; height: 26px; flex: 0 0 26px; }
 .image-open-button { margin-left: auto; }
-.web-link-preview {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--canvas);
-  color: var(--muted);
-}
-.web-link-preview > svg { flex: none; margin-left: 9px; color: var(--accent-text); }
-.web-link-preview > svg:only-child { margin-left: 0; }
-.web-link-preview > img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.web-link-preview > p {
-  display: -webkit-box;
-  overflow: hidden;
-  margin: 0 9px 0 0;
-  font-size: 11px;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
-.web-link-host {
-  padding: 0 3px;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.25;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .media-node-entry { gap: 2px; padding: 11px 9px; }
 .media-node-entry .media-node-heading { flex: 1 1 auto; min-height: 0; align-items: flex-start; }
 .media-node-entry .media-node-heading > svg { margin-top: 2px; }
@@ -256,6 +222,7 @@
 .canvas-markdown-preview.message-body h1 { font-size: 17px; }
 .canvas-markdown-preview.message-body h2 { font-size: 15px; }
 .canvas-markdown-preview.message-body h3 { font-size: 13.5px; }
+.canvas-markdown-preview.message-body th { overflow-wrap: break-word; }
 .canvas-markdown-preview.message-body hr {
   margin: 8px 0;
   border: 0;

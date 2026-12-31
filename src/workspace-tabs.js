@@ -1,5 +1,17 @@
+import { siteAddress } from './web-links.js';
+
 export const CANVAS_TAB_ID = 'canvas';
 const historyLimit = 20;
+const webTabId = /^web-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/u;
+
+function siteInfo(id, value) {
+  if (!webTabId.test(id)) return null;
+  if (value?.url === '') return { url: '', title: 'Новая вкладка' };
+  const url = siteAddress(value?.url);
+  if (!url) return null;
+  const title = typeof value.title === 'string' && value.title.trim().slice(0, 180);
+  return { url, title: title || new URL(url).host };
+}
 
 export const initialWorkspace = {
   focusedPane: 'left',
@@ -12,9 +24,14 @@ export const initialWorkspace = {
 export function restoreWorkspace(saved, validIds) {
   const stored = Array.isArray(saved?.panes) ? saved.panes : [];
   const seen = new Set();
+  const sites = {};
   function available(id) {
     if (typeof id !== 'string' || !id || seen.has(id)) return false;
-    if (validIds && id !== CANVAS_TAB_ID && !validIds.has(id)) return false;
+    if (webTabId.test(id)) {
+      const site = siteInfo(id, saved?.sites?.[id]);
+      if (!site) return false;
+      sites[id] = site;
+    } else if (validIds && id !== CANVAS_TAB_ID && !validIds.has(id)) return false;
     seen.add(id);
     return true;
   }
@@ -53,6 +70,7 @@ export function restoreWorkspace(saved, validIds) {
   return {
     focusedPane: panes.some(pane => pane.id === saved?.focusedPane) ? saved.focusedPane : 'left',
     panes, pinned, closed,
+    ...(Object.keys(sites).length && { sites }),
     ratio: Number.isFinite(saved?.ratio) && saved.ratio >= 0 && saved.ratio <= 100 ? saved.ratio : 50,
   };
 }
@@ -112,6 +130,19 @@ export function updateWorkspace(workspace, { type, tabId, sourceId, paneId, inde
   const focused = panes.find(pane => pane.id === focusedPane) ?? panes[0];
 
   switch (type) {
+    case 'open-site': {
+      const site = siteInfo(tabId, value);
+      if (!site || source) return workspace;
+      const next = updateWorkspace(workspace, { type: 'open', tabId, paneId });
+      return { ...next, sites: { ...workspace.sites, [tabId]: site } };
+    }
+    case 'update-site': {
+      const current = workspace.sites?.[tabId];
+      if (!source || !current) return workspace;
+      const site = siteInfo(tabId, value);
+      if (!site || (current.url === site.url && current.title === site.title)) return workspace;
+      return { ...workspace, sites: { ...workspace.sites, [tabId]: site } };
+    }
     case 'restore':
       return restoreWorkspace(saved === undefined ? workspace : saved, validIds);
     case 'ratio':
@@ -142,6 +173,13 @@ export function updateWorkspace(workspace, { type, tabId, sourceId, paneId, inde
         : null;
       const entry = { tabId, paneId: source.id, index: source.tabs.indexOf(tabId), emptyPane };
       const history = [...closed, entry].slice(-historyLimit);
+      // Discard the URL as soon as the last reference in recent closures expires.
+      if (closed.length >= historyLimit && workspace.sites?.[closed[0].tabId]) {
+        const sites = { ...workspace.sites };
+        delete sites[closed[0].tabId];
+        workspace = { ...workspace, sites };
+        if (!Object.keys(sites).length) delete workspace.sites;
+      }
       if (emptyPane) {
         const other = next.find(pane => pane.id !== emptyPane);
         return { ...workspace, closed: history, focusedPane: 'left', panes: [{ ...other, id: 'left' }] };

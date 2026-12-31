@@ -17,6 +17,7 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; height: 16.66%;
 }
 .spreadsheet-mini th { color: var(--accent-text); background: var(--accent-wash); text-align: center; font: 10px var(--mono); }
+.spreadsheet-mini[data-gridlines="false"] td { color: #202a32; background: #fff; border-color: transparent; }
 .spreadsheet-mini tr:last-child td { border-bottom: 0; }
 .spreadsheet-mini tr > :last-child { border-right: 0; }
 .spreadsheet-mini[data-editable="true"] td { cursor: cell; }

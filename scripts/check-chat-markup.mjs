@@ -6,8 +6,16 @@ import { resolve } from 'node:path'
 const { chromium, webkit } = createRequire(import.meta.url)('playwright-core')
 const dist = resolve(process.argv[2] ?? 'dist')
 const path = '/example/График 1 & 2.html'
+const browserComplete = title => `::browser-complete{title="${title}"}`
+const assistantDirective = browserComplete('Служебная строка ассистента')
+const middleDirective = browserComplete('Служебная строка внутри ответа')
+const userDirective = browserComplete('Пример пользователя')
+const inlineDirective = browserComplete('Код в строке')
+const fencedDirective = browserComplete('Код в блоке')
 const highlightedAnswer = '<mark>Проверка **выделения** и [ссылка](https://example.org).</mark>'
-const answer = String.raw`<mark>Краткая сводка.</mark> Вероятность \(1/36\). **Среднее** равно \(\mu\).
+const answer = assistantDirective + '\n\n' + String.raw`<mark>Краткая сводка.</mark> Вероятность \(1/36\). **Среднее** равно \(\mu\).
+${middleDirective}
+Пояснение после служебной строки.
 
 visualize${JSON.stringify({ path, mode: 'wide' })}
 
@@ -19,14 +27,16 @@ const answer = String.raw`<mark>Краткая сводка.</mark> Вероят
 
 Здесь \(n\) — число бросков. Неподдерживаемая команда \(\unknowncommand{n}\).
 ` + '\nПример кода: `\\(x\\)` и `<mark>пример</mark>`.\n\n<small>Обычный HTML</small>'
+  + '\n\n`' + inlineDirective + '`\n\n```text\n' + fencedDirective + '\n```'
 const messages = [
-  { role: 'user', text: 'Вопрос о вероятности. '.repeat(60) },
+  { role: 'user', text: userDirective + '\n\n' + 'Вопрос о вероятности. '.repeat(60) },
+  { role: 'assistant', text: browserComplete('Отдельное служебное сообщение') },
   { role: 'assistant', text: highlightedAnswer },
   { role: 'assistant', text: answer },
 ]
 const chat = { id: 'c', kind: 'chat', title: 'Среднее', messages, x: 0, y: 0, width: 420, height: 340, parentId: null }
 const deferred = {
-  id: 'd', kind: 'chat', title: 'Недавний чат', deferredHistory: true, imported: true,
+  id: 'd', kind: 'chat', title: 'Как сейчас работает отдача у оружия и сколько пуль попадает в цель', deferredHistory: true, imported: true,
   preview: '<mark>Обрезанный ответ Codex…', x: 40, y: 380, width: 280, height: 150, parentId: null,
 }
 const endpoints = {
@@ -68,6 +78,7 @@ try {
   const replies = page.locator('.chat-tab .assistant .message-body')
   const body = replies.last()
   await body.locator('.katex-display .mfrac .sqrt').waitFor()
+  assert.equal(await replies.count(), 2)
   await page.evaluate(() => document.fonts.ready)
   await page.waitForFunction(() => {
     const log = document.querySelector('.chat-tab .chat-log')
@@ -79,7 +90,13 @@ try {
   assert.equal(await highlight.getByRole('link', { name: 'ссылка' }).getAttribute('href'), 'https://example.org')
   assert.doesNotMatch(await highlight.textContent(), /<\/?mark>/)
   assert.equal(await body.locator('.katex').count(), 4)
-  assert.deepEqual(await body.locator('code').allTextContents(), ['\\(x\\)', '<mark>пример</mark>'])
+  assert.deepEqual(await body.locator('code').allTextContents(), [
+    '\\(x\\)', '<mark>пример</mark>', inlineDirective, fencedDirective + '\n',
+  ])
+  assert.doesNotMatch(await body.textContent(), /Служебная строка (?:ассистента|внутри ответа)/u)
+  assert.match(await body.textContent(), /Пояснение после служебной строки\./u)
+  const userMessage = page.locator('.chat-tab .user .message-body')
+  assert.ok((await userMessage.textContent()).includes(userDirective))
   assert.deepEqual(await body.locator('mark').allTextContents(), ['Краткая сводка.'])
   assert.equal(await body.locator('small').filter({ hasText: 'Обычный HTML' }).count(), 0)
   assert.match(await body.textContent(), /<small>Обычный HTML<\/small>/)
@@ -90,8 +107,9 @@ try {
   const trigger = body.getByRole('button', { name: /Открыть визуализацию/ })
   await trigger.click()
   const frame = page.frameLocator('dialog iframe')
+  await frame.locator('body[data-sandbox="ok"]').waitFor()
   await frame.getByRole('button', { name: '1' }).click()
-  assert.equal(await frame.getByRole('button').textContent(), '30')
+  await frame.getByRole('button', { name: '30', exact: true }).waitFor()
   assert.equal(await frame.locator('body').getAttribute('data-sandbox'), 'ok')
   assert.deepEqual(charts, [path])
   await page.getByRole('button', { name: 'Закрыть визуализацию' }).click()
@@ -111,15 +129,34 @@ try {
   const compactAnswer = card.locator('.chat-preview .example-answer p')
   await compactAnswer.waitFor()
   assert.match(await compactAnswer.textContent(), /^Краткая сводка\. Вероятность /)
-  const deferredPreview = page.locator('.react-flow__node-chat[data-id="d"] .chat-card > p')
-  await deferredPreview.waitFor()
-  assert.equal(await deferredPreview.textContent(), 'Обрезанный ответ Codex…')
+  assert.doesNotMatch(await compactAnswer.textContent(), /Служебная строка (?:ассистента|внутри ответа)/u)
+  assert.ok((await card.locator('.chat-preview .example-question').textContent()).includes(userDirective))
+  const collapsed = page.locator('.react-flow__node-chat[data-id="d"] .chat-collapsed')
+  const title = collapsed.locator('[data-canvas-title]')
+  await title.waitFor()
+  await page.mouse.move(0, 0)
+  await page.evaluate(() => document.fonts.ready)
+  assert.equal(await title.textContent(), deferred.title)
+  assert.equal(await collapsed.locator('p, .card-meta, .chat-content').count(), 0)
+  assert.ok(await title.evaluate(element => {
+    const line = parseFloat(getComputedStyle(element).lineHeight)
+    return element.clientHeight > line && element.scrollHeight <= element.clientHeight && element.scrollWidth <= element.clientWidth
+  }), 'The long title must wrap inside the collapsed card without clipping')
+  const tools = collapsed.locator('.chat-card-tools')
+  const toolsVisible = () => tools.evaluate(element => getComputedStyle(element).opacity === '1')
+  assert.equal(await toolsVisible(), false)
+  await collapsed.hover()
+  assert.ok(await toolsVisible())
+  await page.mouse.move(0, 0)
+  const rename = collapsed.getByRole('button', { name: 'Переименовать чат' })
+  await rename.focus()
+  assert.ok(await toolsVisible(), 'Keyboard focus must also reveal the controls')
   await card.getByRole('button', { name: 'Открыть чат', exact: true }).click()
   const cardHighlight = card.locator('.chat-log .assistant .message-body mark')
   await cardHighlight.first().waitFor({ state: 'attached' })
   assert.deepEqual(await cardHighlight.allTextContents(), ['Проверка выделения и ссылка.', 'Краткая сводка.'])
   assert.deepEqual(errors, [])
-  console.log('Chat highlights, compact previews, literal HTML and code, math, sandboxed visualization and scroll position passed')
+  console.log('Chat highlights, browser directives, collapsed titles, inline previews, literal HTML and code, math, sandboxed visualization and scroll position passed')
 } finally {
   await browser.close()
 }

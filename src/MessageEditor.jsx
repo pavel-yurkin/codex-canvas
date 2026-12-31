@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Bold, ClipboardPaste, Code, Eye, Italic, List, Paperclip, Pencil, Square, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { ArrowUp, Bold, ClipboardPaste, Code, Eye, Italic, List, ListEnd, Paperclip, Pencil, RotateCw, Square, X } from 'lucide-react';
 import BoardMarkdown from './BoardMarkdown.jsx';
+import { hasNativeFolderPicker, isWindows } from './platform.js';
 import './editor.css';
 
 const formats = [
@@ -13,6 +14,7 @@ const formats = [
 const maxImageSize = 8 * 1024 * 1024;
 const maxTotalSize = 15 * 1024 * 1024;
 const acceptedImages = 'image/png,image/jpeg,image/gif,image/webp,image/avif';
+const queueShortcut = hasNativeFolderPicker && !isWindows ? '⌘/Ctrl+Enter' : 'Ctrl+Enter';
 
 function Attachment({ file, remove }) {
   const [url, setUrl] = useState('');
@@ -28,6 +30,35 @@ function Attachment({ file, remove }) {
       <button type="button" className="editor-tool" title="Убрать вложение" aria-label={'Убрать ' + file.name} onClick={remove}>
         <X size={13} />
       </button>
+    </div>
+  );
+}
+
+function MessageQueue({ queue, remove, retry }) {
+  if (!queue.length) return null;
+  return (
+    <div className="editor-queue">
+      <div className="editor-queue-heading" role="status">В очереди · {queue.length}</div>
+      <ol className="editor-queue-items" aria-label="Очередь сообщений">
+        {queue.map(item => (
+          <li key={item.id} className="editor-queue-item">
+            <div className="editor-queue-copy">
+              {item.text && <p className="editor-queue-text" title={item.text}>{item.text}</p>}
+              {item.files?.length > 0 && <p className="editor-queue-detail">Вложения · {item.files.length}</p>}
+              {item.status === 'sending' && <p className="editor-queue-detail">Отправляем…</p>}
+              {item.status === 'failed' && <p className="editor-queue-error">{item.error || 'Не удалось отправить сообщение.'}</p>}
+            </div>
+            {item.status === 'failed' && retry && <button type="button" className="editor-tool"
+              title="Повторить отправку" aria-label="Повторить отправку" onClick={() => retry(item.id)}>
+              <RotateCw size={14} aria-hidden="true" />
+            </button>}
+            {item.status !== 'sending' && remove && <button type="button" className="editor-tool"
+              title="Убрать из очереди" aria-label="Убрать из очереди" onClick={() => remove(item.id)}>
+              <X size={14} aria-hidden="true" />
+            </button>}
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
@@ -75,13 +106,20 @@ export function formatSelection(value, start, end, format) {
   };
 }
 
-export default function MessageEditor({ chatId, promptTemplate, value, onChange, files, onFiles, onSend, busy, onStop, stopping, runControls,
+export default function MessageEditor({ chatId, promptTemplate, value, onChange, files, onFiles, onSend, run, onStop, runControls, writerLocked,
+  queue = [], onRemoveQueued, onRetryQueued,
   autoFocus = false, label = 'Сообщение Codex', onExpand, contextCount = 0 }) {
   const textarea = useRef(null);
   const picker = useRef(null);
   const [preview, setPreview] = useState(false);
   const [attachmentError, setAttachmentError] = useState('');
   const compact = Boolean(onExpand);
+  const hintId = useId();
+  const runningChat = run?.kind === 'chat';
+  const canSteer = runningChat && run.turnId && !run.stopping && !run.steering;
+  const submitMode = runningChat ? (canSteer ? 'steer' : 'queue') : run || writerLocked ? null : 'send';
+  const hasMessage = Boolean(value.trim() || files.length);
+  const submitLabel = canSteer ? 'Уточнить ответ' : runningChat ? 'Добавить в очередь' : 'Отправить';
 
   useEffect(() => {
     if (!compact) return;
@@ -131,12 +169,10 @@ export default function MessageEditor({ chatId, promptTemplate, value, onChange,
     if (preview) requestAnimationFrame(() => textarea.current?.focus({ preventScroll: true }));
   }
 
-  function submit(event) {
-    event.preventDefault();
-    const text = value.trim();
-    if ((!text && !files.length) || busy) return;
+  function submit(mode) {
+    if (!mode || !hasMessage) return;
     if (preview) togglePreview();
-    onSend(text);
+    onSend(value.trim(), mode);
   }
 
   function attach(newFiles) {
@@ -173,11 +209,11 @@ export default function MessageEditor({ chatId, promptTemplate, value, onChange,
     }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      event.currentTarget.form.requestSubmit();
+      if (!event.repeat) submit(runningChat && (event.ctrlKey || event.metaKey) ? 'queue' : submitMode);
     }
   }
 
-  const template = promptTemplate && !value && !busy && !preview && (
+  const template = promptTemplate && !value && !run && !preview && (
     <button type="button" className="button editor-template" title="Вставить запрос" aria-label="Вставить запрос" onClick={() => {
       onChange(promptTemplate);
       onExpand?.();
@@ -187,7 +223,10 @@ export default function MessageEditor({ chatId, promptTemplate, value, onChange,
     </button>
   );
   return (
-    <form className="message-editor nodrag nopan nowheel" onSubmit={submit}
+    <form className="message-editor nodrag nopan nowheel" onSubmit={event => {
+      event.preventDefault();
+      submit(submitMode);
+    }}
       onClick={event => event.stopPropagation()}
       onDoubleClick={event => event.stopPropagation()}
       onDragOver={event => {
@@ -200,6 +239,7 @@ export default function MessageEditor({ chatId, promptTemplate, value, onChange,
         attach(event.dataTransfer.files);
       }}
       onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
+      <MessageQueue queue={queue} remove={onRemoveQueued} retry={writerLocked ? null : onRetryQueued} />
       {!compact && files.length > 0 && <div className="editor-attachments">
         {files.map((file, index) => <Attachment key={file.name + file.lastModified} file={file}
           remove={() => {
@@ -216,7 +256,8 @@ export default function MessageEditor({ chatId, promptTemplate, value, onChange,
             : <span className="editor-placeholder">Текст ещё не введён</span>}
         </div>
       ) : (
-        <textarea ref={textarea} aria-label={label} placeholder="Написать Codex…" rows={compact ? 1 : 2}
+        <textarea ref={textarea} aria-label={label} aria-describedby={runningChat ? hintId : undefined}
+          placeholder={writerLocked ? 'Черновик в Orbiwise…' : 'Написать Codex…'} rows={compact ? 1 : 2}
           onFocus={onExpand}
           value={value} onChange={event => onChange(event.target.value)} onKeyDown={inputKeyDown}
           onPaste={event => {
@@ -255,16 +296,30 @@ export default function MessageEditor({ chatId, promptTemplate, value, onChange,
           </>}
         </div>
         {runControls}
-        {onStop ? (
-          <button type="button" className="editor-send editor-stop" title="Остановить ответ" aria-label="Остановить ответ"
-            onClick={onStop} disabled={stopping}><Square size={13} fill="currentColor" /></button>
-        ) : (
-          <button type="submit" className="editor-send" title={busy ? 'Codex отвечает' : 'Отправить (Enter)'}
-            aria-label="Отправить" disabled={(!value.trim() && !files.length) || Boolean(busy)}>
-            <ArrowUp size={17} strokeWidth={2.2} />
+        <div className="editor-submit-actions">
+          {onStop && <button type="button" className="editor-send editor-stop" title="Остановить ответ" aria-label="Остановить ответ"
+            onClick={onStop} disabled={run?.stopping}><Square size={13} fill="currentColor" aria-hidden="true" /></button>}
+          {canSteer && <button type="button" className="editor-tool editor-enqueue" title={`Добавить в очередь (${queueShortcut})`}
+            aria-label="Добавить в очередь" disabled={!hasMessage} onClick={() => submit('queue')}>
+            <ListEnd size={17} aria-hidden="true" />
+          </button>}
+          <button type="submit" className="editor-send"
+            title={writerLocked ? 'Для отправки открой чат в Codex' : submitMode ? `${submitLabel} (Enter)` : run?.status || submitLabel}
+            aria-label={submitLabel} disabled={!hasMessage || !submitMode}>
+            {submitMode === 'queue' ? <ListEnd size={17} aria-hidden="true" /> : <ArrowUp size={17} strokeWidth={2.2} aria-hidden="true" />}
           </button>
-        )}
+        </div>
       </div>
+      {runningChat && <div className="editor-followup-hint" id={hintId}>
+        {canSteer ? <>
+          <span><kbd>Enter</kbd> Уточнить ответ</span>
+          <span><kbd>{queueShortcut}</kbd> В очередь</span>
+        </> : <>
+          <span>{run.stopping ? 'Останавливаем ответ…' : run.steering ? 'Отправляем уточнение…' : 'Запускаем ответ…'}</span>
+          <span><kbd>Enter</kbd> или <kbd>{queueShortcut}</kbd> В очередь</span>
+        </>}
+        {!compact && <span><kbd>Shift+Enter</kbd> Новая строка</span>}
+      </div>}
     </form>
   );
 }

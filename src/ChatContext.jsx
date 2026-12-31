@@ -70,7 +70,7 @@ export default function ChatContext({ data }) {
   return (
     <div className="chat-context nodrag nopan">
       {sources.length > 0 && <details>
-        <summary title="Связанные карточки передаются Codex с каждым новым сообщением">
+        <summary title="Codex получает содержимое при первом сообщении после подключения. Дальше отправляются только новые и изменённые источники.">
           <Link2 size={14} aria-hidden="true" /><strong>Контекст · {sources.length}</strong>
           <span>{sources.map(source => source.title).join(', ')}</span>
         </summary>

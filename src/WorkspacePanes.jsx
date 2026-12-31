@@ -9,7 +9,7 @@ import { isWindows } from './platform.js';
 // commands use the same DOM events and therefore the same unsaved-file checks.
 export default function WorkspacePanes({ workspace, dispatch, title, items, editor, running, canvas,
   canvasSpreadsheetId, renderChat, renderPresentation, renderSpreadsheet, onSheetError, onPick, onChatShortcut,
-  floatingNodeIds, onFloatingPin, disabled }) {
+  floatingNodeIds, onFloatingPin, onOpenSite, writerLocked, disabled }) {
   const { focusedPane, panes, ratio, closed, pinned } = workspace;
   const { renderDocument, isDirty, isSaving } = editor;
   const byId = useMemo(() => new Map(items.map(item => [item.id, item])), [items]);
@@ -76,8 +76,9 @@ export default function WorkspacePanes({ workspace, dispatch, title, items, edit
 
   function describe(id) {
     if (id === CANVAS_TAB_ID) return { id, title, kind: 'canvas' };
+    if (workspace.sites?.[id]) return { id, ...workspace.sites[id], kind: 'web', pinned: pinned.includes(id) };
     const item = byId.get(id) ?? { id, title: editor.draftTitle(id) || 'Загрузка…', kind: 'markdown' };
-    const state = item.kind === 'chat' ? { running: Boolean(running[id]) }
+    const state = item.kind === 'chat' ? { running: Boolean(running[id]), writerLocked: !running[id] && writerLocked?.has(id) }
       : item.kind === 'spreadsheet' ? { dirty: sheetDirty(id), saving: sheetSaving(id) }
       : { dirty: isDirty(id), saving: isSaving(id) };
     return { ...item, ...state, pinned: pinned.includes(id) };
@@ -93,6 +94,7 @@ export default function WorkspacePanes({ workspace, dispatch, title, items, edit
         return kind === 'chat' ? renderChat(id) : renderDocument(id);
       }}
       onPick={onPick} onFocusPane={paneId => dispatch({ type: 'focus', paneId })}
+      onOpenSite={onOpenSite} onSiteChange={(tabId, value) => dispatch({ type: 'update-site', tabId, value })}
       onRatioChange={value => dispatch({ type: 'ratio', value })}
       onSelect={(paneId, tabId) => dispatch({ type: 'select', paneId, tabId })}
       onClose={requestClose} onCloseMany={requestClose}

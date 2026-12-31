@@ -6,7 +6,7 @@ import ConnectionHandles from './ConnectionHandles.jsx';
 import { CanvasTitleBadge } from './CanvasTitles.jsx';
 import { memo, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useStore } from '@xyflow/react';
-import { ArrowUpRight, Check, File, FilePenLine, FileText, Folder, Globe, Image, LayoutDashboard, Palette, Pencil, StickyNote, Unlink2, X } from 'lucide-react';
+import { ArrowUpRight, Check, File, FilePenLine, FileText, Folder, Image, LayoutDashboard, Palette, Pencil, StickyNote, Unlink2, X } from 'lucide-react';
 import { NoteOverview, useArtifact } from './ArtifactPreview.jsx';
 import { MarkdownImageRevision } from './BoardMarkdown.jsx';
 import ChatImage, { canvasImagePath } from './ChatImage.jsx';
@@ -16,6 +16,7 @@ import { CanvasMarkdownEditorContext } from './canvas-markdown-editor.js';
 import { workspaceAPIPath, workspaceId } from './workspace-api.js';
 import { api, canRenameMarkdownFile } from './board.js';
 import useCardPreview from './useCardPreview.js';
+import WebLinkPreview, { webLinkPresentation } from './WebLinkPreview.jsx';
 import { fileManager } from './platform.js';
 import './media-nodes.css';
 import './workspace-node.css';
@@ -40,12 +41,10 @@ function MediaCard({ node, selected, Icon, linkStart, headingTitle, headingActio
 export function LinkNode({ data, selected }) {
   const { node, linkStart, placing } = data;
   const url = node.url;
-  const host = new URL(url).hostname;
   const resource = '/nodes/' + node.id;
   const visible = useCardPreview(data, selected);
   const [preview, setPreview] = useState(null);
   const metadata = preview?.url === url ? preview : null;
-  const [failedImage, setFailedImage] = useState(null);
   useEffect(() => {
     if (!visible || metadata) return;
     let active = true;
@@ -57,18 +56,15 @@ export function LinkNode({ data, selected }) {
     return () => { active = false; };
   }, [metadata, resource, url, visible]);
 
-  const title = node.title === host ? metadata?.title || host : node.title;
-  return <MediaCard node={node} selected={selected} linkStart={linkStart} Icon={Globe}
+  const summary = webLinkPresentation(node, metadata);
+  const { title } = summary;
+  const imageUrl = visible && metadata?.hasImage ? workspaceAPIPath(resource + '/link-image') : null;
+  return <MediaCard node={node} selected={selected} linkStart={linkStart} Icon={summary.type.Icon}
     label={title} displayTitle={title} headingTitle={<strong data-canvas-title title={title}>{title}</strong>}
     headingAction={!placing && <a className="icon-btn image-open-button nodrag nopan" aria-label="Открыть ссылку"
-      title="Открыть ссылку" href={url} target="_blank" rel="noopener noreferrer" onClick={event => event.stopPropagation()}
+      title="Открыть во внешнем браузере" href={url} target="_blank" rel="noopener noreferrer" onClick={event => event.stopPropagation()}
       onDoubleClick={event => event.stopPropagation()}><ArrowUpRight size={16} aria-hidden="true" /></a>}>
-    <div className="web-link-preview">
-      {visible && metadata?.hasImage && failedImage !== url
-        ? <img src={workspaceAPIPath(resource + '/link-image')} alt="" draggable={false} onError={() => setFailedImage(url)} />
-        : <><Globe size={25} aria-hidden="true" />{metadata?.description && <p>{metadata.description}</p>}</>}
-    </div>
-    <div className="web-link-host" title={url}>{host}</div>
+    <WebLinkPreview key={url} node={node} metadata={metadata} imageUrl={imageUrl} summary={summary} placing={placing} />
   </MediaCard>;
 }
 

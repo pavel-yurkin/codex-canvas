@@ -6,8 +6,8 @@ import './theme-switcher.css';
 
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-export function useAppearance() {
-  const [settings, setSettings] = useState(readAppearance);
+export function useAppearance(workspaceId) {
+  const [settings, setSettings] = useState(() => readAppearance(workspaceId));
   const [reduced, setReduced] = useState(reducedMotion.matches);
   const { theme, paused } = settings;
 
@@ -19,8 +19,9 @@ export function useAppearance() {
   }, [theme, paused, reduced]);
 
   useEffect(() => {
+    const key = appearanceKey(workspaceId);
     const sync = event => {
-      if (!event.key || event.key === appearanceKey) setSettings(readAppearance());
+      if (event.key === key || event.key === null) setSettings(readAppearance(workspaceId));
     };
     const motionChanged = event => setReduced(event.matches);
     window.addEventListener('storage', sync);
@@ -29,12 +30,12 @@ export function useAppearance() {
       window.removeEventListener('storage', sync);
       reducedMotion.removeEventListener('change', motionChanged);
     };
-  }, []);
+  }, [workspaceId]);
 
   function update(patch) {
     const next = { ...settings, ...patch };
     setSettings(next);
-    saveAppearance(next);
+    saveAppearance(next, workspaceId);
   }
   return { theme, paused, reduced, update };
 }
@@ -56,12 +57,47 @@ function Swatch({ id }) {
         <circle cx="14.6" cy="17.4" r="11.7" fill="#030305" />
         <path fill="#fff" d="M24 2Q24.3 8 30 8.5Q24.4 9 24 15Q23.5 9 18 8.5Q23.5 8 24 2Z" />
       </>}
+      {id === 'sapphire' && <>
+        <path fill="#509cff" d="M3 13 9 6H23L29 13 16 28Z" />
+        <path fill="#b9eaff" d="M3 13 9 6H23L20 13 16 6 11 13Z" />
+        <path fill="#1953c1" d="M9 6 11 13 16 6ZM3 13H11L16 28ZM20 13H29L16 28Z" />
+        <path fill="#78d8ff" d="M11 13H20L16 28Z" />
+      </>}
+      {id === 'amethyst' && <>
+        <path fill="#9451eb" d="M2 14 8 11 16 23 23 11 30 12 23 28H9Z" />
+        <path fill="#d9b8ff" d="M2 14 8 11 7 17ZM23 11 30 12 23 18Z" />
+        <path fill="#c392ff" d="M10 10 17 2 22 10 20 29 12 29Z" />
+        <path fill="#f3e5ff" d="M10 10 17 2 16 14Z" />
+        <path fill="#7338cb" d="M16 14 22 10 20 29H16Z" />
+      </>}
+      {id === 'amber' && <>
+        <path fill="#ff812d" d="M17 3Q19 7 25 14C36 30 7 36 6 21Q5 16 17 3Z" />
+        <path fill="#ffcc72" d="M17 3Q14 15 21 18 26 21 21 27Q10 32 6 22 4 17 17 3Z" />
+        <path fill="#fff1bc" d="M12 14Q6 21 12 24Q10 18 12 14Z" />
+      </>}
+      {id === 'titans' && <>
+        <path fill="#131225" d="M2 32 6 23 4 16 11 8 21 8 28 16 26 23 30 32Z" />
+        <path fill="#35295a" d="M0 5 13 13 16 5 19 13 32 5 24 17 20 24 16 28 12 24 8 17Z" />
+        <path fill="#d879ff" d="M0 5 13 13 15 17 7 12ZM16 5 16 13 13 13Z" />
+        <path fill="#82faff" d="M32 5 19 13 17 17 25 12Z" />
+        <path fill="#080d1a" d="M6 14 16 18 26 14 23 23 16 29 9 23Z" />
+        <path fill="#67ffff" d="M8 16 15 19 13 21 10 20ZM24 16 17 19 19 21 22 20Z" />
+        <path fill="#998ce5" d="M16 20 19 25 16 28 13 25Z" />
+      </>}
       {id === 'oni' && <>
         <path fill="#fadbcc" d="M5 10H26L24 22 15 29 8 23Z" />
         <path fill="#eee8ff" d="M3 32C0 20 1 4 15 4Q32 3 30 30L23 24 22 12 13 19 15 13 8 16 7 28Z" />
         <path fill="#8f1332" d="M10 13Q3 11 4 2L13 10ZM20 10L28 1Q27 11 23 13Z" />
         <path fill="#201022" d="M7 17L14 19 10 21ZM16 19L24 16 21 21Z" />
         <path fill="#e62038" d="M18 22L23 20 20 24Z" />
+      </>}
+      {id === 'club' && <>
+        <path fill="#ffe1df" d="M7 8H26L22 23 14 29 6 22Z" />
+        <path fill="#ff4089" d="M1 30Q-3 1 14 2Q25 2 24 11L17 7 11 16 12 10 5 17 7 26Z" />
+        <path fill="#b08bff" d="M14 2Q32-1 32 18V32L19 31 24 21 21 13 15 16 19 10Z"/>
+        <path fill="#1b0a30" d="M5 16L13 18 10 20ZM15 18L23 15 19 20Z" />
+        <path fill="#cb0244" d="M11 23L17 22 14 25Z" />
+        <path fill="#abffff" d="M25 14L26 20 31 21 26 22 25 28 24 22 19 21 24 20Z" />
       </>}
       {id === 'phantom' && <>
         <path fill="#9363ff" d="M16 31Q0 24 2 9L8 13 7 3 13 8 18 0 23 10 28 5 27 16 32 12Q30 25 16 31Z" />

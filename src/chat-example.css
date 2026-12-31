@@ -7,24 +7,6 @@
   border-radius: 4px;
 }
 
-.chat-card[data-example]:not(.chat-distant) {
-  display: flex;
-  flex-direction: column;
-}
-.chat-card[data-example] .card-meta {
-  color: var(--example-ink);
-  flex: 0 0 auto;
-}
-.chat-card[data-example] .card-dot { background: currentColor; }
-.chat-distant .example-preview { display: none; }
-.example-preview {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  margin-top: 6px;
-  font-size: 12px;
-  line-height: 15px;
-}
 .example-question {
   width: fit-content;
   max-width: 100%;
@@ -33,11 +15,6 @@
   padding: 4px 8px;
   background: var(--secondary-wash);
   color: var(--ink);
-}
-.example-preview .example-question {
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
 }
 .example-answer {
   display: flex;
@@ -49,13 +26,6 @@
   flex-shrink: 0;
   margin-top: 1px;
   color: var(--accent-text);
-}
-.example-preview .example-answer p {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
-  overflow-wrap: anywhere;
 }
 .example-dialogue {
   font-size: 13px;
@@ -99,6 +69,7 @@
   font-weight: 630;
 }
 .chat-card .chat-open:hover { background: var(--line-active); }
+.chat-card a.chat-open { text-decoration: none; }
 .chat-inline {
   display: flex;
   flex-direction: column;
@@ -135,7 +106,7 @@
   margin: 8px 0 3px;
 }
 .exchange-author span { font-size: 11px; font-weight: 500; color: var(--example-ink); margin-left: 4px; }
-.example-preview .exchange-author, .example-dialogue .exchange-author span { display: none; }
+.example-dialogue .exchange-author span { display: none; }
 .chat-preview .example-question, .example-dialogue .example-question {
   border-radius: 14px 14px 3px 14px;
   padding: 6px 12px;

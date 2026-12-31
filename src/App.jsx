@@ -3,7 +3,7 @@ import { Background, ConnectionMode, MarkerType, MiniMap, ReactFlow, ReactFlowPr
 import { ArrowDownToLine, ArrowUpRight, Check, File as FileIcon, FileText, Folder, FolderOpen, Globe,
   Hand, Image, LayoutDashboard, Link2, Map as MapIcon, Maximize, MessageSquare, Minus, Mouse, MousePointer2, Network, PanelLeft, Pencil, Pin, Plus, StickyNote, Table2, Touchpad, X } from 'lucide-react';
 import { api, absolutePosition, byDepth, canRenameMarkdownFile, canvasFileKind, dimensions, frameAt, frameTargets,
-  importCanvasFile, nextMarkdownName, placeAtRoot, placeInFrame, streamChat } from './board.js';
+  importCanvasFile, nextMarkdownName, placeAtRoot, placeInFrame, steerChat, streamChat } from './board.js';
 import { boardConnection, changedSources, chatReference, handleSide, linkedFile } from './connections.js';
 import { isSpreadsheet, spreadsheetSize } from './spreadsheets.js';
 import { checkSheets, flushSheets, refreshOpenSheets } from './spreadsheet-store.js';
@@ -46,7 +46,8 @@ import { saveWorkspaceSession, useChatSession } from './workspace-session.js';
 import { readCanvasSession, saveCanvasSession } from './canvas-session.js';
 import { useViewportSession } from './viewport-session.js';
 import { CANVAS_TAB_ID, restoreWorkspace, updateWorkspace } from './workspace-tabs.js';
-import { maxWebLinkLength, webLink } from './web-links.js';
+import { maxWebLinkLength, siteAddress, webLink } from './web-links.js';
+import useWriterLocks from './useWriterLocks.js';
 
 const SpreadsheetDialog = lazy(() => import('./SpreadsheetDialog.jsx'));
 const SpreadsheetTab = lazy(() => import('./SpreadsheetTab.jsx'));
@@ -61,7 +62,7 @@ const tools = [
   { id: 'workspace', label: 'Доска', Icon: LayoutDashboard },
   { id: 'web-link', label: 'Ссылка', Icon: Globe, title: 'Добавить веб-ссылку' },
   { id: 'sticky', label: 'Стикер', key: 'N', Icon: StickyNote },
-  { id: 'spreadsheet', label: 'Таблица', Icon: Table2, title: 'Создать или импортировать XLSX' },
+  { id: 'spreadsheet', label: 'Таблица', key: 'T', Icon: Table2, title: 'Создать или импортировать XLSX (T)' },
   { id: 'link', label: 'Связь', key: 'C', Icon: Link2 },
   { id: 'pin', label: 'Закрепить', key: 'F', Icon: Pin },
   { id: 'graph', label: 'Граф', key: 'G', Icon: Network },
@@ -230,7 +231,8 @@ function NameDialog({ dialog, pending, submit, close }) {
   const fileRename = canRenameMarkdownFile(dialog.node);
   const title = labeling ? 'Подпись связи' : newLink ? 'Новая ссылка' : newMarkdown ? 'Новая заметка'
     : dialog.kind === 'frame' ? 'Новая папка' : 'Новый чат';
-  const renameTitle = fileRename ? 'Переименовать файл' : dialog.kind === 'chat' ? 'Переименовать чат' : 'Переименовать';
+  const renameTitle = fileRename ? 'Переименовать файл' : dialog.kind === 'chat' ? 'Переименовать чат'
+    : dialog.kind === 'link' ? 'Переименовать ссылку' : 'Переименовать';
   const Icon = labeling ? Link2 : deleting ? Folder : icons[dialog.kind];
   const [presetId, setPresetId] = useState('');
   useEffect(() => {
@@ -291,8 +293,8 @@ export default function App(props) {
   return <ReactFlowProvider><WorkspaceApp {...props} /></ReactFlowProvider>;
 }
 
-function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
-  const appearance = useAppearance();
+function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace, writerStatus }) {
+  const appearance = useAppearance(workspaceId);
   const { pins, togglePin, locateSource } = usePinnedItem();
   const floatingNodeIds = useMemo(() => new Set(pins.filter(pin => pin.workspaceId === workspaceId).map(pin => pin.nodeId)), [pins]);
   const [locateOnLoad] = useState(() => workspaceLocateId(location.search));
@@ -356,7 +358,18 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   const [chatDrafts, setChatDrafts] = useState(() => savedWorkspace?.chatDrafts ?? readChatState(draftStorageKey));
   const [chatFiles, setChatFiles] = useState(() => savedWorkspace?.chatFiles ?? {});
   const [runOptions, setRunOptions] = useState(() => savedWorkspace?.runOptions ?? readChatState(optionsStorageKey));
-  useChatSession(workspaceId, { chatDrafts, chatFiles, runOptions });
+  const [chatQueues, setChatQueues] = useState(() => Object.fromEntries(
+    Object.entries(savedWorkspace?.chatQueues ?? {}).filter(([, items]) => items.length).map(([id, [first, ...rest]]) => [id, [
+      { ...first, status: 'failed', error: first.status === 'sending'
+        ? 'Проверь, появилось ли сообщение в переписке, прежде чем отправлять его снова.'
+        : first.error || 'Очередь восстановлена. Нажми «Повторить отправку», чтобы продолжить.' },
+      ...rest,
+    ]]),
+  ));
+  const chatQueuesRef = useRef(chatQueues);
+  const composer = useRef(null);
+  composer.current = { drafts: chatDrafts, files: chatFiles };
+  useChatSession(workspaceId, { chatDrafts, chatFiles, runOptions, chatQueues });
   const hasChats = useMemo(() => board.nodes.some(node => node.kind === 'chat' && !node.archived), [board.nodes]);
   const [chatSlots, setChatSlots] = useState(() => readChatShortcuts(workspaceId, initialBoard.nodes));
   const [placementSlot, setPlacementSlot] = useState(null);
@@ -391,7 +404,9 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   const [running, setRunning] = useState({});
   const [chatActivity, setChatActivity] = useState({});
   const [chatHistoryStatus, setChatHistoryStatus] = useState({});
-  const chatRuns = useMemo(() => ({ running, chatActivity, chatHistoryStatus }), [running, chatActivity, chatHistoryStatus]);
+  const { writerLocked, markWriterLocked, dismissWriterWarning } = useWriterLocks(board.nodes, writerStatus);
+  const chatRuns = useMemo(() => ({ running, chatActivity, chatHistoryStatus, chatQueues, writerLocked, dismissWriterWarning }),
+    [running, chatActivity, chatHistoryStatus, chatQueues, writerLocked, dismissWriterWarning]);
   const historyRequests = useRef(new Map());
   const [toast, setToast] = useState(null);
   const [seeding, setSeeding] = useState(false);
@@ -482,10 +497,29 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     }
   }, [canvasSpreadsheetId, canvasSpreadsheetNode]);
   useEffect(() => {
-    if (canvasMarkdownId && (canvasMarkdownNode?.kind !== 'markdown' || canvasMarkdownNode.hidden)) {
-      setCanvasMarkdownId(null);
+    if (!canvasMarkdownId || dialog) return;
+    const listeners = new AbortController();
+    function leaveEditor() {
+      listeners.abort();
+      closeCanvasMarkdown(false);
+      workspaceSwitchRef.current?.flush(new Set([canvasMarkdownId])).catch(error => notify(error.message, true));
     }
-  }, [canvasMarkdownId, canvasMarkdownNode]);
+    if (!canvasMarkdown || !canvasFocused) {
+      leaveEditor();
+      return;
+    }
+    function dismissOutside(event) {
+      // The card header, resize handles and editor controls share the same editing session.
+      if (event.target.closest?.('.react-flow__node')?.dataset.id === canvasMarkdownId
+        || document.querySelector('dialog[open]')) return;
+      leaveEditor();
+    }
+    const { signal } = listeners;
+    document.addEventListener('pointerdown', dismissOutside, { capture: true, signal });
+    document.addEventListener('focusin', dismissOutside, { capture: true, signal });
+    window.addEventListener('blur', dismissOutside, { signal });
+    return () => listeners.abort();
+  }, [canvasMarkdownId, canvasMarkdown, canvasFocused, dialog]);
   const tabItems = useMemo(() => Array.from(nodesById.values())
     .filter(node => node.kind === 'chat' || canEditMarkdown(node) || isDocument(node))
     .map(node => ({ id: node.id, title: node.title, pinnable: canvasNodeIds.has(node.id),
@@ -521,6 +555,9 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   const markdownPicker = useRef(null);
   const markdownPosition = useRef(null);
   const activeRequests = useRef(new Set());
+  const activeChatTurns = useRef(new Map());
+  const composerSubmissions = useRef(new Map());
+  const steeringRequests = useRef(new Map());
   const edgeWrite = useRef(Promise.resolve());
   const nodeWrites = useRef(new Map());
   const layoutDrafts = useRef(new Map());
@@ -576,9 +613,11 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       }
       const markdown = workspaceSwitchRef.current.drafts();
       try {
-        await saveWorkspaceSession(workspaceId, { tabs: workspace, markdown, chatDrafts, chatFiles, runOptions });
+        await saveWorkspaceSession(workspaceId, { tabs: workspace, markdown, chatDrafts, chatFiles, runOptions,
+          chatQueues: chatQueuesRef.current });
       } catch {
-        if (markdown.length || Object.keys(chatDrafts).length || Object.values(chatFiles).some(files => files.length)) {
+        if (markdown.length || Object.keys(chatDrafts).length || Object.values(chatFiles).some(files => files.length)
+            || Object.keys(chatQueuesRef.current).length) {
           throw new Error('Не удалось сохранить черновики для переключения. Сохрани изменения и попробуй снова.');
         }
       }
@@ -708,6 +747,15 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       notify('Ссылка скопирована. Вставь её на другую доску.');
     } catch {
       notify('Не удалось скопировать ссылку. На другой доске выбери «Доска» → «Существующая».', true);
+    }
+  }
+
+  async function copyFolderPath() {
+    try {
+      await navigator.clipboard.writeText(board.root);
+      notify('Путь папки скопирован');
+    } catch {
+      notify('Не удалось скопировать путь папки.', true);
     }
   }
 
@@ -856,7 +904,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     // A missing file with unsaved edits must keep its editor and draft.
     const validIds = new Set(tabItems.map(item => item.id));
     for (const [id] of workspaceSwitchRef.current.drafts()) validIds.add(id);
-    const missing = id => id !== CANVAS_TAB_ID && !validIds.has(id);
+    const missing = id => id !== CANVAS_TAB_ID && !workspace.sites?.[id] && !validIds.has(id);
     if (workspace.panes.some(pane => pane.tabs.some(missing)) || workspace.closed.some(item => missing(item.tabId))) {
       dispatchWorkspace({ type: 'restore', validIds });
     }
@@ -1037,7 +1085,8 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       const tool = tools.find(item => item.key?.toLowerCase() === key);
       if (tool && !seeding && !event.repeat && !event.shiftKey) {
         event.preventDefault();
-        if (tool.id === 'pin') activatePinTool();
+        if (tool.id === 'spreadsheet') setDialog({ kind: 'spreadsheet' });
+        else if (tool.id === 'pin') activatePinTool();
         else changeMode(tool.id);
       }
       if (mode === 'select' && isRemovalKey(event)) {
@@ -1172,13 +1221,27 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     }
   }
 
+  function openSite(input, paneId) {
+    if (switchingCanvasRef.current) return;
+    const url = input === '' ? '' : siteAddress(input);
+    closeContextMenu();
+    if (url === null) return notify('Укажи адрес сайта за пределами Orbiwise.', true);
+    setNavigatorOpen(false);
+    const tabId = 'web-' + crypto.randomUUID();
+    dispatchWorkspace({ type: 'open-site', tabId, paneId, value: { url } });
+    return tabId;
+  }
+
   function openTab(id, paneId) {
+    const node = nodesById.get(id);
+    if (node?.kind === 'link') return openSite(node.url, paneId);
     setNavigatorOpen(false);
     closeContextMenu();
     if (openedChatId === id) closeChat();
     if (canvasSpreadsheetId === id) setSpreadsheetEdit(null);
     if (canvasMarkdownId === id) closeCanvasMarkdown(false);
     dispatchWorkspace({ type: 'open', tabId: id, paneId });
+    return id;
   }
 
   function closeCanvasMarkdown(restoreFocus = true) {
@@ -1234,8 +1297,8 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
 
   function openBesideCanvas(id) {
     const other = workspace.panes.find(pane => !pane.tabs.includes(CANVAS_TAB_ID));
-    openTab(id, other?.id);
-    if (!other) dispatchWorkspace({ type: 'split', tabId: id });
+    const tabId = openTab(id, other?.id);
+    if (!other && tabId) dispatchWorkspace({ type: 'split', tabId });
   }
 
   function pickTab(id, paneId) {
@@ -1495,7 +1558,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       mergeNode(node);
       setDialog(null);
       changeMode('select');
-      requestAnimationFrame(() => openTab(node.id));
+      if (file) requestAnimationFrame(() => openTab(node.id));
     } finally { setSavingDialog(false); }
   }
 
@@ -1775,6 +1838,8 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       };
       setChatDrafts(clearChats);
       setChatFiles(clearChats);
+      chatQueuesRef.current = clearChats(chatQueuesRef.current);
+      setChatQueues(chatQueuesRef.current);
       setRunOptions(clearChats);
       setChatActivity(clearChats);
       setChatHistoryStatus(clearChats);
@@ -1816,7 +1881,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
         for (const chat of chats) {
           if (activeRequests.current.has(chat.id)) throw new Error('Дождись завершения работы Codex.');
           if (historyRequests.current.has(chat.id)) throw new Error('Дождись загрузки истории и открой подтверждение заново.');
-          if (chatDrafts[chat.id]?.trim() || chatFiles[chat.id]?.length) {
+          if (chatDrafts[chat.id]?.trim() || chatFiles[chat.id]?.length || chatQueuesRef.current[chat.id]?.length) {
             throw new Error('В чате «' + chat.title + '» есть неотправленное сообщение или вложение. Сохрани их перед удалением.');
           }
         }
@@ -1890,7 +1955,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
         throw new Error('Сохрани изменения в заметках перед удалением папки.');
       }
       const draftsInFolder = nodes.some(item => {
-        if (item.kind !== 'chat' || !(chatDrafts[item.id]?.trim() || chatFiles[item.id]?.length)) return false;
+        if (item.kind !== 'chat' || !(chatDrafts[item.id]?.trim() || chatFiles[item.id]?.length || chatQueuesRef.current[item.id]?.length)) return false;
         return affects(item.workingDirectory ?? item.path ?? nodesById.get(item.parentId)?.path ?? '');
       });
       if (draftsInFolder) {
@@ -2180,10 +2245,103 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     });
   }
 
-  async function send(id, text, submittedDraft, files, options) {
-    if (activeRequests.current.has(id) || boardRef.current.nodes.find(node => node.id === id)?.deferredHistory) return;
+  function updateChatQueue(id, update) {
+    const items = chatQueuesRef.current[id] ?? [];
+    const updated = update(items);
+    if (updated === items) return;
+    const next = { ...chatQueuesRef.current };
+    if (updated.length) next[id] = updated;
+    else delete next[id];
+    chatQueuesRef.current = next;
+    setChatQueues(next);
+  }
+
+  function clearSubmittedComposer(id, { submittedDraft, files }) {
+    setChatDrafts(current => {
+      if ((current[id] ?? '') !== submittedDraft) return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    if (files.length) setChatFiles(current => ({ ...current, [id]: (current[id] || []).filter(file => !files.includes(file)) }));
+  }
+
+  function sameSubmission(message, draft, files) {
+    return message?.submittedDraft === draft && message.files.length === files.length
+      && message.files.every((file, index) => file === files[index]);
+  }
+
+  function queuedMessage({ text, files, options }) {
+    return { id: crypto.randomUUID(), text, files, options };
+  }
+
+  function preserveRejectedComposer(id, message, error) {
+    if (sameSubmission(message, composer.current.drafts[id] ?? '', composer.current.files[id] ?? [])) return;
+    updateChatQueue(id, items => [{ ...queuedMessage(message), status: 'failed', error }, ...items]);
+  }
+
+  function startQueued(id) {
+    if (switchingCanvasRef.current || activeRequests.current.has(id) || writerLocked.has(id)) return;
+    const first = chatQueuesRef.current[id]?.[0];
+    if (!first || first.status) return;
+    const node = boardRef.current.nodes.find(node => node.id === id);
+    if (!node || node.archived || node.deferredHistory) return;
+    updateChatQueue(id, ([head, ...rest]) => [{ ...head, status: 'sending' }, ...rest]);
+    void sendTurn(id, first);
+  }
+
+  function removeQueued(id, messageId) {
+    updateChatQueue(id, items => items.filter(item => item.id !== messageId || item.status === 'sending'));
+    startQueued(id);
+  }
+
+  function retryQueued(id, messageId) {
+    if (activeRequests.current.has(id) || writerLocked.has(id)) return;
+    const first = chatQueuesRef.current[id]?.[0];
+    if (first?.id !== messageId || first.status !== 'failed') return;
+    updateChatQueue(id, ([head, ...rest]) => [{ ...head, status: undefined, error: undefined }, ...rest]);
+    startQueued(id);
+  }
+
+  function send(id, text, submittedDraft, files, options, mode = 'send') {
+    const node = boardRef.current.nodes.find(node => node.id === id);
+    if (switchingCanvasRef.current || !node || node.archived || node.deferredHistory) return;
+    const chatBusy = activeChatTurns.current.has(id);
+    if (!chatBusy && writerLocked.has(id)) return;
+    if (activeRequests.current.has(id) && !chatBusy) return;
+    if (sameSubmission(composerSubmissions.current.get(id), submittedDraft, files)) return;
+    const message = { text, submittedDraft, files, options };
+    const turnId = activeChatTurns.current.get(id);
+    if (mode === 'steer' && turnId && !steeringRequests.current.has(id)) {
+      composerSubmissions.current.set(id, message);
+      setRunning(current => current[id] ? { ...current, [id]: { ...current[id], steering: true } } : current);
+      const request = steerChat(id, turnId, text, files).then(() => {
+        clearSubmittedComposer(id, message);
+      }).catch(error => {
+        preserveRejectedComposer(id, message, error.message);
+        notify(error.message, true);
+      }).finally(() => {
+        composerSubmissions.current.delete(id);
+        steeringRequests.current.delete(id);
+        setRunning(current => current[id] ? { ...current, [id]: { ...current[id], steering: false } } : current);
+      });
+      steeringRequests.current.set(id, request);
+    } else if (chatBusy || chatQueuesRef.current[id]?.length) {
+      updateChatQueue(id, items => [...items, queuedMessage(message)]);
+      clearSubmittedComposer(id, message);
+      startQueued(id);
+    } else {
+      composerSubmissions.current.set(id, message);
+      void sendTurn(id, message);
+    }
+  }
+
+  async function sendTurn(id, message) {
+    const { text, files, options, id: queuedId } = message;
     activeRequests.current.add(id);
+    activeChatTurns.current.set(id, null);
     let userSaved = false;
+    let completed = false;
     let linkedSheets = [];
     setChatActivity(current => ({ ...current, [id]: [] }));
     setRunning(current => ({ ...current, [id]: { kind: 'chat', text: '', status: 'Подключение к Codex…' } }));
@@ -2199,13 +2357,15 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
         if (event.node) mergeNode(event.node);
         if (event.type === 'node' && !userSaved) {
           userSaved = true;
-          setChatDrafts(current => {
-            if (current[id] !== submittedDraft) return current;
-            const next = { ...current };
-            delete next[id];
-            return next;
-          });
-          setChatFiles(current => ({ ...current, [id]: (current[id] || []).filter(file => !files.includes(file)) }));
+          if (queuedId) updateChatQueue(id, items => items.filter(item => item.id !== queuedId));
+          else {
+            clearSubmittedComposer(id, message);
+            composerSubmissions.current.delete(id);
+          }
+        }
+        if (event.type === 'turn') {
+          activeChatTurns.current.set(id, event.turnId);
+          setRunning(current => ({ ...current, [id]: { ...current[id], turnId: event.turnId } }));
         }
         if (event.type === 'delta' || event.type === 'status') {
           setRunning(current => ({
@@ -2235,16 +2395,26 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
         }
         if (event.type === 'done') {
           if (event.interrupted) notify('Ответ остановлен');
-          setRunning(current => {
-            const next = { ...current };
-            delete next[id];
-            return next;
-          });
         }
       });
+      completed = true;
     } catch (error) {
-      notify(error.message, true);
+      const locked = !userSaved && /\balready has an active writer\b/i.test(error.message);
+      if (locked) markWriterLocked(id);
+      const reason = locked ? 'Чат открыт в Codex. Сообщение не отправлено.' : error.message;
+      if (!userSaved && !queuedId) preserveRejectedComposer(id, message, reason);
+      updateChatQueue(id, items => {
+        const [first, ...rest] = items;
+        if (!first || first.status === 'failed') return items;
+        const message = first.id === queuedId ? reason : 'Предыдущий ответ завершился с ошибкой. Проверь переписку перед продолжением.';
+        return [{ ...first, status: 'failed', error: message }, ...rest];
+      });
+      if (!locked) notify(reason, true);
     } finally {
+      activeChatTurns.current.set(id, null);
+      await steeringRequests.current.get(id);
+      activeChatTurns.current.delete(id);
+      composerSubmissions.current.delete(id);
       finishRequest(id);
       if (userSaved && linkedSheets.length) {
         setSpreadsheetRevisions(current => {
@@ -2254,6 +2424,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
         });
         refreshOpenSheets(linkedSheets);
       }
+      if (completed) startQueued(id);
     }
   }
 
@@ -2346,6 +2517,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
 
   async function convert(id) {
     if (activeRequests.current.has(id)) return;
+    if (chatQueuesRef.current[id]?.length) return notify('Отправь или убери сообщения из очереди перед архивацией.', true);
     activeRequests.current.add(id);
     setRunning(current => ({ ...current, [id]: { kind: 'convert', status: 'Codex сжимает переписку…' } }));
     try {
@@ -2397,6 +2569,10 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     api('/reveal', 'POST', id ? { id, artifact } : {}).catch(error => notify(error.message, true));
   }
 
+  function openInCodex(id) {
+    api('/chat/' + encodeURIComponent(id) + '/open-codex', 'POST', {}).catch(error => notify(error.message, true));
+  }
+
   async function seed() {
     if (seeding || visibleNodes.length) return;
     setSeeding(true);
@@ -2416,7 +2592,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   }
 
   const chatActions = useStableActions({
-    open, openTab, openNote, send, stop, convert, exportChat, forkChat, editQuestion, rename,
+    open, openTab, openNote, openInCodex, send, stop, removeQueued, retryQueued, convert, exportChat, forkChat, editQuestion, rename,
     availableSources: id => visibleNodes.filter(node => node.id !== id && node.kind !== 'workspace'),
     attachSources: (target, ids) => addConnections(ids.map(source => ({ source, target }))),
     detachSource: (target, source) => saveEdges(boardRef.current.edges.filter(edge => edge.source !== source || edge.target !== target)),
@@ -2444,6 +2620,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   });
   const inspectorActions = useStableActions({
     ...removalActions,
+    copyFolderPath,
     importPresentation: () => presentationPicker.current?.click(),
     closeNavigator: () => setNavigatorOpen(false),
     close: detailsOpen ? () => setDetailsOpen(false) : closeChat,
@@ -2520,7 +2697,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       else if (canEditMarkdown(item.data.node)) openMarkdown(item.id);
       else if (item.type === 'chat') open(item.id);
       else if (item.type === 'workspace') openWorkspaceLink(item.data.node);
-      else if (item.type === 'link') window.open(item.data.node.url, '_blank', 'noopener,noreferrer');
+      else if (item.type === 'link') openTab(item.id);
       else if (item.type === 'folder') openNestedFolder(item.data.node.path);
       else if (isSpreadsheet(item.data.node)) openCanvasSpreadsheet(item.id);
       else if (isPresentation(item.data.node)) openPresentation(item.id);
@@ -2684,7 +2861,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   const canvasView = (
     <main className="work-area">
       <Inspector key={board.root} board={board} title={boardTitle} node={inspectorNode} run={running[selectedId]}
-        visible={inspectorVisible} {...inspectorActions} folder={folder}
+        visible={inspectorVisible} {...inspectorActions} openInCodex={chatActions.openInCodex} folder={folder} writerLocked={writerLocked}
         previousFolder={backFolder} onBack={goBackToFolder} backDisabled={switchingCanvas} />
       <section ref={canvas} className={`canvas-panel mode-${mode}${panning ? ' canvas-panning' : ''}${inlineId && compactCanvas ? ' canvas-writing' : ''}`}
         aria-label="Канвас" data-ready="true" onKeyDownCapture={canvasContextKey}
@@ -2841,7 +3018,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
                     </div>
                   ) : editor.renderDocument(id),
                 }}
-                items={tabItems} running={running} onPick={pickTab} canvasSpreadsheetId={canvasSpreadsheet?.id}
+                items={tabItems} running={running} writerLocked={writerLocked} onPick={pickTab} onOpenSite={openSite} canvasSpreadsheetId={canvasSpreadsheet?.id}
                 floatingNodeIds={floatingNodeIds} onFloatingPin={toggleFloatingItem}
                 canvas={<CanvasMarkdownEditorContext.Provider value={editor.renderDocument}>
                   {canvasView}
@@ -2885,7 +3062,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
         <PresentationViewer node={nodesById.get(presentationId)} onClose={closePresentation} />
       )}
       {menuAvailable && (
-        <CanvasContextMenu menu={contextMenu} nodes={contextNodes} reveal={reveal} openFolder={openNestedFolder}
+        <CanvasContextMenu menu={contextMenu} nodes={contextNodes} reveal={reveal} openInCodex={chatActions.openInCodex} openFolder={openNestedFolder}
           edge={contextEdge} onColor={color => changeColor(contextNodes, contextEdge, color)}
           openPresentation={openPresentation} openTab={openTab} openBesideCanvas={openBesideCanvas} reopen={reopen}
           openWorkspaceLink={openWorkspaceLink} copyWorkspaceLink={copyWorkspaceLink} removeWorkspaceLink={removeWorkspaceLink}

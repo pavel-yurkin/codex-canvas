@@ -697,16 +697,18 @@ export function createBoard(directory, { initialState, createDirectory = true, c
     if (!Array.isArray(messages)) throw problem(400, 'Не удалось прочитать историю чата.');
     const previous = legacyHistory.get(id) ?? [];
     const previousUsers = previous.filter(message => message.role === 'user');
+    const attachmentKey = (turnId, inputIndex = 0) => JSON.stringify([turnId, inputIndex]);
     const attachments = new Map((node.chatAttachments ?? []).filter(message => message.turnId)
-      .map(({ turnId, images }) => [turnId, images]));
+      .map(({ turnId, inputIndex, images }) => [attachmentKey(turnId, inputIndex), images]));
     let userIndex = 0;
     const history = messages.filter(message => ['user', 'assistant'].includes(message?.role) && typeof message.text === 'string')
-      .map(({ role, text, turnId, inputText }) => {
+      .map(({ role, text, turnId, inputIndex, inputText }) => {
         if (role === 'assistant') return { role, text };
         const earlier = previousUsers[userIndex++];
-        const images = attachments.get(turnId) ?? (earlier?.text === (inputText ?? text) ? earlier.images : undefined);
+        const images = attachments.get(attachmentKey(turnId, inputIndex))
+          ?? (earlier?.text === (inputText ?? text) ? earlier.images : undefined);
         return { role, text: images?.length ? inputText ?? text : text,
-          ...(turnId && { turnId }), ...(images?.length && { images }) };
+          ...(turnId && { turnId }), ...(inputIndex > 0 && { inputIndex }), ...(images?.length && { images }) };
       });
     const updated = { ...node, messages: history.length ? history : previous };
     delete updated.deferredHistory;
@@ -827,7 +829,7 @@ export function createBoard(directory, { initialState, createDirectory = true, c
         }
       }
       const attachments = node.messages.filter(message => message.images?.length)
-        .map(({ turnId, images }) => ({ turnId, images }));
+        .map(({ turnId, inputIndex, images }) => ({ turnId, ...(inputIndex > 0 && { inputIndex }), images }));
       if (attachments.length) node.chatAttachments = attachments;
       changedMarkdown = commitLinked({ ...state, nodes, edges: [...state.edges, ...edges] });
     } catch (error) {
@@ -1126,7 +1128,7 @@ export function createBoard(directory, { initialState, createDirectory = true, c
   function appendMessage(id, message) {
     const node = requireChat(id);
     if (node.deferredHistory) throw problem(409, 'Сначала открой историю чата.');
-    const { role, text = '', images = [], turnId } = message;
+    const { role, text = '', images = [], turnId, inputIndex } = message;
     if (!['user', 'assistant'].includes(role) || typeof text !== 'string') {
       throw problem(400, 'Неверный формат сообщения.');
     }
@@ -1136,10 +1138,13 @@ export function createBoard(directory, { initialState, createDirectory = true, c
     }
     const entry = { role, text };
     if (typeof turnId === 'string' && turnId) entry.turnId = turnId;
+    if (Number.isSafeInteger(inputIndex) && inputIndex > 0) entry.inputIndex = inputIndex;
     if (attachments.length) entry.images = attachments;
     const updated = { ...node, messages: [...node.messages, entry] };
     if (attachments.length) {
-      updated.chatAttachments = [...(node.chatAttachments ?? []), { turnId: entry.turnId, images: attachments }];
+      updated.chatAttachments = [...(node.chatAttachments ?? []), {
+        turnId: entry.turnId, ...(entry.inputIndex && { inputIndex: entry.inputIndex }), images: attachments,
+      }];
     }
     const nodes = state.nodes.map((item) => item.id === id ? updated : item);
     if (attachments.length) commit({ ...state, nodes });
@@ -1266,6 +1271,8 @@ export function createBoard(directory, { initialState, createDirectory = true, c
     getMarkdown, saveMarkdown, getMarkdownFile: getEditableMarkdownFile,
     getNode: (id) => structuredClone(requireNode(id)),
     hasThread: (threadId) => state.nodes.some(node => node.kind === 'chat' && node.threadId === threadId),
+    chatThreads: () => state.nodes.filter(node => node.kind === 'chat' && node.threadId && !node.archived)
+      .map(({ id, kind, threadId }) => ({ id, kind, threadId })),
     getChatFolder: (id) => expectPath(chatFolder(requireChat(id)), true),
     getChatTranscriptFolder: (id) => expectPath(chatTranscriptFolder(requireChat(id)), true),
   };

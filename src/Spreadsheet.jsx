@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, Pencil, Table2, X } from 'lucide-react';
 import { api } from './board.js';
-import { address, cellFillStyle, changesCellContent, columnName } from './sheet-grid.js';
+import { address, cellDisplayStyle, changesCellContent, columnName } from './sheet-grid.js';
 import { useSheetPreview } from './spreadsheet-store.js';
 import useCardPreview from './useCardPreview.js';
 import './spreadsheet.css';
@@ -12,6 +12,7 @@ const stopPropagation = event => event.stopPropagation();
 export function SpreadsheetPreview({ sheet, index, changes, onOpenCell, accessible = false }) {
   const rows = accessible ? 8 : 5;
   const columns = accessible ? 8 : 4;
+  const paper = sheet.showGridLines === false;
   const base = useMemo(() => {
     const grid = Array.from({ length: rows }, () => Array.from({ length: columns }, () => ({ value: '', fill: null })));
     for (const [row, col, value] of sheet.cells) {
@@ -23,6 +24,9 @@ export function SpreadsheetPreview({ sheet, index, changes, onOpenCell, accessib
     for (const [row, col, fill] of sheet.fills ?? []) {
       if (row < rows && col < columns) grid[row][col].fill = fill;
     }
+    for (const [row, col, format] of sheet.formatCells ?? []) {
+      if (row < rows && col < columns) grid[row][col].format = sheet.cellFormats?.[format];
+    }
     return grid;
   }, [sheet, rows, columns]);
   const grid = base.map(row => row.map(cell => ({ ...cell })));
@@ -33,15 +37,15 @@ export function SpreadsheetPreview({ sheet, index, changes, onOpenCell, accessib
     if (edit.fill !== undefined) cell.fill = edit.fill;
   }
   return <table aria-hidden={!accessible || undefined} aria-label={accessible ? sheet.name : undefined}
-    className="spreadsheet-mini" data-editable={Boolean(onOpenCell)}>
+    className="spreadsheet-mini" data-editable={Boolean(onOpenCell)} data-gridlines={!paper}>
     <thead><tr>
       {accessible && <td />}
       {Array.from({ length: columns }, (_, index) => <th scope="col" key={index}>{columnName(index)}</th>)}
     </tr></thead>
     <tbody>{grid.map((row, i) => <tr key={i}>
       {accessible && <th scope="row">{i + 1}</th>}
-      {row.map(({ value, fill }, j) =>
-        <td key={j} data-sheet-preview-cell={address({ row: i, col: j })} style={cellFillStyle(fill)}
+      {row.map(({ value, fill, format }, j) =>
+        <td key={j} data-sheet-preview-cell={address({ row: i, col: j })} style={cellDisplayStyle(fill, format, paper)}
           title={accessible && value ? value : undefined}
           onClick={onOpenCell ? event => {
             event.stopPropagation();

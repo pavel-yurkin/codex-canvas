@@ -92,6 +92,30 @@
 .editor-send:not(:disabled):hover { background: var(--accent-hover); }
 .editor-stop { background: var(--accent-wash); color: var(--accent-text); }
 .editor-stop:not(:disabled):hover { background: var(--hover); }
+.editor-submit-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 3px; }
+.editor-submit-actions .editor-enqueue { color: var(--accent-text); }
+.editor-followup-hint {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 8px;
+  padding: 0 8px 6px; color: var(--muted); font-size: 10px;
+}
+.editor-followup-hint kbd { padding: 1px 3px; font-size: .95em; white-space: nowrap; }
+.editor-queue { padding: 5px 7px; background: var(--raised); border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; }
+.editor-queue-heading { margin: 0 1px 4px; color: var(--muted); font-size: 11px; }
+.editor-queue-items {
+  display: grid; gap: 2px; max-height: min(112px, 18dvh); margin: 0; padding: 0; overflow: auto;
+  list-style: none; overscroll-behavior: contain;
+}
+.chat-inline .editor-queue-items { max-height: 65px; }
+.editor-queue-item {
+  display: flex; align-items: center; gap: 4px; min-width: 0; padding: 2px 3px 2px 5px;
+  border: 1px solid var(--line); border-radius: 5px; background: var(--base); font-size: 11px;
+}
+.editor-queue-copy { flex: 1 1 auto; min-width: 0; }
+.editor-queue-copy p { margin: 0; }
+.editor-queue-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.editor-queue-detail { color: var(--muted); }
+.editor-queue-error { color: var(--negative); overflow-wrap: anywhere; }
+.editor-queue-item .editor-tool { width: 23px; height: 23px; }
 .editor-attachments {
   display: flex; flex-wrap: wrap; gap: 4px; max-height: 76px; overflow: auto; padding: 6px 6px 0;
 }

@@ -1,10 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, ArrowRight, Columns2, CopyX, FileText, History, LoaderCircle, MessageSquare, MessageSquarePlus,
+import { ArrowLeft, ArrowRight, Columns2, CopyX, FileText, Globe, History, LoaderCircle, LockKeyhole, MessageSquare, MessageSquarePlus,
   PanelRightClose, PanelsTopLeft, Pin, PinOff, Plus, Presentation, Table2, Search, Square, X } from 'lucide-react';
 import { isContextMenuKey } from './CanvasContextMenu.jsx';
 import { pinItemLabel, unpinItemLabel } from './PinnedItem.jsx';
 import { CANVAS_TAB_ID as canvasId } from './workspace-tabs.js';
+import { maxSiteAddressLength, siteAddress } from './web-links.js';
+import WebTab from './WebTab.jsx';
 import './canvas-menu.css';
 import './workspace-view.css';
 
@@ -13,7 +15,7 @@ const paneNames = { left: 'Левая панель', right: 'Правая пан
 const columnFor = id => id === 'right' ? 3 : 1;
 const tabIdFor = (prefix, id) => prefix + '-tab-' + id;
 const panelIdFor = (prefix, id) => prefix + '-panel-' + id;
-const tabIcons = { canvas: PanelsTopLeft, chat: MessageSquare, markdown: FileText, presentation: Presentation, spreadsheet: Table2 };
+const tabIcons = { canvas: PanelsTopLeft, web: Globe, chat: MessageSquare, markdown: FileText, presentation: Presentation, spreadsheet: Table2 };
 const canClose = tab => tab.kind !== 'canvas' && !tab.saving && !tab.pinned;
 
 function TabPopup({ popup, setPopup, label, children }) {
@@ -52,13 +54,7 @@ function TabPopup({ popup, setPopup, label, children }) {
       popup.anchor.focus({ preventScroll: true });
       return;
     }
-    const input = event.target.tagName === 'INPUT';
-    if (input && event.key === 'Enter') {
-      event.preventDefault();
-      ref.current.querySelector('button:not(:disabled)')?.click();
-      return;
-    }
-    if (input && !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    if (event.target.tagName === 'INPUT' && !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
     const options = [...ref.current.querySelectorAll('input,button:not(:disabled)')];
     const index = options.indexOf(event.target);
     const next = {
@@ -84,17 +80,44 @@ function TabPopup({ popup, setPopup, label, children }) {
   );
 }
 
-function TabPicker({ items, pick }) {
+function TabPicker({ items, pick, openSite }) {
   const [query, setQuery] = useState('');
+  const [address, setAddress] = useState('');
+  const [invalid, setInvalid] = useState(false);
   const term = query.trim().toLocaleLowerCase();
   const matches = term ? items.filter(item => item.title.toLocaleLowerCase().includes(term)) : items;
+  function submitAddress(event) {
+    event.preventDefault();
+    const url = siteAddress(address);
+    if (url) openSite(url);
+    else setInvalid(true);
+  }
   return (
     <>
+      <form className="workspace-tab-search workspace-tab-url" onSubmit={submitAddress}>
+        <Globe size={16} aria-hidden="true" />
+        <input value={address} aria-label="Введите URL" placeholder="Введите URL" dir="ltr"
+          inputMode="url" autoComplete="off" spellCheck={false} maxLength={maxSiteAddressLength} aria-invalid={invalid}
+          onChange={event => { setAddress(event.target.value); setInvalid(false); }} />
+        <button className="workspace-action" type="submit" aria-label="Перейти по URL" title="Перейти по URL">
+          <ArrowRight size={16} aria-hidden="true" />
+        </button>
+      </form>
+      {invalid && <p className="canvas-context-menu-label" role="alert">Укажи адрес сайта, например https://example.com.</p>}
       <label className="workspace-tab-search">
         <Search size={16} aria-hidden="true" />
-        <input type="search" value={query} aria-label="Поиск чатов, заметок, таблиц и презентаций" placeholder="Поиск чатов, заметок, таблиц и презентаций"
-          onChange={event => setQuery(event.target.value)} />
+        <input type="search" value={query} aria-label="Поиск по папке" placeholder="Поиск по папке"
+          onChange={event => setQuery(event.target.value)}
+          onKeyDown={event => {
+            if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            if (!term) pick(null);
+            else if (matches.length) pick(matches[0].id);
+          }} />
       </label>
+      {!term && <button className="canvas-context-menu-item workspace-tab-create" type="button" onClick={() => openSite('')}>
+        <Globe size={16} aria-hidden="true" />Открыть сайт
+      </button>}
       {!term && <button className="canvas-context-menu-item workspace-tab-create" type="button" onClick={() => pick(null)}>
         <MessageSquarePlus size={16} aria-hidden="true" />Новый чат
       </button>}
@@ -116,7 +139,7 @@ function TabPicker({ items, pick }) {
 }
 
 function WorkspaceHeader({ pane, prefix, focused, split, dropTarget, onFocus, onSelect, onClose, onCloseMany, onSplit,
-  onMerge, onMove, onDragStart, items, onPick, canReopen, onReopen, onPin, floatingNodeIds, onFloatingPin }) {
+  onMerge, onMove, onDragStart, items, onPick, onOpenSite, canReopen, onReopen, onPin, floatingNodeIds, onFloatingPin }) {
   const tabsRef = useRef(null);
   const addRef = useRef(null);
   const [popup, setPopup] = useState(null);
@@ -233,10 +256,11 @@ function WorkspaceHeader({ pane, prefix, focused, split, dropTarget, onFocus, on
                 aria-selected={selected} aria-controls={tab.kind === 'canvas' || selected ? panelIdFor(prefix, tab.id) : undefined}
                 aria-label={tab.dirty ? tab.title + ', есть изменения' : tab.running ? tab.title + ', Codex отвечает' : undefined}
                 aria-keyshortcuts="Alt+Shift+ArrowLeft Alt+Shift+ArrowRight Shift+F10"
-                tabIndex={selected ? 0 : -1} title={tab.title} draggable={false}
+                tabIndex={selected ? 0 : -1} title={tab.writerLocked ? tab.title + ' · Открыт в Codex' : tab.title} draggable={false}
                 onClick={() => onSelect(pane.id, tab.id)} onKeyDown={event => navigate(event, index, tab)}
                 onPointerDown={event => onDragStart(event, tab, pane.id)}>
-                <Icon size={15} aria-hidden="true" />
+                {tab.writerLocked ? <LockKeyhole size={15} className="writer-lock-icon" aria-label="Чат открыт в Codex" />
+                  : <Icon size={15} aria-hidden="true" />}
                 <span>{tab.title}</span>
                 {tab.running && <LoaderCircle className="workspace-tab-running" size={13} aria-hidden="true" />}
                 {tab.dirty && <i className="workspace-tab-dirty" aria-hidden="true" />}
@@ -268,7 +292,8 @@ function WorkspaceHeader({ pane, prefix, focused, split, dropTarget, onFocus, on
       </button>
       {(pickerOpen || menuTab) && (
         <TabPopup popup={popup} setPopup={setPopup} label={pickerOpen ? 'Новая вкладка' : menuTab.title}>
-          {pickerOpen ? <TabPicker items={items} pick={id => { setPopup(null); onPick(id, pane.id); }} /> : menuActions(menuTab)}
+          {pickerOpen ? <TabPicker items={items} pick={id => { setPopup(null); onPick(id, pane.id); }}
+            openSite={url => { setPopup(null); onOpenSite(url, pane.id); }} /> : menuActions(menuTab)}
         </TabPopup>
       )}
       <div className="workspace-pane-actions">
@@ -305,7 +330,7 @@ function WorkspaceHeader({ pane, prefix, focused, split, dropTarget, onFocus, on
 
 export default function WorkspaceView({ panes, focusedPane, onFocusPane, onSelect, onClose, onSplit, onMerge,
   onMove, canvas, renderDocument, onCloseMany, onReopen, canReopen, onPin, onPick, items = [], ratio = 50, onRatioChange,
-  floatingNodeIds, onFloatingPin }) {
+  floatingNodeIds, onFloatingPin, onOpenSite, onSiteChange }) {
   const prefix = useId();
   const root = useRef(null);
   const dividerDrag = useRef(null);
@@ -460,7 +485,7 @@ export default function WorkspaceView({ panes, focusedPane, onFocusPane, onSelec
       {panes.map(pane => (
         <WorkspaceHeader key={pane.id} pane={pane} prefix={prefix} split={split}
           focused={pane.id === focusedPane} dropTarget={pane.id === dropTarget?.paneId ? dropTarget : null}
-          items={items} onPick={onPick} onCloseMany={onCloseMany} canReopen={canReopen} onReopen={onReopen} onPin={onPin}
+          items={items} onPick={onPick} onOpenSite={onOpenSite} onCloseMany={onCloseMany} canReopen={canReopen} onReopen={onReopen} onPin={onPin}
           floatingNodeIds={floatingNodeIds} onFloatingPin={onFloatingPin}
           onFocus={() => focusPane(pane.id)} onSelect={onSelect} onClose={onClose} onSplit={onSplit}
           onMerge={onMerge} onMove={onMove} onDragStart={startTabDrag} />
@@ -473,9 +498,23 @@ export default function WorkspaceView({ panes, focusedPane, onFocusPane, onSelec
         onPointerDownCapture={() => focusPane(canvasPane?.id)} onFocusCapture={() => focusPane(canvasPane?.id)}>
         {canvas}
       </div>
+      {/* Keep each website's browsing context when switching tabs or moving between panes. */}
+      {panes.flatMap(pane => pane.tabs.filter(tab => tab.kind === 'web').map(tab => {
+        const visible = pane.activeId === tab.id;
+        const focus = () => focusPane(pane.id);
+        return (
+          <div className="workspace-pane workspace-document" key={tab.id} hidden={!visible} role="tabpanel"
+            id={panelIdFor(prefix, tab.id)} aria-labelledby={tabIdFor(prefix, tab.id)}
+            data-workspace-pane={pane.id} style={{ gridColumn: columnFor(pane.id) }}
+            onPointerDownCapture={focus} onFocusCapture={focus}>
+            <WebTab tab={tab} visible={visible} focused={visible && pane.id === focusedPane}
+              onFocus={focus} onOpen={url => onOpenSite(url, pane.id)} onChange={value => onSiteChange(tab.id, value)} />
+          </div>
+        );
+      }))}
       {panes.map(pane => {
         const active = pane.tabs.find(tab => tab.id === pane.activeId);
-        if (active?.kind === 'canvas') return null;
+        if (active?.kind === 'canvas' || active?.kind === 'web') return null;
         const focus = () => focusPane(pane.id);
         return (
           <div className="workspace-pane workspace-document" key={active?.id ?? pane.id}

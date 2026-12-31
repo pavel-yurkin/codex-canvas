@@ -3,7 +3,7 @@ import { BookOpen, Image, MessageSquare, Sparkles } from 'lucide-react';
 import { api } from './board.js';
 import BoardMarkdown, { MarkdownImageRevision } from './BoardMarkdown.jsx';
 import ChatImage, { canvasImagePath, chatImageUrl } from './ChatImage.jsx';
-import { chatPreviewText } from './chat-markup.js';
+import { chatPreviewText, stripChatControls } from './chat-markup.js';
 import { readViewState, trackPosition } from './view-state.js';
 import RunActivity from './RunActivity.jsx';
 
@@ -27,18 +27,16 @@ export function ChatPreview({ node, run, example }) {
   const answer = run?.questions?.length || run?.approvals?.length ? 'Открой чат, чтобы продолжить.'
     : run?.text || run?.status || example?.answer || (last?.role === 'assistant' ? last.text : '');
   return <div className="chat-preview">
-    <Exchange question={question} answer={chatPreviewText(answer)} example={Boolean(example)} />
+    <Exchange question={question} answer={chatPreviewText(answer, { streaming: Boolean(run?.text) })} example={Boolean(example)} />
   </div>;
 }
 
 // Keep the worked example outside the live log, which follows new messages to the bottom.
-export function ExampleDialogue({ example, sources = [], compact = false }) {
-  const exchange = <Exchange question={example.question} answer={example.answer} example />;
-  if (compact) return <div className="example-preview">{exchange}</div>;
+export function ExampleDialogue({ example, sources = [] }) {
   return (
     <section className="chat-log example-dialogue nodrag nopan nowheel" aria-label="Учебный пример диалога">
       <header><BookOpen size={14} aria-hidden="true" />Учебный пример до первого сообщения</header>
-      {exchange}
+      <Exchange question={example.question} answer={example.answer} example />
       {sources.filter(source => source.kind === 'image').map(source => (
         <ChatImage key={source.id} src={canvasImagePath('nodes', source.id)} alt={source.title} />
       ))}
@@ -47,22 +45,28 @@ export function ExampleDialogue({ example, sources = [], compact = false }) {
   );
 }
 
-const Message = memo(function Message({ role, text, images, chatId, streaming, openNote }) {
+const Message = memo(function Message({ role, text, images, chatId, streaming, openNote, workspace, pinned }) {
   const assistant = role === 'assistant';
+  const source = assistant ? stripChatControls(text, streaming) : text;
+  if (source !== text && !source.trim() && !images?.length) return null;
+  const attachments = images?.map(image => <ChatImage key={image.path} src={chatImageUrl(chatId, image.path, workspace)} alt={image.name} />);
   return (
     <div className={`message ${assistant ? 'assistant' : 'user'}`}>
-      <p className="message-author">{assistant && <Sparkles size={13} />}{assistant ? 'Codex' : 'Ты'}</p>
+      <p className="message-author">{assistant && !pinned && <Sparkles size={13} />}{assistant ? 'Codex' : 'Ты'}</p>
       <div className="message-body">
-        {text && <BoardMarkdown onOpenNote={openNote && (value => openNote(chatId, value))} chatId={chatId} chatRole={role} streaming={streaming}>{text}</BoardMarkdown>}
-        {images?.length > 0 && (
-          <div className="chat-images">
-            {images.map(image => <ChatImage key={image.path} src={chatImageUrl(chatId, image.path)} alt={image.name} />)}
-          </div>
-        )}
+        {source && <BoardMarkdown onOpenNote={openNote && (value => openNote(chatId, value))} chatId={chatId} chatRole={role}
+          streaming={streaming} workspace={workspace}>{source}</BoardMarkdown>}
+        {attachments?.length > 0 && (pinned ? attachments : <div className="chat-images">{attachments}</div>)}
       </div>
     </div>
   );
 });
+
+export function PinnedChatHistory({ node, workspace }) {
+  return <div className="pinned-chat-history">
+    {node.messages.slice(-20).map((message, index) => <Message key={index} chatId={node.id} workspace={workspace} pinned {...message} />)}
+  </div>;
+}
 
 export default memo(function ChatTranscript({ node, run, activity, scrollPositions, openNote }) {
   const scroll = useRef(null);

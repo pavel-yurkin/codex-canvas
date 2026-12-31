@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm';
 import ChatFormula from './ChatFormula.jsx';
 import ChatVisualization from './ChatVisualization.jsx';
 import ChatImage, { canvasImagePath, canvasImageUrl } from './ChatImage.jsx';
-import { remarkChatMarkup } from './chat-markup.js';
+import { remarkChatMarkup, remarkHighlights } from './chat-markup.js';
 import { chatReference, isBoardLink } from './connections.js';
 import { parseWikiLink } from './note-links.js';
 
@@ -90,6 +90,8 @@ export default function BoardMarkdown({ children, chatId, chatRole, streaming, m
   if (onOpenNote) plugins.push(remarkWikiLinks);
   if (chatRole && /[\\$<\uE200]/u.test(children)) {
     plugins.push([remarkChatMarkup, { source: children, assistant: chatRole === 'assistant', chatId, streaming }]);
+  } else if (/<mark\s*>/iu.test(children)) {
+    plugins.push(remarkHighlights);
   }
   return (
     <Markdown remarkPlugins={plugins} urlTransform={(url, key) => {

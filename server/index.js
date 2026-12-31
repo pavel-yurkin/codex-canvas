@@ -11,6 +11,7 @@ import {
   canvasImportAllowance, isProjectSegment, maxMarkdownBytes, parseCanvasImport, parsePresentationImport, readCanvasMarkdown, vaultMarkdownPrefix,
 } from './canvas-items.js'
 import { createCodexBridge, modelSpeedTier, summaryFormatVersion } from './codex.js'
+import { lockedChatIds } from './writer-locks.js'
 import { collectLinkedContext } from './chat-context.js'
 import { validateChatModel } from './chat-options.js'
 import { chatTitleInput, cleanGeneratedTitle, fallbackChatTitle, needsChatTitle } from './chat-title.js'
@@ -39,6 +40,7 @@ const codex = createCodexBridge()
 const presentations = createPresentationRenderer()
 const hydratingChats = new WeakMap()
 const catalogWrites = new WeakMap()
+const activeChatTurns = new WeakMap()
 const codexHome = resolve(process.env.CODEX_HOME ?? resolve(homedir(), '.codex'))
 const generatedCache = createGeneratedImageCache(codex)
 const openFinder = promisify(execFile)
@@ -189,15 +191,24 @@ async function applyAutomaticChatTitle(board, node, { threadId, threadName, fold
   return updated
 }
 
+function chatUploads(text, images) {
+  if (typeof text !== 'string') {
+    throw new HttpError(400, 'Сообщение должно содержать текст.')
+  }
+  if (Buffer.byteLength(text) > maxBodySize) throw new HttpError(413, 'Сообщение слишком большое.')
+  const uploads = parseImageUploads(images)
+  if (!text.trim() && !uploads.length) {
+    throw new HttpError(400, 'Напиши сообщение для Codex или прикрепи изображение.')
+  }
+  return uploads
+}
+
 async function sendChat(req, res, id, workspace) {
   const { board, running, id: workspaceId } = workspace
   const { text = '', images = [], model, effort, serviceTier, approvalPolicy = 'never', mode = 'default' } = await readJson(
     req, maxBodySize + imageRequestAllowance,
   )
-  if (typeof text !== 'string') {
-    throw new HttpError(400, 'Сообщение должно содержать текст.')
-  }
-  if (Buffer.byteLength(text) > maxBodySize) throw new HttpError(413, 'Сообщение слишком большое.')
+  const uploads = chatUploads(text, images)
   validateChatModel(model, effort)
   if (serviceTier !== undefined && !['default', 'fast', 'ultrafast'].includes(serviceTier)) {
     throw new HttpError(400, 'Некорректный режим ускорения Codex.')
@@ -208,16 +219,30 @@ async function sendChat(req, res, id, workspace) {
   if (!['default', 'plan'].includes(mode)) {
     throw new HttpError(400, 'Некорректный режим работы Codex.')
   }
-  const uploads = parseImageUploads(images)
-  if (!text.trim() && !uploads.length) {
-    throw new HttpError(400, 'Напиши сообщение для Codex или прикрепи изображение.')
-  }
   const chat = getChat(board, id)
   requireIdleChat(running, id)
   const publish = event => {
     if (!res.destroyed && !res.writableEnded) {
       res.write(`${JSON.stringify(event)}\n`)
     }
+  }
+  let turns = activeChatTurns.get(board)
+  if (!turns) {
+    turns = new Map()
+    activeChatTurns.set(board, turns)
+  }
+  const turn = { publish, turnId: null, inputIndex: 0 }
+  turns.set(id, turn)
+  function closeSteering() {
+    if (!turn.turnId) return
+    turn.turnId = null
+    publish({ type: 'turn', turnId: null })
+  }
+  async function finishSteering() {
+    closeSteering()
+    // The RPC can be accepted before completion while its response reaches us
+    // afterwards. Keep the final conversation snapshot ordered on this stream.
+    await turn.pending?.catch(() => {})
   }
 
   let attachments = []
@@ -241,9 +266,9 @@ async function sendChat(req, res, id, workspace) {
     }
     const hydrated = await hydrateProjectChat(workspace, id)
     const folder = board.getChatFolder(id)
-    const context = await collectLinkedContext(board, id, folder, uploads, async node => {
+    const getContext = previous => collectLinkedContext(board, id, folder, uploads, async node => {
       return codex.readThreadMessages(await readBoardThread(workspace, node))
-    })
+    }, previous)
     if (uploads.length) {
       attachments = await saveImageUploads(uploads, board.getChatImageFolder(id), board.getChatTranscriptFolder(id))
     }
@@ -255,18 +280,18 @@ async function sendChat(req, res, id, workspace) {
       'Cache-Control': 'no-store',
       'X-Accel-Buffering': 'no',
     })
-    const { text: answer, threadName } = await codex.run({
+    const { text: answer, threadName, sourceTitles } = await codex.run({
       threadId,
       folder,
       title: automatic ? undefined : hydrated.title,
       prompt: text,
-      context: context.text,
+      getContext,
       model: turnModel,
       effort,
       serviceTierForTurn,
       approvalPolicy,
       mode,
-      images: [...attachments.map(({ file }) => file), ...context.images],
+      images: attachments.map(({ file }) => file),
       onThread: value => {
         threadId = value
         const linked = board.update(id, { threadId })
@@ -277,24 +302,32 @@ async function sendChat(req, res, id, workspace) {
         accepted = true
         submitted = board.appendMessage(id, { ...message, turnId })
         publish({ type: 'node', node: submitted })
+        if (typeof turnId === 'string' && turnId) {
+          turn.turnId = turnId
+          turn.threadId = threadId
+          publish({ type: 'turn', turnId })
+        }
       },
+      onTurnEnded: closeSteering,
       onText: text => publish({ type: 'delta', text }),
       onStatus: text => publish({ type: 'status', text }),
       onActivity: activity => publish({ type: 'activity', activity }),
       onApproval: approval => publish({ type: 'approval', approval }),
       onQuestion: question => publish({ type: 'question', question }),
     })
+    await finishSteering()
     let updated = answer?.trim()
       ? board.appendMessage(id, { role: 'assistant', text: answer })
       : getNode(board, id)
     if (automatic && needsChatTitle(updated) && threadId) {
       const first = submitted.messages.find(entry => entry.role === 'user')
-      const input = chatTitleInput(first.text, context.sourceTitles, Boolean(first.images?.length))
+      const input = chatTitleInput(first.text, sourceTitles, Boolean(first.images?.length))
       publish({ type: 'status', text: 'Подбираем название чата…' })
       updated = await applyAutomaticChatTitle(board, updated, { threadId, threadName, folder, context: input })
     }
     publish({ type: 'done', node: updated })
   } catch (error) {
+    await finishSteering()
     if (!res.headersSent) {
       throw error
     }
@@ -306,10 +339,58 @@ async function sendChat(req, res, id, workspace) {
   } finally {
     if (!accepted) await removeImageUploads(attachments)
     if (threadId) generatedCache.delete(workspaceId, threadId)
+    turns.delete(id)
     running.delete(id)
     if (res.headersSent && !res.destroyed) {
       res.end()
     }
+  }
+}
+
+async function steerChat(req, res, id, workspace) {
+  const { board, running } = workspace
+  const { turnId, text = '', images = [] } = await readJson(req, maxBodySize + imageRequestAllowance)
+  if (typeof turnId !== 'string' || !turnId.trim() || turnId.length > 128 || /[\x00-\x1f\x7f]/u.test(turnId)) {
+    throw new HttpError(400, 'Укажи идентификатор текущего ответа Codex.')
+  }
+  const uploads = chatUploads(text, images)
+  const chat = getChat(board, id)
+  const turn = activeChatTurns.get(board)?.get(id)
+  const ended = () => new HttpError(409, 'Этот ответ Codex больше не принимает уточнения.')
+  if (chat.archived || !running.has(id) || !turn || turn.turnId !== turnId || turn.threadId !== chat.threadId) throw ended()
+  if (turn.pending) throw new HttpError(409, 'Дождись отправки предыдущего уточнения.')
+
+  async function submit() {
+    let attachments = []
+    let accepted = false
+    try {
+      if (uploads.length) {
+        attachments = await saveImageUploads(uploads, board.getChatImageFolder(id), board.getChatTranscriptFolder(id))
+      }
+      if (turn.turnId !== turnId) throw ended()
+      accepted = await codex.steer({ threadId: chat.threadId, turnId, prompt: text, images: attachments.map(({ file }) => file) })
+      if (!accepted) throw ended()
+      const inputIndex = ++turn.inputIndex
+      try {
+        const node = board.appendMessage(id, { role: 'user', text, turnId, inputIndex, images: attachments.map(({ image }) => image) })
+        turn.publish({ type: 'node', node })
+      } catch (error) {
+        // Codex already accepted this input and may still need the attached
+        // files. A local layout error must not prompt the user to send it twice.
+        console.error('Не удалось сохранить уточнение в канвасе:', error.message)
+        turn.publish({ type: 'status', text: 'Codex принял уточнение. Локальная история пока недоступна.' })
+      }
+    } finally {
+      if (!accepted && attachments.length) await removeImageUploads(attachments)
+    }
+  }
+
+  turn.pending = submit()
+  try {
+    await turn.pending
+    sendJson(res, 200, { turnId })
+  } finally {
+    turn.pending = null
   }
 }
 
@@ -479,7 +560,35 @@ async function openLocalPath(path, select = false) {
   }
 }
 
-async function reveal(req, res, { board, root: boardRoot }) {
+async function openCodexThread({ id, threadId }, running) {
+  if (!threadId) throw new HttpError(409, 'У чата пока нет связанной сессии Codex.')
+  if (typeof threadId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(threadId) || threadId.toLowerCase() === 'new') {
+    throw new HttpError(409, 'У чата недействительный идентификатор Codex.')
+  }
+  if (!windows && process.platform !== 'darwin') {
+    throw new HttpError(501, 'Открытие приложения Codex доступно на Windows и macOS.')
+  }
+  const uri = 'codex://threads/' + threadId
+  async function open() {
+    try {
+      await (windows ? openWindowsCodexThread(uri) : openLocalPath(uri))
+    } catch {
+      throw new HttpError(500, 'Не удалось открыть чат в приложении Codex.')
+    }
+    return { opened: 'codex' }
+  }
+  if (!windows) return open()
+
+  requireIdleChat(running, id)
+  running.add(id)
+  try {
+    return await codex.handoffThread(threadId, open)
+  } finally {
+    running.delete(id)
+  }
+}
+
+async function reveal(req, res, { board, root: boardRoot, running }) {
   const { id, artifact } = await readJson(req)
   if (!windows && process.platform !== 'darwin') {
     throw new HttpError(501, 'Открытие папки доступно на Windows и macOS.')
@@ -503,19 +612,7 @@ async function reveal(req, res, { board, root: boardRoot }) {
       await openLocalPath(folder)
       return sendJson(res, 200, { path: folder })
     }
-    if (node.threadId) {
-      const uri = 'codex://threads/' + encodeURIComponent(node.threadId)
-      if (windows) {
-        try {
-          await openWindowsCodexThread(uri)
-        } catch {
-          throw new HttpError(500, 'Не удалось открыть чат в приложении Codex.')
-        }
-      } else {
-        await openLocalPath(uri)
-      }
-      return sendJson(res, 200, { opened: 'codex' })
-    }
+    if (node.threadId) return sendJson(res, 200, await openCodexThread(node, running))
   }
   throw new HttpError(404, 'Папка элемента не найдена.')
 }
@@ -713,7 +810,7 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
   const [, deckId, page] = path.match(/^\/api\/presentations\/([\w-]+)(?:\/(\d+))?$/) ?? []
   const [, markdownId] = path.match(/^\/api\/markdown\/([\w-]+)$/) ?? []
   const [, itemId, itemAction] = path.match(/^\/api\/nodes\/([\w-]+)\/(markdown|image|file|link|link-preview|link-image)$/) ?? []
-  const [, chatId, chatAction] = path.match(/^\/api\/chat\/([\w-]+)\/(send|stop|approval|questions|convert|export|fork|artifact|activity|history|image|generated-images|generated-image|visualization)$/) ?? []
+  const [, chatId, chatAction] = path.match(/^\/api\/chat\/([\w-]+)\/(send|steer|stop|approval|questions|convert|export|fork|open-codex|artifact|activity|history|image|generated-images|generated-image|visualization)$/) ?? []
 
   if (method === 'GET' && path === '/api/board') {
     const current = board.syncFolder({ excludedRoots: workspaces.privateRoots(boardRoot) })
@@ -730,6 +827,10 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
     })
   } else if (method === 'GET' && path === '/api/markdown/links') {
     sendJson(res, 200, await collectMarkdownLinks(board, workspaces.privateRoots(boardRoot)))
+  } else if (path === '/api/project/writer-locks' && method === 'GET') {
+    // Only check threads already linked to this workspace. The probe never starts the CLI.
+    const locked = windows ? await lockedChatIds(board.chatThreads(), codexHome, codex.ownsWriter) : null
+    sendJson(res, 200, { locked })
   } else if (path === '/api/project/chats' && method === 'GET') {
     const excluded = workspaces.privateRoots(boardRoot)
     const chats = new Map()
@@ -858,6 +959,12 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
     sendJson(res, 200, board.setEdges(edges, { compact: compact === true }))
   } else if (method === 'POST' && chatAction === 'send') {
     await sendChat(req, res, chatId, workspace)
+  } else if (method === 'POST' && chatAction === 'steer') {
+    await steerChat(req, res, chatId, workspace)
+  } else if (method === 'POST' && chatAction === 'open-codex') {
+    const body = await readJson(req)
+    if (Object.keys(body).length || searchParams.size) throw new HttpError(400, 'Запрос не принимает параметры.')
+    sendJson(res, 200, await openCodexThread(getChat(board, chatId), running))
   } else if (method === 'POST' && chatAction === 'fork') {
     await forkChat(req, res, chatId, workspace)
   } else if (method === 'POST' && chatAction === 'history') {

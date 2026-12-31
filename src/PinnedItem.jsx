@@ -1,6 +1,7 @@
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Layers, LocateFixed, Pin, PinOff, RefreshCw, X } from 'lucide-react';
-import ChatImage, { chatImageUrl } from './ChatImage.jsx';
+import ChatImage from './ChatImage.jsx';
+import WebLinkPreview, { webLinkPresentation } from './WebLinkPreview.jsx';
 import { isPresentation } from './presentations.js';
 import { isSpreadsheet } from './spreadsheets.js';
 import { independentWorkspaceWindow, workspaceAPIPath, workspaceNavigationURL } from './workspace-api.js';
@@ -10,6 +11,7 @@ const storageKey = 'orbiwise-floating-pin';
 const PinnedItemContext = createContext(null);
 const pendingLegacyBoards = new Map();
 const BoardMarkdown = lazy(() => import('./BoardMarkdown.jsx'));
+const PinnedChatHistory = lazy(() => import('./ChatTranscript.jsx').then(module => ({ default: module.PinnedChatHistory })));
 const PinnedDocumentPreview = lazy(() => import('./PinnedDocumentPreview.jsx'));
 export const pinItemLabel = 'Закрепить поверх Orbiwise';
 export const unpinItemLabel = 'Открепить панель';
@@ -260,7 +262,7 @@ function PinnedPanel({ pin, workspaceTitle, placement, layer, active, onActivate
         if (!signal.aborted) {
           setPreview({ node, content });
           setError('');
-          onTitle(key, node.title);
+          onTitle(key, node.kind === 'link' ? webLinkPresentation(node, content).title : node.title);
         }
       } catch (failure) {
         if (!signal.aborted) setError(failure.message);
@@ -292,7 +294,8 @@ function PinnedPanel({ pin, workspaceTitle, placement, layer, active, onActivate
     if (position) onPosition(position);
   }
 
-  const title = preview?.node.title || pin.title || 'Закреплённая карточка';
+  const title = preview?.node.kind === 'link' ? webLinkPresentation(preview.node, preview.content).title
+    : preview?.node.title || pin.title || 'Закреплённая карточка';
   return <section ref={panel} id={'pinned-panel-' + key} className="pinned-panel" aria-label="Закреплённая карточка"
     style={{ ...shownAt, zIndex: layer, '--pin-top': `${shownAt.top}px` }} onPointerDownCapture={onActivate} onFocusCapture={onActivate}>
     <header className="pinned-panel-header">
@@ -324,13 +327,16 @@ function PinnedContent({ node, content, workspace, resource, request, revision }
   if (isSpreadsheet(node) || isPresentation(node)) return <PinnedDocumentPreview {...{ node, resource, request, revision }} />;
   const nodePath = '/nodes/' + encodeURIComponent(node.id);
   if (node.kind === 'image') return <ChatImage src={resource(nodePath + '/image')} alt={node.title} />;
-  if (node.kind === 'link') return <>
-    {content?.hasImage && <ChatImage src={resource(nodePath + '/link-image')} alt={content.title || node.title} linked={false} />}
-    {content?.description && <p>{content.description}</p>}
-    <a className="pinned-panel-link" href={node.url} target="_blank" rel="noopener noreferrer">
-      {content?.title || node.url}<ArrowUpRight size={14} aria-hidden="true" />
-    </a>
-  </>;
+  if (node.kind === 'link') {
+    const summary = webLinkPresentation(node, content);
+    return <>
+      <WebLinkPreview key={node.url} node={node} summary={summary} metadata={content}
+        imageUrl={content?.hasImage ? resource(nodePath + '/link-image') : null} />
+      <a className="pinned-panel-link" href={node.url} target="_blank" rel="noopener noreferrer">
+        Открыть ссылку<ArrowUpRight size={14} aria-hidden="true" />
+      </a>
+    </>;
+  }
   if (typeof content?.markdown === 'string') {
     const source = node.kind === 'chat' ? { chatId: node.id } : { markdownId: node.id };
     return <div className="message-body">
@@ -338,16 +344,7 @@ function PinnedContent({ node, content, workspace, resource, request, revision }
         : <p>Пустая заметка.</p>}
     </div>;
   }
-  if (node.kind === 'chat' && !node.archived && node.messages?.length) return <div className="pinned-chat-history">
-    {node.messages.slice(-20).map((message, index) => <div className={`message ${message.role === 'assistant' ? 'assistant' : 'user'}`} key={index}>
-      <p className="message-author">{message.role === 'assistant' ? 'Codex' : 'Ты'}</p>
-      <div className="message-body">
-        {message.text && <BoardMarkdown workspace={workspace} chatId={node.id} chatRole={message.role}>{message.text}</BoardMarkdown>}
-        {message.images?.map(image => <ChatImage key={image.path}
-          src={chatImageUrl(node.id, image.path, workspace)} alt={image.name} />)}
-      </div>
-    </div>)}
-  </div>;
+  if (node.kind === 'chat' && !node.archived && node.messages?.length) return <PinnedChatHistory node={node} workspace={workspace} />;
   if (node.kind === 'sticky' && node.text) return <p className="pinned-sticky-text">{node.text}</p>;
   return <p>{node.path || node.exampleDialogue?.answer || (node.kind === 'chat' ? 'Сообщений пока нет.' : node.title)}</p>;
 }
