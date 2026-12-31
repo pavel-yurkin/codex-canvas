@@ -3,6 +3,7 @@ import '@fontsource-variable/inter';
 import '@xyflow/react/dist/style.css';
 import './styles.css';
 import WorkspaceStart from './WorkspaceStart.jsx';
+import { PinnedItemProvider } from './PinnedItem.jsx';
 import { readAppearance } from './appearance.js';
 import './themes.css';
 import { lastWorkspace, rememberWorkspace, workspaceCatalog, workspaceId, workspacePageURL } from './workspace-api.js';
@@ -12,9 +13,13 @@ import { api } from './board.js';
 document.documentElement.dataset.theme = readAppearance().theme.id;
 const root = createRoot(document.getElementById('root'));
 
+function render(content, workspaces) {
+  root.render(<PinnedItemProvider workspaces={workspaces}>{content}</PinnedItemProvider>);
+}
+
 async function start() {
   let workspaces;
-  root.render(<div className="workspace-loading" role="status">{workspaceId ? 'Открываем папку…' : 'Загружаем папки…'}</div>);
+  render(<div className="workspace-loading" role="status">{workspaceId ? 'Открываем папку…' : 'Загружаем папки…'}</div>);
   try {
     ({ workspaces } = await workspaceCatalog());
     if (workspaceId) {
@@ -30,14 +35,14 @@ async function start() {
       rememberWorkspace(workspaceId);
       // Restoring consumes the saved drafts, so wait for the folder to open.
       const savedWorkspace = await restoreWorkspaceSession(workspaceId).catch(() => undefined);
-      root.render(<App initialBoard={board} initialWorkspaces={workspaces} savedWorkspace={savedWorkspace} />);
+      render(<App initialBoard={board} initialWorkspaces={workspaces} savedWorkspace={savedWorkspace} />, workspaces);
       return;
     }
   } catch (error) {
-    root.render(<WorkspaceStart workspaces={workspaces} error={error.message} />);
+    render(<WorkspaceStart workspaces={workspaces} error={error.message} />, workspaces);
     return;
   }
-  root.render(<WorkspaceStart workspaces={workspaces} />);
+  render(<WorkspaceStart workspaces={workspaces} />, workspaces);
 }
 
 start();

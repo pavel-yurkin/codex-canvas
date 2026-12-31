@@ -197,6 +197,29 @@ try {
   await selected.waitFor({ state: 'detached' })
   assert.equal(openedFolders.length, 0)
 
+  const tool = page.getByRole('navigation', { name: 'Инструменты канваса' })
+    .getByRole('button', { name: 'Папка', exact: true })
+  assert.equal(await tool.getAttribute('aria-keyshortcuts'), '6')
+  await page.keyboard.press('Digit6')
+  assert.equal(await tool.getAttribute('aria-pressed'), 'true')
+  await page.keyboard.press('Escape')
+  assert.equal(await tool.getAttribute('aria-pressed'), 'false')
+  await page.keyboard.press('Digit6')
+  const canvasPoint = { x: 1000, y: 590 }
+  const viewport = await page.locator('.react-flow__viewport').boundingBox()
+  assert.ok(viewport)
+  await page.mouse.click(canvasPoint.x, canvasPoint.y)
+  const placement = page.getByRole('dialog', { name: 'Новая папка' })
+  await placement.getByLabel('Название').fill('Архив с клавиатуры')
+  await page.keyboard.press('Enter')
+  await page.locator('.frame-heading').getByText('Архив с клавиатуры', { exact: true }).waitFor()
+  assert.equal(await tool.getAttribute('aria-pressed'), 'false')
+  const placed = board.get().nodes.find(item => item.title === 'Архив с клавиатуры')
+  assert.equal(placed?.kind, 'frame')
+  const x = canvasPoint.x - viewport.x
+  const y = canvasPoint.y - viewport.y
+  assert.ok(x >= placed.x && x <= placed.x + placed.width && y >= placed.y && y <= placed.y + placed.height)
+
   await page.setViewportSize({ width: 650, height: 750 })
   await page.reload()
   await node(nested).waitFor()

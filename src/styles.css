@@ -117,13 +117,14 @@ h1, h2, h3, p { margin: 0; }
 .board-flow .react-flow__node-frame .frame-heading,
 .board-flow .react-flow__node-frame .react-flow__handle,
 .board-flow .react-flow__node-frame .react-flow__resize-control { pointer-events: auto; }
+.mode-pin:not(.canvas-panning) :is(.react-flow__pane, .react-flow__node, .frame-heading, .media-node-heading, .chat-card-heading) { cursor: crosshair; }
 /* Measured React Flow nodes set their own visibility. Hide their whole layer. */
 .mode-graph .board-flow { visibility: hidden; opacity: 0; }
 .board-flow .react-flow__edge.selected .react-flow__edge-path { filter: drop-shadow(0 0 3px var(--accent-glow)); }
 
 .tool-dock {
   grid-area: tools; justify-self: center; display: grid; width: 622px; max-width: 100%;
-  grid-template-columns: repeat(11, minmax(0, 1fr));
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 2px; background: var(--panel); border: 1px solid var(--line-strong); box-shadow: var(--shadow-lg);
   border-radius: 14px; padding: 5px;
 }
@@ -505,7 +506,6 @@ kbd { padding: 2px 4px; color: var(--muted); background: var(--raised); border-r
 }
 @container canvas (max-width: 618px) {
   .tool-dock { width: 414px; grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .tool-dock button:last-child { grid-column: span 2; }
 }
 @container canvas (max-width: 420px) {
   .tool-dock { gap: 2px; padding: 4px; }

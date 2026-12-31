@@ -2,21 +2,21 @@ import { useState } from 'react';
 import { ImageOff } from 'lucide-react';
 import { workspaceAPIPath } from './workspace-api.js';
 
-export function canvasImagePath(collection, id) {
-  return workspaceAPIPath('/' + collection + '/' + encodeURIComponent(id) + '/image');
+export function canvasImagePath(collection, id, workspace) {
+  return workspaceAPIPath('/' + collection + '/' + encodeURIComponent(id) + '/image', workspace);
 }
 
-export function canvasImageUrl(collection, id, reference) {
+export function canvasImageUrl(collection, id, reference, workspace) {
   if (!reference) return '';
   if (/^https?:\/\//i.test(reference)) return reference;
   if (!id || reference.startsWith('//')) return '';
   const scheme = reference.match(/^([a-z][a-z\d+.-]*):/i)?.[1]?.toLowerCase();
   if (scheme && scheme !== 'file' && scheme !== 'sandbox') return '';
-  return canvasImagePath(collection, id) + '?' + new URLSearchParams({ path: reference });
+  return canvasImagePath(collection, id, workspace) + '?' + new URLSearchParams({ path: reference });
 }
 
-export function chatImageUrl(chatId, reference) {
-  return canvasImageUrl('chat', chatId, reference);
+export function chatImageUrl(chatId, reference, workspace) {
+  return canvasImageUrl('chat', chatId, reference, workspace);
 }
 
 export default function ChatImage({ src, alt = 'Изображение', linked = true }) {

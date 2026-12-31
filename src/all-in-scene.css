@@ -1,0 +1,46 @@
+.allin-corner {
+  top: 0;
+  left: 0;
+  width: min(32%, 40vh, 360px);
+  opacity: .46;
+  mask-image: linear-gradient(135deg, black 27%, transparent 52%);
+}
+.allin-ace {
+  transform-origin: 240px 338px;
+  animation: allin-deal 9s ease-in-out infinite;
+}
+.allin-spade { --deal-angle: -31deg; }
+.allin-diamond { --deal-angle: 0deg; animation-delay: -.14s; }
+.allin-heart { --deal-angle: 31deg; animation-delay: -.28s; }
+@keyframes allin-deal {
+  0%, 62%, 100% { transform: rotate(var(--deal-angle)); }
+  30% { transform: translateY(-7px) rotate(var(--deal-angle)); }
+  78% { transform: translateY(17px) rotate(6deg); }
+  92% { transform: rotate(calc(var(--deal-angle) * 1.08)); }
+}
+.allin-gleam { animation: allin-gleam 9s ease-in-out infinite; }
+@keyframes allin-gleam {
+  0%, 16% { transform: translateX(0); }
+  37%, 100% { transform: translateX(400px); }
+}
+.allin-float { animation: allin-float 3.8s ease-in-out infinite alternate; }
+@keyframes allin-float {
+  from { transform: translateY(6px) scaleY(.66); }
+  to { transform: translateY(-16px) scaleY(.88); }
+}
+.allin-flip { animation: allin-flip 5s ease-in-out infinite; }
+.allin-late { animation-delay: -1.7s; }
+@keyframes allin-flip {
+  0%, 100% { transform: translateY(3px) scaleY(.72); }
+  40% { transform: translateY(-19px) scaleY(.94); }
+  60% { transform: translateY(-18px) scaleY(.13); }
+  82% { transform: translateY(9px) scaleY(.9); }
+}
+.allin-spin { animation: allin-spin 17s linear infinite; }
+.allin-flip .allin-spin { animation-direction: reverse; animation-duration: 11s; }
+@keyframes allin-spin { to { transform: rotate(360deg); } }
+.allin-glint { animation: allin-glint 3.8s ease-in-out infinite; }
+@keyframes allin-glint {
+  0%, 100% { opacity: .42; transform: scale(.58); }
+  36% { opacity: 1; transform: scale(1); }
+}

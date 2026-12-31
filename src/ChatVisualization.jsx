@@ -4,7 +4,7 @@ import { ChartNoAxesCombined, Expand, X } from 'lucide-react';
 import { workspaceAPIPath } from './workspace-api.js';
 import './chat-visualization.css';
 
-export default function ChatVisualization({ chatId, path, streaming }) {
+export default function ChatVisualization({ chatId, path, streaming, workspace }) {
   const dialog = useRef(null);
   const [opened, setOpened] = useState(null);
   const visible = path && opened === path;
@@ -15,7 +15,7 @@ export default function ChatVisualization({ chatId, path, streaming }) {
   if (streaming) return <span>Визуализация будет доступна после ответа.</span>;
   if (!path) return <span>Визуализация недоступна</span>;
   const name = path.split(/[\\/]/u).pop();
-  const url = workspaceAPIPath('/chat/' + encodeURIComponent(chatId) + '/visualization?' + new URLSearchParams({ path }));
+  const url = workspaceAPIPath('/chat/' + encodeURIComponent(chatId) + '/visualization?' + new URLSearchParams({ path }), workspace);
   return (
     <>
       <button type="button" className="chat-visualization" aria-haspopup="dialog"

@@ -1,6 +1,9 @@
 export const themes = [
   { id: 'taiga', name: 'Тайга' },
   { id: 'black', name: 'Оникс' },
+  { id: 'oni', name: 'Аниме · Они', animated: true },
+  { id: 'phantom', name: 'Фантом', animated: true },
+  { id: 'allin', name: 'Ва-банк', animated: true },
   { id: 'venom', name: 'Яд' },
   { id: 'bite', name: 'Укус', animated: true },
   { id: 'censor', name: 'Цензура' },

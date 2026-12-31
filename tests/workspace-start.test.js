@@ -48,6 +48,7 @@ test('scoped health checks verify the directory without creating its board', asy
   await request('workspaces/default/health', undefined, 404)
   await request('workspaces/missing/health', undefined, 404)
   assert.deepEqual(await request(`workspaces/${id}/health`), { app: 'orbiwise', root: await realpath(folder) })
+  assert.deepEqual(await request(`workspaces/${id}/nodes/missing`, undefined, 404), { message: 'Карточка не найдена.' })
   assert.deepEqual(await readdir(folder), [marker])
   assert.deepEqual((await request(`workspaces/${id}/board`)).nodes, [])
   assert.deepEqual((await readdir(folder)).sort(), [marker, stateFileName])
@@ -73,6 +74,30 @@ test('health and folder selection do not initialize the legacy board', async t =
   assert.deepEqual((await readdir(temp)).sort(), ['Project', 'boards'])
   assert.deepEqual(await request('board'), { root, nodes: [], edges: [] })
   assert.deepEqual(await readdir(vault), [stateFileName])
+})
+
+test('reading a canvas node uses its own board and does not initialize or sync layouts', async t => {
+  const paths = await fixture(t)
+  const request = await start(t, paths)
+  await request('nodes/missing', undefined, 404)
+  assert.deepEqual(await readdir(paths.temp), [])
+
+  const legacyNode = await request('nodes', { kind: 'chat', title: 'Legacy chat' })
+  assert.deepEqual(await request(`nodes/${legacyNode.id}`), legacyNode)
+
+  const project = join(paths.temp, 'Project')
+  await mkdir(project)
+  const { workspace } = await request('workspaces', { path: project })
+  const nodesPath = `workspaces/${workspace.id}/nodes`
+  const projectNode = await request(nodesPath, { kind: 'chat', title: 'Project chat' })
+  const layout = join(project, stateFileName)
+  const saved = await readFile(layout, 'utf8')
+  await writeFile(join(project, 'New file.md'), '# External file\n')
+
+  assert.deepEqual(await request(`${nodesPath}/${projectNode.id}`), projectNode)
+  assert.deepEqual(await request(`${nodesPath}/${legacyNode.id}`, undefined, 404), { message: 'Карточка не найдена.' })
+  await request(`nodes/${projectNode.id}`, undefined, 404)
+  assert.equal(await readFile(layout, 'utf8'), saved)
 })
 
 test('only an explicitly opened folder gets a layout, preserving legacy links and IDs', async t => {

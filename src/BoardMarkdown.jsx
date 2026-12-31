@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useMemo } from 'react';
 import Markdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import ChatFormula from './ChatFormula.jsx';
@@ -80,10 +80,12 @@ function noteLinkTitle(reference) {
   return `Открыть файл «${label}»`;
 }
 
-export default function BoardMarkdown({ children, chatId, chatRole, streaming, markdownId, onOpenNote }) {
+export default function BoardMarkdown({ children, chatId, chatRole, streaming, markdownId, onOpenNote, workspace }) {
   const collection = markdownId ? 'nodes' : 'chat';
   const imageId = markdownId || chatId;
-  const localImagePrefix = canvasImagePath(collection, imageId) + '?';
+  const localImagePrefix = canvasImagePath(collection, imageId, workspace) + '?';
+  const Visualization = useMemo(() => workspace
+    ? props => <ChatVisualization {...props} workspace={workspace} /> : ChatVisualization, [workspace]);
   const plugins = [remarkGfm];
   if (onOpenNote) plugins.push(remarkWikiLinks);
   if (chatRole && /[\\$<\uE200]/u.test(children)) {
@@ -91,11 +93,11 @@ export default function BoardMarkdown({ children, chatId, chatRole, streaming, m
   }
   return (
     <Markdown remarkPlugins={plugins} urlTransform={(url, key) => {
-      if (key === 'src' || (!markdownId && localImageExtension.test(url))) return canvasImageUrl(collection, imageId, url);
+      if (key === 'src' || (!markdownId && localImageExtension.test(url))) return canvasImageUrl(collection, imageId, url, workspace);
       return defaultUrlTransform(url);
     }} components={{
       'orbis-formula': ChatFormula,
-      'orbis-visualization': ChatVisualization,
+      'orbis-visualization': Visualization,
       img: ({ src, alt }) => <MarkdownImage src={src} alt={alt} linked={false} />,
       a: ({ node, href, children: label, ...props }) => {
         if (href?.startsWith(localImagePrefix)) {

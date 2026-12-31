@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, Columns2, CopyX, FileText, History, LoaderCircle, MessageSquare, MessageSquarePlus,
   PanelRightClose, PanelsTopLeft, Pin, PinOff, Plus, Presentation, Table2, Search, Square, X } from 'lucide-react';
 import { isContextMenuKey } from './CanvasContextMenu.jsx';
+import { pinItemLabel, unpinItemLabel } from './PinnedItem.jsx';
 import { CANVAS_TAB_ID as canvasId } from './workspace-tabs.js';
 import './canvas-menu.css';
 import './workspace-view.css';
@@ -115,7 +116,7 @@ function TabPicker({ items, pick }) {
 }
 
 function WorkspaceHeader({ pane, prefix, focused, split, dropTarget, onFocus, onSelect, onClose, onCloseMany, onSplit,
-  onMerge, onMove, onDragStart, items, onPick, canReopen, onReopen, onPin }) {
+  onMerge, onMove, onDragStart, items, onPick, canReopen, onReopen, onPin, floatingNodeId, onFloatingPin }) {
   const tabsRef = useRef(null);
   const addRef = useRef(null);
   const [popup, setPopup] = useState(null);
@@ -123,6 +124,7 @@ function WorkspaceHeader({ pane, prefix, focused, split, dropTarget, onFocus, on
   const menuTab = popup?.tabId && pane.tabs.find(tab => tab.id === popup.tabId);
   const activeIndex = pane.tabs.findIndex(tab => tab.id === pane.activeId);
   const active = pane.tabs[activeIndex];
+  const floating = active?.id === floatingNodeId;
   const moveDirection = pane.id === 'left' ? 'вправо' : 'влево';
   const MoveIcon = pane.id === 'left' ? ArrowRight : ArrowLeft;
   const otherPane = pane.id === 'left' ? 'right' : 'left';
@@ -136,6 +138,7 @@ function WorkspaceHeader({ pane, prefix, focused, split, dropTarget, onFocus, on
     function shortcut(event) {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey
         || (event.code !== 'KeyT' && event.key.toLowerCase() !== 't') || event.isComposing || event.defaultPrevented
+        || event.target.closest?.('.pinned-panel')
         || document.querySelector('dialog[open], [aria-modal="true"]') || addRef.current?.closest('[inert]')) return;
       event.preventDefault();
       event.stopPropagation();
@@ -269,6 +272,13 @@ function WorkspaceHeader({ pane, prefix, focused, split, dropTarget, onFocus, on
         </TabPopup>
       )}
       <div className="workspace-pane-actions">
+        {active?.pinnable && onFloatingPin && (
+          <button type="button" className="workspace-action" aria-pressed={floating}
+            aria-label={floating ? unpinItemLabel : pinItemLabel} title={floating ? unpinItemLabel : pinItemLabel}
+            onClick={() => onFloatingPin(active.id)}>
+            {floating ? <PinOff size={16} aria-hidden="true" /> : <Pin size={16} aria-hidden="true" />}
+          </button>
+        )}
         {split && active && (
           <button className="workspace-action" type="button" disabled={active.saving}
             aria-label={`Переместить вкладку «${active.title}» ${moveDirection}`}
@@ -294,7 +304,8 @@ function WorkspaceHeader({ pane, prefix, focused, split, dropTarget, onFocus, on
 }
 
 export default function WorkspaceView({ panes, focusedPane, onFocusPane, onSelect, onClose, onSplit, onMerge,
-  onMove, canvas, renderDocument, onCloseMany, onReopen, canReopen, onPin, onPick, items = [], ratio = 50, onRatioChange }) {
+  onMove, canvas, renderDocument, onCloseMany, onReopen, canReopen, onPin, onPick, items = [], ratio = 50, onRatioChange,
+  floatingNodeId, onFloatingPin }) {
   const prefix = useId();
   const root = useRef(null);
   const dividerDrag = useRef(null);
@@ -450,6 +461,7 @@ export default function WorkspaceView({ panes, focusedPane, onFocusPane, onSelec
         <WorkspaceHeader key={pane.id} pane={pane} prefix={prefix} split={split}
           focused={pane.id === focusedPane} dropTarget={pane.id === dropTarget?.paneId ? dropTarget : null}
           items={items} onPick={onPick} onCloseMany={onCloseMany} canReopen={canReopen} onReopen={onReopen} onPin={onPin}
+          floatingNodeId={floatingNodeId} onFloatingPin={onFloatingPin}
           onFocus={() => focusPane(pane.id)} onSelect={onSelect} onClose={onClose} onSplit={onSplit}
           onMerge={onMerge} onMove={onMove} onDragStart={startTabDrag} />
       ))}

@@ -28,6 +28,7 @@ export default function SpreadsheetTab({ node, focused, onLocate, inline = false
     if (!focused) return;
     function keys(event) {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing || event.defaultPrevented ||
+          event.target.closest?.('.pinned-panel') ||
           document.querySelector('dialog[open], [aria-modal="true"]')) return;
       const code = event.code || ('Key' + event.key.toUpperCase());
       if (code === 'KeyS' && !event.shiftKey) {

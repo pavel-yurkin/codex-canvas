@@ -333,6 +333,14 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
     return workspace
   }
 
+  function readNode(id, nodeId) {
+    const workspace = lookup(id, false)
+    const board = workspace.board ?? createBoard(workspace.root, {
+      createDirectory: false, createLayout: false, workspaceId: id,
+    })
+    return board.getNode(nodeId)
+  }
+
   function attach(value) {
     if (typeof value !== 'string' || value.includes('\0') || !isAbsolute(value)) {
       throw problem(400, 'Укажи абсолютный путь к папке.')
@@ -585,6 +593,6 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
   return {
     legacyRoot: root,
     rootFor: id => lookup(id, false).root,
-    list, create, open, attach, trash, trashFile, trashChat, addWorkspaceLink, privateRoots, folders,
+    list, create, open, readNode, attach, trash, trashFile, trashChat, addWorkspaceLink, privateRoots, folders,
   }
 }

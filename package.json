@@ -8,7 +8,7 @@
     "build": "vite build",
     "test": "node --test server/*.test.js tests/*.test.js",
     "start": "node server/index.js",
-    "test:browser": "node scripts/check-canvas-removal.mjs && node scripts/check-web-links.mjs && node scripts/check-canvas-titles.mjs && node scripts/check-chat-shortcuts.mjs && node scripts/check-chat-markup.mjs && node scripts/check-drawing.mjs && node scripts/check-folder-creation.mjs && node scripts/check-folder-menu.mjs && node scripts/check-graph.mjs && node scripts/check-markdown-creation.mjs && node scripts/check-orbiwise.mjs && node scripts/check-presentations.mjs && node scripts/check-reading-positions.mjs && node scripts/check-tables.mjs && node scripts/check-spreadsheets.mjs && node scripts/check-session.mjs",
+    "test:browser": "node scripts/check-canvas-removal.mjs && node scripts/check-web-links.mjs && node scripts/check-canvas-titles.mjs && node scripts/check-chat-shortcuts.mjs && node scripts/check-chat-markup.mjs && node scripts/check-drawing.mjs && node scripts/check-folder-creation.mjs && node scripts/check-folder-menu.mjs && node scripts/check-pinned-item.mjs && node scripts/check-graph.mjs && node scripts/check-markdown-creation.mjs && node scripts/check-orbiwise.mjs && node scripts/check-presentations.mjs && node scripts/check-reading-positions.mjs && node scripts/check-tables.mjs && node scripts/check-spreadsheets.mjs && node scripts/check-session.mjs",
     "bench": "node scripts/bench-canvas.mjs && node scripts/bench-context.mjs && node scripts/bench-graph.mjs && node scripts/bench-markdown.mjs && node scripts/bench-sync.mjs && node scripts/bench-xlsx.mjs"
   },
   "dependencies": {

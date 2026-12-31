@@ -8,7 +8,8 @@ import { isWindows } from './platform.js';
 // Listen before CodeMirror and the composer consume key events. Native macOS menu
 // commands use the same DOM events and therefore the same unsaved-file checks.
 export default function WorkspacePanes({ workspace, dispatch, title, items, editor, running, canvas,
-  canvasSpreadsheetId, renderChat, renderPresentation, renderSpreadsheet, onSheetError, onPick, onChatShortcut, disabled }) {
+  canvasSpreadsheetId, renderChat, renderPresentation, renderSpreadsheet, onSheetError, onPick, onChatShortcut,
+  floatingNodeId, onFloatingPin, disabled }) {
   const { focusedPane, panes, ratio, closed, pinned } = workspace;
   const { renderDocument, isDirty, isSaving } = editor;
   const byId = useMemo(() => new Map(items.map(item => [item.id, item])), [items]);
@@ -28,6 +29,7 @@ export default function WorkspacePanes({ workspace, dispatch, title, items, edit
     if (disabled) return;
     function handleKey(event) {
       if (event.defaultPrevented || event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)
+        || event.target.closest?.('.pinned-panel')
         || document.querySelector('dialog[open], [aria-modal="true"]')) return;
       const focused = panes.find(pane => pane.id === focusedPane);
       const { code, shiftKey } = event;
@@ -95,6 +97,7 @@ export default function WorkspacePanes({ workspace, dispatch, title, items, edit
       onSelect={(paneId, tabId) => dispatch({ type: 'select', paneId, tabId })}
       onClose={requestClose} onCloseMany={requestClose}
       onPin={tabId => dispatch({ type: 'pin', tabId })}
+      floatingNodeId={floatingNodeId} onFloatingPin={onFloatingPin}
       canReopen={closed.length > 0} onReopen={() => dispatch({ type: 'reopen' })}
       onSplit={tabId => dispatch({ type: 'split', tabId })}
       onMerge={() => dispatch({ type: 'merge' })}

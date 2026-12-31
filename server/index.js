@@ -971,6 +971,10 @@ async function routeApi(req, res, { pathname, searchParams }) {
     const root = scope ? workspaces.rootFor(scope[1]) : workspaces.legacyRoot
     return sendJson(res, 200, { app: 'orbiwise', root })
   }
+  const nodeMatch = path.match(/^\/api\/nodes\/([\w-]+)$/)
+  if (req.method === 'GET' && nodeMatch) {
+    return sendJson(res, 200, workspaces.readNode(scope?.[1] ?? 'default', nodeMatch[1]))
+  }
   const scoped = scope && workspaces.open(scope[1], { createLegacy: false })
   if (req.method === 'GET' && path === '/api/models') {
     return sendJson(res, 200, { models: await codex.listModels() })

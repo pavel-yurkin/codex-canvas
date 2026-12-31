@@ -20,7 +20,8 @@
   text-align: left;
 }
 .theme-trigger {
-  width: 144px;
+  width: 156px;
+  gap: 7px;
   padding: 5px 8px 5px 6px;
   border-color: var(--line-strong);
   background: var(--card);
@@ -48,7 +49,7 @@
   right: 0;
   z-index: 1;
   width: min(230px, 100vw - 24px);
-  max-height: min(412px, 100dvh - 74px);
+  max-height: min(612px, 100dvh - 74px);
   padding: 5px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -80,6 +81,9 @@
 }
 .swatch-taiga { background: linear-gradient(160deg, #24b590, #afff93 65%); }
 .swatch-black { background: radial-gradient(circle at 73% 26%, #d7dbe5, #24252b 34%, #000 68%); }
+.swatch-oni { background: linear-gradient(#ff7846, #a30526); }
+.swatch-phantom { background: #101638; }
+.swatch-allin { background: linear-gradient(140deg, #178365, #02271c); }
 .swatch-venom { background: #c0ff32; }
 .swatch-bite { background: #430e32; }
 .swatch-censor { background: #282623; }
@@ -107,6 +111,6 @@
   .header-workspace + .theme-switcher .theme-choices {
     right: 50%;
     transform: translateX(50%);
-    max-height: min(412px, 100dvh - 110px);
+    max-height: min(612px, 100dvh - 110px);
   }
 }

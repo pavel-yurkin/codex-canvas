@@ -1,0 +1,46 @@
+.oni-shrine {
+  bottom: 0;
+  left: 0;
+  width: min(58%, 72vh, 660px);
+  mask-image: linear-gradient(115deg, black 10%, transparent 85%);
+}
+.oni-art { overflow: visible; }
+.oni-orbit {
+  transform-origin: 245px 242px;
+  animation: oni-turn 56s linear infinite;
+}
+.oni-wisp { animation: oni-wind 9s ease-in-out infinite alternate; }
+.oni-mane {
+  transform-origin: 250px 129px;
+  animation: oni-tresses 5.3s ease-in-out infinite alternate;
+}
+.oni-sidelock {
+  transform-origin: 303px 175px;
+  animation: oni-tresses 3.4s -2.4s ease-in-out infinite alternate-reverse;
+}
+.oni-fringe {
+  transform-origin: 249px 110px;
+  animation: oni-tresses 2.8s -.8s ease-in-out infinite alternate;
+}
+.oni-tassel {
+  transform-origin: 339px 248px;
+  animation: oni-swing 2.7s ease-in-out infinite alternate;
+}
+.oni-lid {
+  transform-origin: 26px 8px;
+  animation: oni-blink 7.6s ease-in-out infinite;
+}
+.oni-gaze, .oni-gaze-far { animation: oni-look 7.6s ease-in-out infinite; }
+.oni-gaze-far { --glance: 6px; }
+@keyframes oni-turn { to { transform: rotate(360deg); } }
+@keyframes oni-wind { from { transform: translateX(9px); } to { transform: translateX(-24px); } }
+@keyframes oni-tresses { from { transform: rotate(1deg); } to { transform: rotate(-4deg); } }
+@keyframes oni-swing { from { transform: rotate(2deg); } to { transform: rotate(-10deg); } }
+@keyframes oni-blink {
+  0%, 31%, 34%, 86%, 89%, 100% { transform: scaleY(1); }
+  32.4%, 87.4% { transform: scaleY(.035); }
+}
+@keyframes oni-look {
+  0%, 32%, 73%, 100% { transform: translateX(0); }
+  35%, 70% { transform: translateX(var(--glance, -5px)); }
+}

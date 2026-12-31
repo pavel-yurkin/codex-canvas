@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, Pencil, Table2, X } from 'lucide-react';
 import { api } from './board.js';
-import { address, cellFillStyle, changesCellContent } from './sheet-grid.js';
+import { address, cellFillStyle, changesCellContent, columnName } from './sheet-grid.js';
 import { useSheetPreview } from './spreadsheet-store.js';
 import useCardPreview from './useCardPreview.js';
 import './spreadsheet.css';
@@ -9,35 +9,45 @@ import './spreadsheet.css';
 const SpreadsheetTab = lazy(() => import('./SpreadsheetTab.jsx'));
 const stopPropagation = event => event.stopPropagation();
 
-function Preview({ sheet, index, changes, onOpenCell }) {
+export function SpreadsheetPreview({ sheet, index, changes, onOpenCell, accessible = false }) {
+  const rows = accessible ? 8 : 5;
+  const columns = accessible ? 8 : 4;
   const base = useMemo(() => {
-    const grid = Array.from({ length: 5 }, () => Array.from({ length: 4 }, () => ({ value: '', fill: null })));
+    const grid = Array.from({ length: rows }, () => Array.from({ length: columns }, () => ({ value: '', fill: null })));
     for (const [row, col, value] of sheet.cells) {
-      if (row < grid.length && col < 4) grid[row][col].value = String(value).slice(0, 100);
+      if (row < rows && col < columns) grid[row][col].value = String(value).slice(0, 100);
     }
     for (const [row, col] of sheet.images ?? []) {
-      if (row < grid.length && col < 4) grid[row][col].value = 'Изображение';
+      if (row < rows && col < columns) grid[row][col].value = 'Изображение';
     }
     for (const [row, col, fill] of sheet.fills ?? []) {
-      if (row < grid.length && col < 4) grid[row][col].fill = fill;
+      if (row < rows && col < columns) grid[row][col].fill = fill;
     }
     return grid;
-  }, [sheet]);
+  }, [sheet, rows, columns]);
   const grid = base.map(row => row.map(cell => ({ ...cell })));
   for (const edit of changes ?? []) {
-    if (edit.sheet !== index || edit.row >= grid.length || edit.col >= 4) continue;
+    if (edit.sheet !== index || edit.row >= rows || edit.col >= columns) continue;
     const cell = grid[edit.row][edit.col];
     if (changesCellContent(edit)) cell.value = edit.image ? 'Изображение' : edit.value.slice(0, 100);
     if (edit.fill !== undefined) cell.fill = edit.fill;
   }
-  return <table aria-hidden="true" className="spreadsheet-mini" data-editable={Boolean(onOpenCell)}>
-    <thead><tr>{['A', 'B', 'C', 'D'].map(name => <th key={name}>{name}</th>)}</tr></thead>
-    <tbody>{grid.map((row, i) => <tr key={i}>{row.map(({ value, fill }, j) =>
-      <td key={j} data-sheet-preview-cell={address({ row: i, col: j })} style={cellFillStyle(fill)}
-        onClick={onOpenCell ? event => {
-          event.stopPropagation();
-          onOpenCell({ sheet: index, row: i, col: j });
-        } : undefined}>{value}</td>)}</tr>)}</tbody>
+  return <table aria-hidden={!accessible || undefined} aria-label={accessible ? sheet.name : undefined}
+    className="spreadsheet-mini" data-editable={Boolean(onOpenCell)}>
+    <thead><tr>
+      {accessible && <td />}
+      {Array.from({ length: columns }, (_, index) => <th scope="col" key={index}>{columnName(index)}</th>)}
+    </tr></thead>
+    <tbody>{grid.map((row, i) => <tr key={i}>
+      {accessible && <th scope="row">{i + 1}</th>}
+      {row.map(({ value, fill }, j) =>
+        <td key={j} data-sheet-preview-cell={address({ row: i, col: j })} style={cellFillStyle(fill)}
+          title={accessible && value ? value : undefined}
+          onClick={onOpenCell ? event => {
+            event.stopPropagation();
+            onOpenCell({ sheet: index, row: i, col: j });
+          } : undefined}>{value}</td>)}
+    </tr>)}</tbody>
   </table>;
 }
 
@@ -97,7 +107,7 @@ export function SpreadsheetCard({ Card, data, selected }) {
       </section>
     ) : <>
       <div className="spreadsheet-preview" title="Кликни ячейку, чтобы редактировать таблицу на канвасе">
-        {visible && sheet ? <Preview sheet={sheet} index={index} changes={active?.changes}
+        {visible && sheet ? <SpreadsheetPreview sheet={sheet} index={index} changes={active?.changes}
           onOpenCell={!placing ? cell => openCanvasSpreadsheet(node.id, cell) : undefined} /> : <>
           <Table2 size={26} />
           {visible && (preview?.error ? 'Открой для проверки файла' : 'Загружаем…')}

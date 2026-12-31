@@ -91,7 +91,26 @@ function DigitalRain() {
   });
 }
 
+// Keep drifting particles near the edges so the middle of the board stays clear.
+function Motes() {
+  const rand = sequence(316);
+  return Array.from({ length: 22 }, (_, i) => {
+    const inset = rand() ** 2 * 39 + 2;
+    return (
+      <i key={i} className="theme-mote" style={{
+        left: (i % 2 ? inset : 100 - inset) + '%',
+        width: 4 + rand() * 8 + 'px',
+        animationDelay: -rand() * 19 + 's',
+        animationDuration: 9 + rand() * 11 + 's',
+      }} />
+    );
+  });
+}
+
 const scenes = {
+  oni: lazy(() => import('./OniScene.jsx')),
+  phantom: lazy(() => import('./PhantomScene.jsx')),
+  allin: lazy(() => import('./AllInScene.jsx')),
   venom: () => <div className="theme-print venom-snake" />,
   bite: () => <div className="theme-print bite-lips" />,
   censor: () => <div className="theme-print censor-eye" />,
@@ -107,7 +126,10 @@ export default memo(function ThemeScene({ theme, paused, visible = true, footer 
   if (!Scene || (theme === 'anime' && !visible)) return null;
   return (
     <div className="theme-scene" aria-hidden="true">
-      <Suspense fallback={null}><Scene paused={paused} footer={footer} /></Suspense>
+      <Suspense fallback={null}>
+        {['oni', 'phantom', 'allin'].includes(theme) && <Motes />}
+        <Scene paused={paused} footer={footer} />
+      </Suspense>
     </div>
   );
 });

@@ -56,6 +56,26 @@ function Swatch({ id }) {
         <circle cx="14.6" cy="17.4" r="11.7" fill="#030305" />
         <path fill="#fff" d="M24 2Q24.3 8 30 8.5Q24.4 9 24 15Q23.5 9 18 8.5Q23.5 8 24 2Z" />
       </>}
+      {id === 'oni' && <>
+        <path fill="#fadbcc" d="M5 10H26L24 22 15 29 8 23Z" />
+        <path fill="#eee8ff" d="M3 32C0 20 1 4 15 4Q32 3 30 30L23 24 22 12 13 19 15 13 8 16 7 28Z" />
+        <path fill="#8f1332" d="M10 13Q3 11 4 2L13 10ZM20 10L28 1Q27 11 23 13Z" />
+        <path fill="#201022" d="M7 17L14 19 10 21ZM16 19L24 16 21 21Z" />
+        <path fill="#e62038" d="M18 22L23 20 20 24Z" />
+      </>}
+      {id === 'phantom' && <>
+        <path fill="#9363ff" d="M16 31Q0 24 2 9L8 13 7 3 13 8 18 0 23 10 28 5 27 16 32 12Q30 25 16 31Z" />
+        <path fill="#56faff" d="M16 30Q4 24 4 15L10 19 14 7 20 13 25 10 24 20 29 16Q27 26 16 30Z" />
+        <path fill="#d0edff" stroke="#1b2159" d="M7 16Q7 7 16 7T25 16L24 22 21 23 20 27 12 27 11 23 8 22Z" />
+        <path fill="#111340" d="M9 15L15 18Q10 22 9 15M23 15L17 18Q22 22 23 15M16 19L18 23H14Z" />
+      </>}
+      {id === 'allin' && <>
+        <rect x="5" y="6" width="14" height="20" rx="2" fill="#fff1d2" transform="rotate(-23 12 16)" />
+        <g transform="rotate(18 19 16)">
+          <rect x="12" y="5" width="14" height="21" rx="2" fill="#7d0826" stroke="#ffce75" />
+          <path fill="#ffce75" d="M19 13C15 9 10 14 19 21C28 14 23 9 19 13Z" />
+        </g>
+      </>}
       {id === 'venom' && <>
         <path fill="#171c0a" d="M1 3 16 9 31 3 27 19 16 25 5 19Z" />
         <path fill="#c0ff32" d="m6 10 8 4-5 1zm20 0-8 4 5 1z" />

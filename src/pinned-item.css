@@ -1,0 +1,86 @@
+.pinned-panel {
+  position: fixed;
+  z-index: 60;
+  top: 96px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  width: min(440px, calc(100vw - 16px));
+  max-height: min(460px, calc(100dvh - 112px));
+  overflow: hidden;
+  border: 1px solid var(--line-active);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow-lg);
+}
+
+.pinned-panel-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 6px 5px 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--raised);
+}
+
+.pinned-panel-grip {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  gap: 9px;
+  min-width: 0;
+  padding: 4px 5px 4px 12px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.pinned-panel-grip:active { cursor: grabbing; }
+.pinned-panel-grip > svg { flex: 0 0 auto; color: var(--accent-text); }
+.pinned-panel-heading { min-width: 0; }
+.pinned-panel-heading strong, .pinned-panel-heading small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pinned-panel-heading strong { font-size: 13px; }
+.pinned-panel-heading small { font-size: 11px; color: var(--muted); }
+.pinned-panel-header button { flex: 0 0 auto; }
+.pinned-panel-header button:disabled { opacity: .4; }
+.pinned-panel-body {
+  min-height: 0;
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.pinned-panel-body > p { margin: 0; }
+.pinned-panel-body img { max-width: 100%; }
+.pinned-panel-body .message-body > :first-child { margin-top: 0; }
+.pinned-panel-body .message-body > :last-child { margin-bottom: 0; }
+.pinned-chat-history { display: grid; gap: 12px; }
+.pinned-sticky-text { white-space: pre-wrap; }
+.pinned-panel-link { display: inline-flex; gap: 6px; align-items: center; }
+
+.pinned-document-preview { display: grid; gap: 8px; min-width: 0; }
+.pinned-document-preview-toolbar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pinned-document-preview-toolbar select {
+  min-width: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--raised);
+  color: var(--ink);
+  padding: 4px 6px;
+}
+.pinned-document-preview-sheet { overflow: auto; }
+.pinned-document-preview-sheet .spreadsheet-mini { min-width: 410px; }
+.pinned-document-preview-slide { width: 100%; border-radius: 5px; }
+.pinned-document-preview-status { margin: 0; }
+
+@media (max-width: 580px) {
+  .pinned-panel { top: 76px; left: 8px; max-height: min(400px, 52dvh); }
+}

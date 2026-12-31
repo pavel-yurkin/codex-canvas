@@ -1,4 +1,5 @@
 const validWorkspace = /^[a-z\d-]+$/i;
+const validNode = /^[\w-]{1,128}$/;
 const lastWorkspaceKey = 'orbiwise-last-workspace';
 const canvasFolderTrailKey = 'orbiwise-canvas-folder-trail';
 
@@ -44,15 +45,22 @@ export function saveCanvasFolderTrail(id, previous) {
 const search = globalThis.location?.search;
 export const workspaceId = search ? workspaceFromSearch(search) : lastWorkspace();
 
-export function workspaceAPIPath(path) {
-  if (!workspaceId) throw new Error('Сначала открой папку.');
-  const prefix = workspaceId === 'default' ? '/api' : '/api/workspaces/' + workspaceId;
+export function workspaceAPIPath(path, id = workspaceId) {
+  if (!id || !validWorkspace.test(id)) throw new Error('Сначала открой папку.');
+  const prefix = id === 'default' ? '/api' : '/api/workspaces/' + id;
   return prefix + path;
 }
 
-export function workspacePageURL(id) {
+export function workspacePageURL(id, nodeId) {
   if (!id || !validWorkspace.test(id)) return '/';
-  return '/?' + new URLSearchParams({ workspace: id });
+  const query = new URLSearchParams({ workspace: id });
+  if (nodeId && validNode.test(nodeId)) query.set('locate', nodeId);
+  return '/?' + query;
+}
+
+export function workspaceLocateId(search) {
+  const id = new URLSearchParams(search).get('locate');
+  return id && validNode.test(id) ? id : null;
 }
 
 export async function workspaceCatalog(input, action = '', method = 'POST', signal) {

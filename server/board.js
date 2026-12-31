@@ -183,11 +183,12 @@ function initializeCanvasState(file, content) {
   }
 }
 
-export function createBoard(directory, { initialState, createDirectory = true, workspaceId = 'default' } = {}) {
+export function createBoard(directory, { initialState, createDirectory = true, createLayout = true, workspaceId = 'default' } = {}) {
   if (createDirectory) mkdirSync(directory, { recursive: true });
   const root = realpathSync(directory);
   const statePath = path.join(root, stateFileName);
   if (!statIfExists(statePath)) {
+    if (!createLayout) throw problem(404, 'Карточка не найдена.');
     const content = initialState ?? JSON.stringify({ nodes: [], edges: [] }, null, 2);
     parseCanvasState(content);
     initializeCanvasState(statePath, content);

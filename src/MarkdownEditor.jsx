@@ -383,6 +383,7 @@ export default function MarkdownEditor({ documents, activeIds, focusedId, retain
     if (!focusedId || !activeIds.includes(focusedId) || !documentsById.has(focusedId)) return;
     function handleSave(event) {
       if (event.isComposing || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey
+        || event.target.closest?.('.pinned-panel')
         || event.key.toLowerCase() !== 's') return;
       event.preventDefault();
       if (!pending) autosave.save(focusedId);

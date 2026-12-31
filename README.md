@@ -4,7 +4,7 @@
 
 Orbiwise is a local visual workspace for Markdown notes, Codex chats, XLSX workbooks and presentations. Draw on the canvas, connect files to a conversation, or keep the board open beside the document you’re editing. The interface is in Russian.
 
-[Windows app](#windows-app) · [Run locally](#run-locally) · [macOS app](#macos-app) · [Open a folder](#open-a-folder) · [Appearance](#appearance) · [Canvas shortcuts](#canvas-shortcuts) · [Web links](#web-links) · [Quick chats](#quick-chats) · [Spreadsheets](#spreadsheets) · [Present slides](#present-slides) · [Chat context](#connect-sources-to-a-chat) · [Remove a card or file](#remove-a-card-or-file) · [Tab shortcuts](#tab-shortcuts) · [Markdown tables](#tables)
+[Windows app](#windows-app) · [Run locally](#run-locally) · [macOS app](#macos-app) · [Open a folder](#open-a-folder) · [Appearance](#appearance) · [Canvas shortcuts](#canvas-shortcuts) · [Web links](#web-links) · [Quick chats](#quick-chats) · [Spreadsheets](#spreadsheets) · [Present slides](#present-slides) · [Chat context](#connect-sources-to-a-chat) · [Remove a card or file](#remove-a-card-or-file) · [Pin a card](#pin-a-card) · [Tab shortcuts](#tab-shortcuts) · [Markdown tables](#tables)
 
 ![A weekend hike board with Markdown files, two sticky notes and a chat with three sources](docs/images/canvas.png)
 
@@ -109,7 +109,9 @@ Right-click empty space in the sidebar and choose **Создать папку**,
 
 ## Appearance
 
-Open **Тема оформления** in the top bar to see previews of the ten themes, including **Яд**, **Укус**, and **Цензура**. Use the mouse or press the arrow keys to browse, Home or End to jump, Enter to select, and Escape to close the menu. A play icon identifies animated themes such as **Укус**. Pause or resume animation with the button beside the picker. Orbiwise respects your system's reduced-motion setting and remembers your chosen theme and pause setting across folders.
+Open **Тема оформления** in the top bar to preview the available themes. Use the mouse or press the arrow keys to browse, Home or End to jump, Enter to select, and Escape to close the menu.
+
+A play icon marks animated themes. **Аниме · Они** features a horned character under a red moon, **Фантом** has a skull in blue flames, and **Ва-банк** deals a fan of aces. The original **Аниме** dance is also available. Pause or resume animation with the button beside the picker. Orbiwise respects your system's reduced-motion setting and remembers your chosen theme and pause setting across folders.
 
 ## Canvases and chats
 
@@ -132,7 +134,9 @@ Open **Тема оформления** in the top bar to see previews of the ten
 | `Ctrl+Shift+,` / `⌘,` | Configure the four quick chat buttons for this folder. |
 | `P` | [Draw](#draw-on-the-board) on the canvas. |
 | `5` | Place a Markdown file. |
+| `6` | Choose **Папка**, then click the canvas to place a folder frame. |
 | `C` | Connect two cards by clicking the source and then the destination. |
+| `F` | Pin or unpin the selected canvas card. With no single card selected, choose a card after pressing `F`. |
 | `G` | Open the [relationship graph](#relationship-graph). |
 | `N` | Choose the sticky note tool, then click to place the note. |
 | Double-click the canvas background | Open the new chat dialog. Double-click empty space inside a folder frame to open that folder's canvas. |
@@ -176,7 +180,7 @@ Drag from any side of a card onto another card, or press `C` and click the two c
 
 ### Add files and organize cards
 
-Choose **Папка** and click the canvas to create a subfolder. Click inside an existing frame to nest it. A folder frame shows files from the same directory tree. Use **Доска** for a [separate workspace](#nested-boards) with its own canvas.
+Choose **Папка** or press `6`, then click the canvas to create a subfolder. Click inside an existing frame to nest it. A folder frame shows files from the same directory tree. Use **Доска** for a [separate workspace](#nested-boards) with its own canvas.
 
 With the cursor tool active, click empty space inside a folder frame to select it, then drag a resize handle to adjust its size. Click a card inside the frame to select that item. Double-click the empty area to open the folder as its own canvas.
 
@@ -356,7 +360,15 @@ Each workspace remembers tab order, active tabs, pins, the focused pane, the div
 
 Notes and chats reopen near the last reading position. Workbooks remember the worksheet and active cell. Presentations remember the slide. A restored slideshow fills the window if the system requires a new gesture to enter native fullscreen. One-time actions such as creating or deleting cards are never resumed.
 
-The browser and macOS app each keep their own session. Draft messages, unsent images and chat settings stay in local IndexedDB across restarts. Restoring a chat never sends a message. If persistent storage is blocked, the app can only keep what the current session allows. Wait for **Сохранено** on edited notes before quitting.
+Each browser profile and desktop app keeps its own session. Draft messages, unsent images and chat settings stay in local IndexedDB across restarts. Restoring a chat never sends a message. If persistent storage is blocked, the app can only keep what the current session allows. Wait for **Сохранено** on edited notes before quitting.
+
+### Pin a card
+
+Choose **Закрепить** immediately before **Граф** in the canvas toolbar or press `F`. If one card is selected, this pins or unpins it. Otherwise, click a card or folder frame to pin it, or press Escape to cancel. Tabs for documents on the canvas also have a pin button in their toolbar.
+
+Each new pin opens in the upper-left corner. One floating panel stays visible across tabs, folders and the folder picker. Drag its heading to move the panel. Orbiwise restores the preview and its saved position when you reopen the app. The original card keeps its position and folder.
+
+The panel shows a read-only preview. For XLSX, choose a worksheet to see cells A1–H8. For presentations, use the arrows to change slides. Click **Показать на канвасе** to return to the original card or **Открепить панель** to dismiss the preview. Pin another card to replace the current one.
 
 ### Tab shortcuts
 
@@ -446,7 +458,7 @@ A workspace is a folder with its own canvas. A direct link such as `/?workspace=
 | `canvas-workspace-boards/` | Folders created by Orbiwise, each with a `.codex-canvas-workspace.json` identity marker |
 | `canvas-workspace-boards/.projects/` | Registrations for folders opened in place |
 | `chat_archive/` inside a chat's folder | Archived transcripts and attachments |
-| Browser or app storage | Last folder, canvas view, tab layouts, pins, recent closures, reading positions, graph layouts, quick chat bindings and drafts. XLSX edits use session storage for recovery within the same browser session. |
+| Browser or app storage | Last folder, canvas view, tab layouts, pinned tabs, floating panel and its position, recent closures, reading positions, graph layouts, quick chat bindings and drafts. XLSX edits use session storage for recovery within the same browser session. |
 
 Subfolders appear as nested frames. Double-click the heading or an empty spot inside a frame to open the folder as its own workspace. Sync skips hidden entries, `node_modules`, symlinks, and internal chat data. Codex chats appear in their working folders. Opening a chat loads its history from Codex. Use **Сохранить переписку в .md** to write a Markdown copy on request.
 
