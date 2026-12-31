@@ -71,7 +71,7 @@ const toolHints = {
   frame: 'Нажми на канвас или внутри нужной папки',
   chat: 'Нажми на канвас или внутри нужной папки',
   sticky: 'Нажми, чтобы поставить стикер',
-  markdown: 'Нажми, чтобы создать заметку',
+  markdown: 'Выбери место на канвасе и введи имя файла',
   workspace: 'Нажми, где оставить ссылку на новую или существующую доску',
   link: 'Выбери первую карточку или потяни за точку на её краю',
   pin: 'Кликни по карточке, чтобы закрепить или открепить её',
@@ -226,8 +226,10 @@ function NameDialog({ dialog, pending, submit, close }) {
   const labeling = dialog.kind === 'edge';
   const newChat = dialog.kind === 'chat' && !dialog.node;
   const newLink = dialog.kind === 'link' && !dialog.node;
+  const newMarkdown = dialog.kind === 'markdown' && !dialog.node;
   const fileRename = canRenameMarkdownFile(dialog.node);
-  const title = labeling ? 'Подпись связи' : newLink ? 'Новая ссылка' : dialog.kind === 'frame' ? 'Новая папка' : 'Новый чат';
+  const title = labeling ? 'Подпись связи' : newLink ? 'Новая ссылка' : newMarkdown ? 'Новая заметка'
+    : dialog.kind === 'frame' ? 'Новая папка' : 'Новый чат';
   const renameTitle = fileRename ? 'Переименовать файл' : dialog.kind === 'chat' ? 'Переименовать чат' : 'Переименовать';
   const Icon = labeling ? Link2 : deleting ? Folder : icons[dialog.kind];
   const [presetId, setPresetId] = useState('');
@@ -260,8 +262,8 @@ function NameDialog({ dialog, pending, submit, close }) {
           <input id="item-name" ref={inputRef} type="url" maxLength={maxWebLinkLength} placeholder="https://example.com" required />
         </> : <>
           <p><FolderOpen size={15} />{dialog.parent?.path || 'Корень папки'}</p>
-          <label htmlFor="item-name">{fileRename ? 'Имя файла' : 'Название'}</label>
-          <input id="item-name" ref={inputRef} required={!newChat} maxLength={fileRename ? 109 : 100}
+          <label htmlFor="item-name">{fileRename || newMarkdown ? 'Имя файла' : 'Название'}</label>
+          <input id="item-name" ref={inputRef} required={!newChat} maxLength={fileRename || newMarkdown ? 109 : 100}
             defaultValue={fileRename ? dialog.node.path.split('/').at(-1) : dialog.node?.title ?? dialog.suggestion ?? ''}
             placeholder={newChat ? 'Автоматически по первому сообщению' : dialog.kind === 'frame' ? 'Например, Дизайн' : undefined} />
           {newChat && <>
@@ -1425,7 +1427,8 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
 
   function makeDialog(kind, parent, point) {
     const pos = insertionPosition(kind, parent, point);
-    setDialog({ kind, parent, pos });
+    const suggestion = kind === 'markdown' ? nextMarkdownName(boardRef.current.nodes, parent).slice(0, -3) : undefined;
+    setDialog({ kind, parent, pos, suggestion });
     changeMode('select');
   }
 
@@ -1682,7 +1685,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       setDialog(null);
       return;
     }
-    if (!dialog || savingDialog || (!title && (dialog.kind !== 'chat' || dialog.node))) return;
+    if (!dialog || savingDialog || (!title && (dialog.node || !['chat', 'markdown'].includes(dialog.kind)))) return;
     setSavingDialog(true);
     try {
       const { node, kind, parent, pos, sources } = dialog;
@@ -1715,8 +1718,17 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
         item = await api('/nodes/' + node.id, 'PATCH', { title });
       } else {
         const bounds = { ...pos, ...dimensions(kind, parent) };
-        const autoTitle = kind === 'chat' && (!title || title === dialog.suggestion);
-        item = await createCanvasNode({ kind, title: title || undefined, chatPreset, ...(autoTitle && { autoTitle }) }, parent, bounds);
+        if (kind === 'markdown') {
+          const stem = title.replace(/\.(?:md|markdown)$/iu, '').trim();
+          if (!stem || /^\.+$/u.test(stem) || /[<>:"/\\|?*\p{Cc}]/u.test(stem)) {
+            throw new Error('Введи корректное имя файла.');
+          }
+          const file = new File([], stem + '.md', { type: 'text/markdown' });
+          item = await importCanvasFile(file, kind, { ...bounds, parentId: parent?.id ?? null });
+        } else {
+          const autoTitle = kind === 'chat' && (!title || title === dialog.suggestion);
+          item = await createCanvasNode({ kind, title: title || undefined, chatPreset, ...(autoTitle && { autoTitle }) }, parent, bounds);
+        }
       }
       if (node?.kind !== 'sticky') mergeNode(item);
       setDialog(null);
@@ -1728,6 +1740,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       }
       else if (dialog.paneId) openTab(item.id, dialog.paneId);
       else if (node?.kind !== 'chat') open(item.id);
+      if (!node && kind === 'markdown' && parent) await fitInside(parent.id, item).catch(error => notify(error.message, true));
       if (node?.kind === 'frame') {
         const updated = await api('/board');
         setBoard(updated);
@@ -1910,10 +1923,6 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     if (kind === 'workspace') return addWorkspaceLink(point);
     const parent = frameAt(point, targets);
     if (kind === 'chat' && placementSlot !== null) return placeQuickChat(placementSlot, parent, point);
-    if (kind === 'markdown') {
-      const name = nextMarkdownName(board.nodes, parent);
-      return addFiles([new File([], name, { type: 'text/markdown' })], point, parent);
-    }
     if (kind === 'sticky') addSticker(parent, point);
     else makeDialog(kind, parent, point);
   }

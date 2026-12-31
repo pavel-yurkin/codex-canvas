@@ -55,13 +55,32 @@ try {
   const tool = toolbar.getByRole('button', { name: 'Markdown', exact: true })
   const sticky = toolbar.getByRole('button', { name: 'Стикер', exact: true })
   const cards = page.locator('.react-flow__node-markdown')
-  const place = async (x, y, filename, key) => {
-    const index = created.length
+  const newNote = page.getByRole('dialog', { name: 'Новая заметка', exact: true })
+  const nameInput = newNote.getByLabel('Имя файла', { exact: true })
+  async function startPlacement(x, y, key) {
     if (key) await page.keyboard.press(key)
     else await tool.click()
     assert.equal(await tool.getAttribute('aria-pressed'), 'true')
     await page.mouse.click(x, y)
-    const card = cards.nth(index)
+    await newNote.waitFor()
+  }
+  async function place(x, y, filename, { key, name, suggestion = 'Новая заметка' } = {}) {
+    const index = created.length
+    await startPlacement(x, y, key)
+    assert.equal(await nameInput.inputValue(), suggestion)
+    await page.waitForFunction(() => {
+      const input = document.activeElement
+      return input?.id === 'item-name' && input.selectionStart === 0 && input.selectionEnd === input.value.length
+    })
+    assert.equal(created.length, index)
+    assert.equal(await cards.count(), index)
+    await assert.rejects(readFile(join(root, filename)), { code: 'ENOENT' })
+    if (name) await nameInput.fill(name)
+    if (key) await nameInput.press('Enter')
+    else await newNote.getByRole('button', { name: 'Создать', exact: true }).click()
+    await newNote.waitFor({ state: 'hidden' })
+    const card = page.locator(`.react-flow__node-markdown[data-id="${created[index].id}"]`)
+    await card.and(page.locator('.react-flow__node.selected')).waitFor()
     await card.getByText('Пустая заметка').waitFor()
     const box = await card.boundingBox()
     assert.ok(x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height)
@@ -83,8 +102,26 @@ try {
   await page.keyboard.press('Escape')
   assert.equal(await tool.getAttribute('aria-pressed'), 'false')
   assert.equal(created.length, 0)
-  await place(450, 240, 'Новая заметка.md', 'Digit5')
-  await place(810, 240, 'Новая заметка 2.md')
+
+  await startPlacement(450, 240)
+  await nameInput.fill('folder/note')
+  await newNote.getByRole('button', { name: 'Создать', exact: true }).click()
+  await newNote.getByRole('alert').getByText('Введи корректное имя файла.', { exact: true }).waitFor()
+  assert.equal(created.length, 0)
+  assert.equal(await cards.count(), 0)
+  await nameInput.fill('Отменённая заметка')
+  await page.keyboard.press('Escape')
+  await newNote.waitFor({ state: 'hidden' })
+  await startPlacement(450, 240, 'Digit5')
+  await nameInput.fill('Отменённая заметка')
+  await newNote.getByRole('button', { name: 'Отмена', exact: true }).click()
+  await newNote.waitFor({ state: 'hidden' })
+  assert.equal(created.length, 0)
+  assert.equal(await cards.count(), 0)
+  await assert.rejects(readFile(join(root, 'Отменённая заметка.md')), { code: 'ENOENT' })
+
+  await place(450, 240, 'Новая заметка.md', { key: 'Digit5' })
+  await place(810, 240, 'План работы.md', { name: 'План работы.md', suggestion: 'Новая заметка 2' })
 
   const note = created[0]
   const card = page.locator(`.react-flow__node-markdown[data-id="${note.id}"]`)
@@ -176,7 +213,7 @@ try {
   await page.waitForTimeout(300)
   await page.waitForFunction(() => parseInt(document.querySelector('.zoom-controls span')?.textContent) < 100)
   const box = await frame.boundingBox()
-  await place(Math.round(box.x + box.width / 4), Math.round(box.y + box.height / 3), 'Планы/Задачи/Новая заметка.md')
+  await place(Math.round(box.x + box.width / 4), Math.round(box.y + box.height / 3), 'Планы/Задачи/Сводка.md', { name: 'Сводка' })
   assert.equal(created[2].parentId, inner.id)
   assert.equal(pickers, 0)
 

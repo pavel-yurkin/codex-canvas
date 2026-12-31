@@ -133,7 +133,7 @@ A play icon marks animated themes. **Аниме · Они** features a horned ch
 | `Ctrl+4` / `⌘4` | [Assign the fourth quick chat](#quick-chats). This button starts empty. |
 | `Ctrl+Shift+,` / `⌘,` | Configure the four quick chat buttons for this folder. |
 | `P` | [Draw](#draw-on-the-board) on the canvas. |
-| `5` | Place a Markdown file. |
+| `5` | Choose where to place a Markdown file, then enter its name. |
 | `6` | Choose **Папка**, then click the canvas to place a folder frame. |
 | `C` | Connect two cards by clicking the source and then the destination. |
 | `F` | Pin or unpin the selected canvas card. With no single card selected, choose a card after pressing `F`. |
@@ -184,7 +184,7 @@ Choose **Папка** or press `6`, then click the canvas to create a subfolder.
 
 With the cursor tool active, click empty space inside a folder frame to select it, then drag a resize handle to adjust its size. Click a card inside the frame to select that item. Double-click the empty area to open the folder as its own canvas.
 
-Choose **Markdown** and click the canvas to create an empty `Новая заметка.md` at that point. Click inside a folder frame to save the note there. Orbiwise numbers additional notes in the same folder. Double-click the card to start writing. Press Escape before placing a note to cancel.
+Choose **Markdown** or press `5`, then click the canvas where you want the note. The **Новая заметка** dialog selects a suggested name in **Имя файла** so you can replace it by typing. Enter a name with or without `.md`, then press Enter or click **Создать** to create the file and card. Click inside a folder frame to save the note there. Press Escape or choose **Отмена** to cancel. Double-click the new card to start writing.
 
 Use **Переименовать файл** in a Markdown card header or context menu to change the file name on disk. Type a new name with or without the extension. Orbiwise keeps the original `.md` or `.markdown` extension, the note's H1 and its canvas connections. It updates the links it generated for those connections.
 

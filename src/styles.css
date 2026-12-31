@@ -454,7 +454,7 @@ kbd { padding: 2px 4px; color: var(--muted); background: var(--raised); border-r
 }
 .toast > svg { color: var(--positive); flex: 0 0 auto; }
 .toast-error { color: var(--negative); border-color: #764944; }
-.modal-backdrop { z-index: 45; position: fixed; inset: 0; display: grid; place-items: center; background: #030805ae; padding: 18px; backdrop-filter: blur(2px); }
+.modal-backdrop { z-index: 85; position: fixed; inset: 0; display: grid; place-items: center; background: #030805ae; padding: 18px; backdrop-filter: blur(2px); }
 .name-dialog { width: min(100%, 382px); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 16px; padding: 18px; box-shadow: var(--shadow-lg); }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 11px; }
 .dialog-icon { display: grid; place-items: center; width: 39px; height: 39px; border-radius: 10px; background: var(--accent-wash); color: var(--accent-text); }
