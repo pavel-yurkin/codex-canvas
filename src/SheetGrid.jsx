@@ -7,12 +7,12 @@ import { readViewState, saveViewState } from './view-state.js';
 import { maxSpreadsheetImageBytes } from './spreadsheets.js';
 import {
   address, asText, cellFillStyle, changesCellContent, columnName, copyRange, keyFor, maxCellLength, maxChanges,
-  indexCells, maxCols, maxRows, parseAddress, parseTSV, pendingNumber, selectionRange,
-  sheetRowHeight, sheetRowLayout, tooManyCells,
+  indexCells, maxCols, maxRows, maxSheetColumnWidth, maxSheetRowHeight, minSheetColumnWidth,
+  minSheetRowHeight, parseAddress, parseTSV, pendingNumber, selectionRange,
+  sheetColumnLayout, sheetRowHeight, sheetRowLayout, tooManyCells,
 } from './sheet-grid.js';
 import './sheet-grid.css';
 
-const colWidth = 136;
 const heading = sheetRowHeight;
 const imageTypes = ['image/png', 'image/jpeg'];
 const imageData = /^data:image\/(?:png|jpeg|gif|webp|bmp);base64,/u;
@@ -20,18 +20,22 @@ const imageLabel = cell => 'Изображение в ' + cell;
 const origin = { row: 0, col: 0 };
 const format = new Intl.NumberFormat('ru', { maximumFractionDigits: 8 });
 const clamp = (value, limit) => Math.min(limit - 1, Math.max(0, value));
+const resizeHandle = '.sheet-column-resize, .sheet-row-resize';
+const resizeAxis = handle => handle.dataset.row === undefined ? 'col' : 'row';
+const resizeSize = (axis, size) => axis === 'row'
+  ? Math.min(maxSheetRowHeight, Math.max(minSheetRowHeight, Math.round(size)))
+  : Math.min(maxSheetColumnWidth, Math.max(minSheetColumnWidth, Math.round(size)));
+const pointerPosition = (event, axis) => axis === 'row' ? event.clientY : event.clientX;
 
-function useViewport(scroll, layout) {
+function useViewport(scroll, rowLayout, columnLayout, gutter) {
   const [view, setView] = useState({ row: 0, col: 0, rows: 25, cols: 10 });
   useLayoutEffect(() => {
     const element = scroll.current;
     function measure() {
-      const first = layout.at(element.scrollTop);
-      const last = layout.at(element.scrollTop + Math.max(0, element.clientHeight - heading));
-      const row = Math.max(0, first - 3);
-      const col = Math.max(0, Math.floor(element.scrollLeft / colWidth) - 1);
-      const rows = last - row + 4;
-      const cols = Math.ceil(element.clientWidth / colWidth) + 3;
+      const row = Math.max(0, rowLayout.at(element.scrollTop) - 3);
+      const col = Math.max(0, columnLayout.at(element.scrollLeft) - 1);
+      const rows = rowLayout.at(element.scrollTop + Math.max(0, element.clientHeight - heading)) - row + 4;
+      const cols = columnLayout.at(element.scrollLeft + Math.max(0, element.clientWidth - gutter)) - col + 3;
       setView(last => last.row === row && last.col === col && last.rows === rows && last.cols === cols
         ? last : { row, col, rows, cols });
     }
@@ -43,7 +47,7 @@ function useViewport(scroll, layout) {
       observer.disconnect();
       element.removeEventListener('scroll', measure);
     };
-  }, [scroll, layout]);
+  }, [scroll, rowLayout, columnLayout, gutter]);
   return view;
 }
 
@@ -82,10 +86,14 @@ function summary(data, range) {
 
 // Reuse existing rows when scrolling, moving the selection or editing a
 // different row. Compare only the visible columns of a changed edit map.
-const Row = memo(function Row({ row, columns, data, top, height, gutter, left, right, current }) {
+const Row = memo(function Row({ row, columns, columnLayout, data, top, height, gutter, left, right, current, readOnly }) {
   return (
     <div role="row" aria-rowindex={row + 1} className="sheet-row" style={{ top, '--sheet-row': height + 'px' }}>
-      <div role="rowheader" data-row={row} data-active={left >= 0} style={{ width: gutter }}>{row + 1}</div>
+      <div role="rowheader" aria-label={String(row + 1)} data-row={row} data-active={left >= 0} style={{ width: gutter }}>
+        {row + 1}
+        {!readOnly && <button type="button" className="sheet-row-resize" data-row={row} tabIndex={current >= 0 ? 0 : -1}
+          aria-label={`Изменить высоту строки ${row + 1}`} title={`Высота строки ${row + 1}`} />}
+      </div>
       {columns.map(col => {
         const key = keyFor(row, col);
         const cell = address({ row, col });
@@ -97,7 +105,8 @@ const Row = memo(function Row({ row, columns, data, top, height, gutter, left, r
             data-current={current === col} data-pending={data.edits.has(key)} data-image={Boolean(image)}
             aria-selected={col >= left && col <= right}
             data-number={typeof value === 'number' || (data.edits.get(key)?.value !== undefined && pendingNumber(text) !== undefined)}
-            style={{ left: gutter + col * colWidth, ...cellFillStyle(readFill(data, key)) }} title={image ? imageLabel(cell) : text}>
+            style={{ left: gutter + columnLayout.top(col), width: columnLayout.height(col), ...cellFillStyle(readFill(data, key)) }}
+            title={image ? imageLabel(cell) : text}>
             {image ? <img src={image} alt={imageLabel(cell)} draggable={false} /> : text}
           </div>
         );
@@ -105,7 +114,8 @@ const Row = memo(function Row({ row, columns, data, top, height, gutter, left, r
     </div>
   );
 }, (a, b) => {
-  if (a.row !== b.row || a.columns !== b.columns || a.data.values !== b.data.values || a.gutter !== b.gutter ||
+  if (a.row !== b.row || a.columns !== b.columns || a.columnLayout !== b.columnLayout || a.readOnly !== b.readOnly ||
+      a.data.values !== b.data.values || a.gutter !== b.gutter ||
       a.top !== b.top || a.height !== b.height || a.left !== b.left || a.right !== b.right || a.current !== b.current) return false;
   return a.data === b.data || a.columns.every(col => {
     const key = keyFor(a.row, col);
@@ -115,7 +125,7 @@ const Row = memo(function Row({ row, columns, data, top, height, gutter, left, r
   });
 });
 
-const Cells = memo(function Cells({ data, layout, view, rows, cols, gutter, range, active }) {
+const Cells = memo(function Cells({ data, rowLayout, columnLayout, view, rows, cols, gutter, range, active, readOnly }) {
   const columns = useMemo(() => {
     const list = [];
     for (let col = view.col; col < Math.min(view.col + view.cols, cols); col++) list.push(col);
@@ -124,8 +134,8 @@ const Cells = memo(function Cells({ data, layout, view, rows, cols, gutter, rang
   const visible = [];
   for (let row = view.row; row < Math.min(view.row + view.rows, rows); row++) {
     const selected = row >= range.top && row <= range.bottom;
-    visible.push(<Row key={row} row={row} columns={columns} data={data} gutter={gutter}
-      top={heading + layout.top(row)} height={layout.height(row)}
+    visible.push(<Row key={row} row={row} columns={columns} columnLayout={columnLayout} data={data} gutter={gutter}
+      top={heading + rowLayout.top(row)} height={rowLayout.height(row)} readOnly={readOnly}
       left={selected ? range.left : -1} right={selected ? range.right : -1} current={row === active.row ? active.col : -1} />);
   }
   return (
@@ -133,8 +143,12 @@ const Cells = memo(function Cells({ data, layout, view, rows, cols, gutter, rang
       <div className="sheet-columns" role="row">
         <div className="sheet-corner" style={{ width: gutter }}><Table2 size={13} aria-hidden="true" /></div>
         {columns.map(col => (
-          <div key={col} role="columnheader" data-col={col} data-active={col >= range.left && col <= range.right}
-            style={{ left: gutter + col * colWidth }}>{columnName(col)}</div>
+          <div key={col} role="columnheader" aria-label={columnName(col)} data-col={col} data-active={col >= range.left && col <= range.right}
+            style={{ left: gutter + columnLayout.top(col), width: columnLayout.height(col) }}>
+            {columnName(col)}
+            {!readOnly && <button type="button" className="sheet-column-resize" data-col={col} tabIndex={col === active.col ? 0 : -1}
+              aria-label={`Изменить ширину столбца ${columnName(col)}`} title={`Ширина столбца ${columnName(col)}`} />}
+          </div>
         ))}
       </div>
       {visible}
@@ -244,6 +258,8 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
   useLayoutEffect(() => () => flushPosition.current?.(), []);
   const [error, setError] = useState('');
   const drag = useRef(false);
+  const resize = useRef(null);
+  const [resizeGuide, setResizeGuide] = useState(null);
   const [draft, setDraft] = useState(null);
   const liveDraft = useRef(null);
   const [headerRange, setHeaderRange] = useState(null);
@@ -261,9 +277,11 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
     }
     return result;
   }, [calculation, sheet]);
-  const { edits, images, usedRows, usedCols } = useMemo(() => {
+  const { edits, images, rowHeights, columnWidths, usedRows, usedCols } = useMemo(() => {
     const edits = new Map();
     const images = new Map();
+    const rowHeights = new Map(current.rowHeights);
+    const columnWidths = new Map();
     let usedRows = Math.max(1, current.rows);
     let usedCols = Math.max(1, current.cols);
     for (const [row, col, source] of current.images ?? []) {
@@ -274,6 +292,14 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
     }
     for (const change of changes) {
       if (change.sheet !== sheet) continue;
+      if (change.height !== undefined) {
+        rowHeights.set(change.row, change.height);
+        continue;
+      }
+      if (change.width !== undefined) {
+        columnWidths.set(change.col, change.width);
+        continue;
+      }
       const key = keyFor(change.row, change.col);
       edits.set(key, change);
       if (changesCellContent(change)) {
@@ -283,14 +309,15 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
       usedRows = Math.max(usedRows, change.row + 1);
       usedCols = Math.max(usedCols, change.col + 1);
     }
-    return { edits, images, usedRows, usedCols };
+    return { edits, images, rowHeights, columnWidths, usedRows, usedCols };
   }, [changes, sheet, current]);
   const data = useMemo(() => ({ values, fills, edits, images, formulas }), [values, fills, edits, images, formulas]);
-  const layout = useMemo(() => sheetRowLayout(images), [images]);
-  const view = useViewport(scroll, layout);
+  const rowLayout = useMemo(() => sheetRowLayout(images, rowHeights), [images, rowHeights]);
+  const columnLayout = useMemo(() => sheetColumnLayout(current.columnWidths, columnWidths), [current.columnWidths, columnWidths]);
   const rows = Math.min(maxRows, Math.max(100, usedRows + 25, headerRange ? range.bottom + 1 : range.bottom + 16));
   const cols = Math.min(maxCols, Math.max(26, usedCols + 5, headerRange ? range.right + 1 : range.right + 4));
   const gutter = Math.max(50, String(rows).length * 8 + 16);
+  const view = useViewport(scroll, rowLayout, columnLayout, gutter);
   const stats = useMemo(() => summary(data, range), [data, range]);
   const activeKey = keyFor(active.row, active.col);
   const raw = asText(readValue(data, activeKey, true));
@@ -306,18 +333,18 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
   }, [focused]);
   useLayoutEffect(() => {
     const area = scroll.current;
-    const x = active.col * colWidth;
-    const y = layout.top(active.row);
-    const height = layout.height(active.row);
-    if (x < area.scrollLeft) area.scrollLeft = x;
-    else if (x + gutter + colWidth > area.scrollLeft + area.clientWidth) {
-      area.scrollLeft = x + gutter + colWidth - area.clientWidth;
-    }
-    if (y < area.scrollTop) area.scrollTop = y;
-    else if (y + heading + height > area.scrollTop + area.clientHeight) {
-      area.scrollTop = y + heading + height - area.clientHeight;
-    }
-  }, [active, sheet, gutter, inline, layout]);
+    const x = columnLayout.top(active.col);
+    const y = rowLayout.top(active.row);
+    const width = columnLayout.height(active.col);
+    const height = rowLayout.height(active.row);
+    const viewWidth = Math.max(0, area.clientWidth - gutter);
+    const viewHeight = Math.max(0, area.clientHeight - heading);
+    if (x < area.scrollLeft || width > viewWidth) area.scrollLeft = x;
+    else if (x + width > area.scrollLeft + viewWidth) area.scrollLeft = x + width - viewWidth;
+    if (y < area.scrollTop || height > viewHeight) area.scrollTop = y;
+    else if (y + height > area.scrollTop + viewHeight) area.scrollTop = y + height - viewHeight;
+    // Resizing a header must not scroll back to an offscreen active cell.
+  }, [active, sheet, gutter, inline]);
   useLayoutEffect(() => {
     if (!inline) return;
     const field = editor.current;
@@ -354,7 +381,7 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
   }
   useImperativeHandle(ref, () => ({
     commit: () => finish(),
-    hasPendingEdit: () => liveDraft.current !== null,
+    hasPendingEdit: () => liveDraft.current !== null || resize.current !== null,
     hasPendingImages: () => imageReaders.current.size > 0,
     async waitForImages() {
       while (imageReaders.current.size) {
@@ -403,8 +430,52 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
     if (key === 'Enter') select({ row: active.row + step, col: active.col });
     if (key === 'Tab') select({ row: active.row, col: active.col + step });
   }
+  function applySize(axis, index, original, size) {
+    if (size === original) return;
+    onChange([{ sheet, [axis]: index, [axis === 'row' ? 'height' : 'width']: size }]);
+  }
+  function startResize(event, handle) {
+    if (readOnly || resize.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    finish();
+    focusGrid();
+    const axis = resizeAxis(handle);
+    const index = Number(handle.dataset[axis]);
+    const original = (axis === 'row' ? rowLayout : columnLayout).height(index);
+    const bounds = handle.parentElement.getBoundingClientRect();
+    const scale = (axis === 'row' ? bounds.height : bounds.width) / original || 1;
+    const start = pointerPosition(event, axis);
+    resize.current = { axis, index, original, scale, start, pointer: event.pointerId, sheet };
+    setResizeGuide({ axis, index, size: original });
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+  function pointerSize(event, gesture) {
+    const distance = (pointerPosition(event, gesture.axis) - gesture.start) / gesture.scale;
+    return resizeSize(gesture.axis, gesture.original + distance);
+  }
+  function moveResize(event) {
+    const gesture = resize.current;
+    if (gesture?.pointer !== event.pointerId) return;
+    const size = pointerSize(event, gesture);
+    setResizeGuide(current => current?.size === size ? current : { axis: gesture.axis, index: gesture.index, size });
+  }
+  function finishResize(event, cancel = false) {
+    const gesture = resize.current;
+    if (gesture?.pointer !== event.pointerId) return;
+    resize.current = null;
+    setResizeGuide(null);
+    if (!cancel && !readOnly && gesture.sheet === sheet) {
+      applySize(gesture.axis, gesture.index, gesture.original, pointerSize(event, gesture));
+    }
+  }
   function press(event) {
     if (event.button !== 0 || event.target === editor.current) return;
+    const handle = event.target.closest(resizeHandle);
+    if (handle) {
+      drag.current = false;
+      return startResize(event, handle);
+    }
     const cell = event.target.dataset.cell;
     const col = event.target.dataset.col;
     const row = event.target.dataset.row;
@@ -419,8 +490,8 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
     } else {
       // Selecting a column must not scroll to the millionth row.
       const area = scroll.current;
-      select({ row: Number(row ?? layout.at(area.scrollTop)),
-        col: Number(col ?? Math.ceil(area.scrollLeft / colWidth)) });
+      select({ row: Number(row ?? rowLayout.at(area.scrollTop)),
+        col: Number(col ?? columnLayout.at(area.scrollLeft)) });
       setHeaderRange(selectionRange({ row: Number(row ?? 0), col: Number(col ?? 0) },
         { row: Number(row ?? (rows - 1)), col: Number(col ?? (cols - 1)) }));
     }
@@ -574,6 +645,28 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
     const { key, shiftKey } = event;
     const mod = event.ctrlKey || event.metaKey;
     if (event.altKey) return;
+    if (key === 'Escape' && resize.current) {
+      event.preventDefault();
+      event.stopPropagation();
+      const pointerId = resize.current.pointer;
+      finishResize({ pointerId }, true);
+      if (scroll.current.hasPointerCapture(pointerId)) scroll.current.releasePointerCapture(pointerId);
+      return;
+    }
+    const handle = event.target.closest(resizeHandle);
+    if (handle) {
+      const axis = resizeAxis(handle);
+      const [shrink, grow] = axis === 'row' ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight'];
+      if (!readOnly && !mod && (key === shrink || key === grow)) {
+        event.preventDefault();
+        event.stopPropagation();
+        const index = Number(handle.dataset[axis]);
+        const original = (axis === 'row' ? rowLayout : columnLayout).height(index);
+        const delta = (key === grow ? 1 : -1) * (shiftKey ? 10 : 1);
+        applySize(axis, index, original, resizeSize(axis, original + delta));
+      }
+      return;
+    }
     let { row, col } = active;
     if (mod && event.code === 'KeyA') {
       event.preventDefault();
@@ -615,7 +708,7 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
   const inputProps = { maxLength: maxCellLength, rows: 1, spellCheck: false, value: draft?.value ?? raw,
     onChange: type, onKeyDown: editKey, onBlur: () => finish() };
   return (
-    <div className="sheet-grid" style={{ '--sheet-col': colWidth + 'px', '--sheet-row': sheetRowHeight + 'px' }}
+    <div className="sheet-grid" style={{ '--sheet-row': sheetRowHeight + 'px' }}
       onPaste={paste}>
       {fillToolbar && createPortal(
         <FillPalette fill={readFill(data, activeKey)} disabled={readOnly} onApply={fillSelection} />,
@@ -635,7 +728,9 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
       </div>
       <div ref={scroll} className="sheet-scroll" role="grid" tabIndex={0} aria-label={current.name}
         aria-readonly={Boolean(readOnly)} aria-rowcount={rows} aria-colcount={cols} aria-multiselectable="true"
-        onKeyDown={navigate} onPointerDown={press} onPointerOver={extend} onPointerUp={() => { drag.current = false; }}
+        data-resizing={resizeGuide?.axis} onKeyDown={navigate} onPointerDown={press} onPointerOver={extend}
+        onPointerMove={moveResize} onPointerUp={event => { drag.current = false; finishResize(event); }}
+        onLostPointerCapture={event => finishResize(event, true)} onPointerCancel={event => finishResize(event, true)}
         onDoubleClick={event => { if (event.target.dataset.cell) startEdit('cell'); }}
         onCopy={copy} onCut={copy} onDragOver={dragPicture} onDrop={dropPicture}>
         <textarea ref={keys} className="sheet-keys" aria-label={'Ячейка ' + address(active)}
@@ -645,15 +740,21 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
             startEdit('cell', event.target.value);
             event.target.value = ' ';
           }} />
-        <div className="sheet-surface" style={{ width: gutter + cols * colWidth, height: heading + layout.top(rows) }}>
-          <Cells data={data} layout={layout} view={view} rows={rows} cols={cols} gutter={gutter} range={range} active={active} />
+        <div className="sheet-surface" style={{ width: gutter + columnLayout.top(cols), height: heading + rowLayout.top(rows) }}>
+          <Cells data={data} rowLayout={rowLayout} columnLayout={columnLayout} view={view} rows={rows} cols={cols}
+            gutter={gutter} range={range} active={active} readOnly={readOnly} />
           <div className="sheet-range" aria-hidden="true" style={{
-            top: heading + layout.top(range.top), left: gutter + range.left * colWidth,
-            width: colWidth * (range.right - range.left + 1), height: layout.top(range.bottom + 1) - layout.top(range.top),
+            top: heading + rowLayout.top(range.top), left: gutter + columnLayout.top(range.left),
+            width: columnLayout.top(range.right + 1) - columnLayout.top(range.left),
+            height: rowLayout.top(range.bottom + 1) - rowLayout.top(range.top),
           }} />
           {inline && <textarea ref={editor} {...inputProps} className="sheet-editor" aria-label={'Изменить ' + address(active)}
-            style={{ top: heading + layout.top(active.row), left: gutter + active.col * colWidth,
-              '--sheet-row': layout.height(active.row) + 'px' }} />}
+            style={{ top: heading + rowLayout.top(active.row), left: gutter + columnLayout.top(active.col),
+              width: columnLayout.height(active.col), '--sheet-row': rowLayout.height(active.row) + 'px' }} />}
+          {resizeGuide && <div className="sheet-resize-guide" data-axis={resizeGuide.axis} aria-hidden="true"
+            style={resizeGuide.axis === 'row'
+              ? { top: heading + rowLayout.top(resizeGuide.index) + resizeGuide.size }
+              : { left: gutter + columnLayout.top(resizeGuide.index) + resizeGuide.size }} />}
         </div>
       </div>
       <div className="sheet-bottom">

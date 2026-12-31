@@ -204,6 +204,8 @@ The grid editor supports local **.xlsx** files only. For a workbook stored onlin
 
 Choose **Таблица** in the bottom toolbar. **Новая XLSX** creates a workbook in the current folder. **Открыть файл** imports a copy. Drag an XLSX file into a folder frame to import it there. To edit an existing workbook in place, open the folder that contains it. Click a preview cell to start editing on the card, or choose **Редактировать на канвасе** in its header. The card menu still offers **Открыть рядом с канвасом** for a split pane.
 
+**Row and column sizes.** Drag the right edge of a column header to adjust its width, or the bottom edge of a row header to adjust its height. This works in the canvas editor and in a spreadsheet tab. Orbiwise autosaves the sizes in the XLSX file so Excel can use them when it opens the workbook.
+
 ![A local sales workbook with four revenue cells selected and their sum and mean shown below](docs/images/spreadsheet-xlsx.png)
 
 Click a cell and type to replace its contents. Double-click or press `F2` to edit. Press `Enter` to move down, `Tab` to move right or `Escape` to cancel the current edit. Use the formula bar for longer values and formulas, and enter an address such as `B12` or `A2:C30` in the address box to jump to a range. Drag or Shift-click to select cells. Copy and paste tab-separated blocks, check the selection count, sum and mean, or switch worksheets along the bottom.
@@ -213,7 +215,7 @@ Click a cell and type to replace its contents. Double-click or press `F2` to edi
 - **Formulas** such as arithmetic, `SUM`, `AVERAGE` and `IF` recalculate as you edit. The formula bar shows the original formula. Orbiwise uses the saved result when it cannot evaluate a formula and requests recalculation in Excel on open. Start a value with an apostrophe to enter text literally.
 - **Pictures** can be pasted or dropped into a cell, or selected with **Вставить изображение в ячейку**. Use PNG or JPEG up to 4 MiB each. Saving embeds the picture as a cell value in the XLSX file. Excel versions with **Place in Cell** display it in the same cell.
 - **Fill colors** are available in a spreadsheet tab. Select a cell or range and click **Заливка** next to the file name. Choose a preset or a custom color, or use **Без заливки** to clear it. Saving writes the fill to the XLSX file for Excel.
-- **Limits** include 32 MiB per file, 100,000 populated cells per workbook, 32,767 characters per cell and 5,000 cells per copy, paste or save. Large or complex workbooks can hit additional size and processing limits.
+- **Limits** include 32 MiB per file, 100,000 populated cells per workbook, 32,767 characters per cell, 5,000 cells per copy or paste and 5,000 changes per save. Large or complex workbooks can hit additional size and processing limits.
 
 **Ask about a workbook.** Save the file, connect its card directly to a chat and check **Контекст**. Orbiwise includes a sample of saved cells from `A1:H8` on each sheet. For a question about the full dataset, ask Codex to read the workbook at the linked path and name the sheet, range and calculation you need. For the example above, try “Sum revenue in I2:I17 by channel and compare the last two weeks.”
 

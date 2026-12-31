@@ -27,7 +27,7 @@ export function SpreadsheetPreview({ sheet, index, changes, onOpenCell, accessib
   }, [sheet, rows, columns]);
   const grid = base.map(row => row.map(cell => ({ ...cell })));
   for (const edit of changes ?? []) {
-    if (edit.sheet !== index || edit.row >= rows || edit.col >= columns) continue;
+    if (edit.sheet !== index || edit.height !== undefined || edit.width !== undefined || edit.row >= rows || edit.col >= columns) continue;
     const cell = grid[edit.row][edit.col];
     if (changesCellContent(edit)) cell.value = edit.image ? 'Изображение' : edit.value.slice(0, 100);
     if (edit.fill !== undefined) cell.fill = edit.fill;

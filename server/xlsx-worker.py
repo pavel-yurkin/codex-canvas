@@ -12,6 +12,7 @@ import sys
 import tempfile
 import zipfile
 from bisect import bisect_left, bisect_right
+from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
@@ -20,6 +21,7 @@ from xml.parsers import expat
 sys.path.append(os.path.dirname(__file__))
 from xlsx_cell_images import CellImage, MAX_IMAGE_OUTPUT, WorkbookImages, decode_image, number
 from xlsx_cell_styles import WorkbookStyles, index as style_index
+from xlsx_dimensions import MAX_COLUMN_WIDTH, MAX_ROW_HEIGHT, column_widths, resize_columns, row_height, set_row_height
 
 MIB = 1024 * 1024
 MAX_ROWS, MAX_COLS = 1048576, 16384
@@ -201,6 +203,22 @@ def cell_value(cell, shared, formats, epoch1904):
     return [] if value is None else [value]
 
 
+@dataclass
+class SheetEdits:
+    cells: dict = field(default_factory=dict)
+    heights: dict = field(default_factory=dict)
+    widths: dict = field(default_factory=dict)
+
+
+def axis_edit(item, axis, field, limits):
+    index, size = item.get(axis), item[field]
+    bound, limit = limits
+    if (item.keys() != {'sheet', axis, field} or type(index) is not int or not 0 <= index < bound
+            or type(size) is not int or not 1 <= size <= limit):
+        fail(400, 'Проверь номер и размер строки или столбца.')
+    return index, size
+
+
 def change_map(changes):
     if not isinstance(changes, list) or not 1 <= len(changes) <= 5000:
         fail(400, 'Выбери от 1 до 5000 ячеек для изменения.')
@@ -209,12 +227,25 @@ def change_map(changes):
         if not isinstance(item, dict):
             fail(400, 'Проверь данные ячеек.')
         sheet, row, col = (item.get(key) for key in ('sheet', 'row', 'col'))
-        if (any(type(n) is not int or n < 0 for n in (sheet, row, col))
+        if type(sheet) is not int or sheet < 0:
+            fail(400, 'Проверь номер листа.')
+        if sheet not in grouped:
+            grouped[sheet] = SheetEdits()
+        edits = grouped[sheet]
+        if 'height' in item:
+            index, size = axis_edit(item, 'row', 'height', (MAX_ROWS, MAX_ROW_HEIGHT))
+            edits.heights[index] = size
+            continue
+        if 'width' in item:
+            index, size = axis_edit(item, 'col', 'width', (MAX_COLS, MAX_COLUMN_WIDTH))
+            edits.widths[index] = size
+            continue
+        if (any(type(n) is not int or n < 0 for n in (row, col))
                 or row >= MAX_ROWS or col >= MAX_COLS):
             fail(400, 'Проверь координаты ячейки.')
         if 'value' not in item and 'fill' not in item:
             fail(400, 'Укажи новое значение или заливку ячейки.')
-        change = grouped.setdefault(sheet, {}).setdefault((row, col), {})
+        change = edits.cells.setdefault((row, col), {})
         if 'fill' in item:
             color = item['fill']
             if color is not None and (not isinstance(color, str) or not CELL_COLOR.fullmatch(color)):
@@ -273,6 +304,8 @@ def check_edits(root, updates):
     protection = root.find(p + 'sheetProtection')
     if protection is not None and protection.get('sheet', '1') not in ('false', '0'):
         fail(422, 'Лист защищён. Сними защиту в Excel или создай копию.')
+    if not updates:
+        return
     targets = sorted(updates)
 
     def check_range(ref, targets, allow_corner):
@@ -309,14 +342,18 @@ def cell_style(cell, row, col, columns):
     return spans[i][2] if i >= 0 and col < spans[i][1] else 0
 
 
-def change_sheet(root, updates, images, styles):
+def change_sheet(root, edits, images, styles):
+    updates = edits.cells
     check_edits(root, updates)
     p = prefix(root)
     data = root.find(p + 'sheetData')
     if data is None:
         fail()
+    if edits.widths:
+        resize_columns(root, data, p, edits.widths, MAX_COLS, fail)
+    if not updates and not edits.heights:
+        return
     rows = {}
-    wanted = {r for r, c in updates}
     number = -1
     for row in data.findall(p + 'row'):
         number = int(row.get('r', number + 2)) - 1
@@ -326,8 +363,13 @@ def change_sheet(root, updates, images, styles):
         rows[number] = row
     if len(rows) != len(data):
         fail(422, UNSAFE)
+    for index, height in edits.heights.items():
+        if index not in rows:
+            rows[index] = ET.Element(p + 'row', r=str(index + 1))
+        set_row_height(rows[index], height)
     dim = root.find(p + 'dimension')
-    if dim is not None:
+    if dim is not None and updates:
+        wanted = {r for r, c in updates}
         a, _, b = dim.get('ref').partition(':')
         start, end = coords(a), coords(b or a)
         first = address(min(start[0], min(wanted)), min(start[1], min(c for r, c in updates)))
@@ -382,12 +424,17 @@ def sheet_values(root, shared, formats, epoch1904, preview, budget, images, styl
     cells = []
     cell_images = []
     fills = []
+    heights = []
     columns = column_styles(root)
     r = -1
     for row in data.findall(p + 'row'):
         r = int(row.get('r', r + 2)) - 1
         if not 0 <= r < MAX_ROWS:
             fail()
+        if not preview:
+            height = row_height(row)
+            if height is not None:
+                heights.append([r, height])
         c = -1
         for cell in row.findall(p + 'c'):
             if cell.get('r'):
@@ -431,6 +478,12 @@ def sheet_values(root, shared, formats, epoch1904, preview, budget, images, styl
         result['images'] = cell_images
     if fills:
         result['fills'] = fills
+    if not preview:
+        widths = column_widths(root, p, MAX_COLS)
+        if widths:
+            result['columnWidths'] = widths
+        if heights:
+            result['rowHeights'] = heights
     return result
 
 
@@ -585,7 +638,7 @@ def process(package, edits, mode):
             if styles_path is None:
                 styles_path = add_styles_part(rels, types, names, changed)
             changed[styles_path] = xml_bytes(styles.tree)
-        recalculate = any('value' in change for updates in edits.values() for change in updates.values())
+        recalculate = any('value' in change for changes in edits.values() for change in changes.cells.values())
         if recalculate:
             set_recalculation(book, rels, types, changed)
         return write_changes(package, changed, recalculate)

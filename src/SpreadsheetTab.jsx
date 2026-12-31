@@ -81,7 +81,7 @@ export default function SpreadsheetTab({ node, focused, onLocate, inline = false
     {book ? <>
       {!inline && <div className="spreadsheet-hint" role="status">
         {loading ? 'Обновляем…' : <>
-          {dirty && <>Изменено ячеек · {changes.length} · </>}
+          {dirty && <>Изменений · {changes.length} · </>}
           <span>{saveStatus}</span> · XLSX · Поддерживаемые формулы пересчитываются сразу.
         </>}
       </div>}

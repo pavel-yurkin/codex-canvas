@@ -78,6 +78,30 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.ok(result.ok(), method + ' ' + suffix + ' ' + result.status())
     await result.finished()
   }
+  const cellSize = (target, dimension) => target.evaluate((element, dimension) =>
+    Number.parseFloat(getComputedStyle(element)[dimension]), dimension)
+  function checkSize(actual, expected, label) {
+    assert.ok(Math.abs(actual - expected) <= 1, `${label}: expected ${expected}px, got ${actual}px`)
+  }
+  async function resizeHeader(handle, target, dimension, delta) {
+    await handle.waitFor()
+    const handleBounds = await handle.boundingBox()
+    const cellBounds = await target.boundingBox()
+    const before = await cellSize(target, dimension)
+    assert.ok(handleBounds && cellBounds && before > 0)
+    const distance = delta * cellBounds[dimension] / before
+    const x = handleBounds.x + handleBounds.width / 2
+    const y = handleBounds.y + handleBounds.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    try {
+      await page.mouse.move(x + (dimension === 'width' ? distance : 0),
+        y + (dimension === 'height' ? distance : 0), { steps: 4 })
+    } finally { await page.mouse.up() }
+    const after = await cellSize(target, dimension)
+    checkSize(after, before + delta, `Dragged ${dimension}`)
+    return after
+  }
   const created = new Set()
   async function submit(name) {
     await exchange('POST', '', () => button(dialog, name).click())
@@ -99,6 +123,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   const viewportTransform = () => page.locator('.react-flow__viewport').evaluate(element => getComputedStyle(element).transform)
   const original = await readFile(file(book))
   assert.deepEqual((await readWorkbook(original)).sheets[0].cells, [])
+  const columnWidth = await resizeHeader(grid.locator('.sheet-column-resize[data-col="0"]'), cell('A1'), 'width', 28)
   await cell('A1').click()
   const paste = text => page.evaluate(text => {
     const clipboardData = new DataTransfer()
@@ -152,6 +177,13 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(await viewportTransform(), camera, 'Editing must preserve the canvas camera')
   }
   await checkCardGeometry()
+  const inlineAddress = nodeEditor.getByLabel('Адрес ячейки или диапазон')
+  await inlineAddress.fill('A1')
+  await inlineAddress.press('Enter')
+  await nodeGrid.locator('[data-cell="A1"][data-current="true"]').waitFor()
+  const rowHeight = await resizeHeader(nodeGrid.locator('.sheet-row-resize[data-row="0"]'), cell('A1'), 'height', 16)
+  checkSize(await cellSize(cell('A1'), 'width'), columnWidth, 'Column width after switching to the card')
+  await checkCardGeometry()
   assert.equal(await cell('B4').innerText(), '65')
   await cell('B3').dblclick()
   await nodeEditor.locator('.sheet-editor').fill('27')
@@ -163,7 +195,6 @@ for await (const line of createInterface({ input: process.stdin })) {
   await page.locator('.toast-error').filter({ hasText: 'В таблице есть правки' }).waitFor()
   assert.ok(await nodeEditor.isVisible())
 
-  const inlineAddress = nodeEditor.getByLabel('Адрес ячейки или диапазон')
   await inlineAddress.fill('A5')
   await inlineAddress.press('Enter')
   await nodeGrid.locator('[data-cell="A5"][data-current="true"]').waitFor()
@@ -208,10 +239,16 @@ for await (const line of createInterface({ input: process.stdin })) {
   assert.equal(savedSheet.images.length, 1)
   assert.deepEqual(savedSheet.images[0].slice(0, 2), [4, 0])
   assert.match(savedSheet.images[0][2], /^data:image\/png;base64,/u)
+  assert.deepEqual(savedSheet.columnWidths.map(entry => entry.slice(0, 2)), [[0, 1]])
+  assert.deepEqual(savedSheet.rowHeights.map(entry => entry[0]), [0])
+  checkSize(savedSheet.columnWidths[0][2], columnWidth, 'Saved XLSX column width')
+  checkSize(savedSheet.rowHeights[0][1], rowHeight, 'Saved XLSX row height')
   await button(workbookNode, 'Свернуть таблицу').click()
   await inline.waitFor({ state: 'hidden' })
   await button(card, 'Открыть таблицу').click()
   await page.reload()
+  checkSize(await cellSize(cell('A1'), 'width'), columnWidth, 'Reloaded column width')
+  checkSize(await cellSize(cell('A1'), 'height'), rowHeight, 'Reloaded row height')
   assert.equal(await cell('A4').innerText(), 'Итого')
   await cell('A5').locator('img').waitFor()
   await cell('B4').click()
@@ -329,7 +366,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   await jump('XFD1048576')
   await paste('Конец')
   await jump('A1')
-  await grid.locator('[data-col="1"]').click()
+  await grid.locator('[role="columnheader"][data-col="1"]').click()
   assert.equal(await address.inputValue(), 'B1:B1048576')
   assert.equal(await grid.evaluate(element => element.scrollTop), 0)
   assert.ok(await grid.getByRole('gridcell').count() < 1000)
@@ -476,7 +513,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   errors.splice(conflictLog, 1)
 
   assert.deepEqual(errors, [])
-  console.log('XLSX in-card and tab editing, fixed card geometry, cell images, live formulas, fill colors, autosave, conflicts and import passed in', browser.browserType().name())
+  console.log('XLSX in-card and tab editing, row and column resizing, fixed card geometry, cell images, live formulas, fill colors, autosave, conflicts and import passed in', browser.browserType().name())
 } catch (error) {
   console.error(errors)
   if (page) console.error(await page.locator('body').innerText().catch(() => ''))

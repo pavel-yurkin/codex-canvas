@@ -4,26 +4,33 @@ export const maxChanges = 5000;
 export const maxCellLength = 32_767;
 export const tooManyCells = 'Выбери не больше 5 000 ячеек за один раз.';
 export const sheetRowHeight = 28;
+export const sheetColumnWidth = 136;
+export const minSheetRowHeight = 16;
+export const maxSheetRowHeight = 545;
+export const minSheetColumnWidth = 32;
+export const maxSheetColumnWidth = 1785;
 const imageRowHeight = 72;
 
-// Keep the virtual grid sparse even if the workbook uses the last Excel row.
-export function sheetRowLayout(images) {
-  const imageRows = new Set(Array.from(images.keys(), key => Math.floor(key / maxCols)));
-  const sorted = [...imageRows].sort((a, b) => a - b);
-  const height = row => imageRows.has(row) ? imageRowHeight : sheetRowHeight;
-  function top(row) {
+// Store only the prefix corrections to the default size, including negative corrections.
+function sheetAxisLayout(sizes, standard, count) {
+  const sorted = [...sizes].filter(([, pixels]) => pixels !== standard).sort(([a], [b]) => a - b);
+  const corrections = [0];
+  for (const [, pixels] of sorted) corrections.push(corrections.at(-1) + pixels - standard);
+
+  const height = index => sizes.get(index) ?? standard;
+  function top(index) {
     let first = 0;
     let last = sorted.length;
     while (first < last) {
       const middle = Math.floor((first + last) / 2);
-      if (sorted[middle] < row) first = middle + 1;
+      if (sorted[middle][0] < index) first = middle + 1;
       else last = middle;
     }
-    return row * sheetRowHeight + first * (imageRowHeight - sheetRowHeight);
+    return index * standard + corrections[first];
   }
   function at(offset) {
     let first = 0;
-    let last = Math.min(maxRows, Math.floor(offset / sheetRowHeight) + 1);
+    let last = count;
     while (first + 1 < last) {
       const middle = Math.floor((first + last) / 2);
       if (top(middle) <= offset) first = middle;
@@ -32,6 +39,36 @@ export function sheetRowLayout(images) {
     return first;
   }
   return { top, height, at };
+}
+
+function applySizes(sizes, edits, count, minimum, maximum) {
+  for (const [index, pixels] of edits) {
+    if (Number.isInteger(index) && index >= 0 && index < count && Number.isFinite(pixels)) {
+      sizes.set(index, Math.min(maximum, Math.max(minimum, pixels)));
+    }
+  }
+}
+
+export function sheetRowLayout(images, heights = []) {
+  const sizes = new Map();
+  for (const key of images.keys()) {
+    const row = Math.floor(key / maxCols);
+    if (row >= 0 && row < maxRows) sizes.set(row, imageRowHeight);
+  }
+  applySizes(sizes, heights, maxRows, minSheetRowHeight, maxSheetRowHeight);
+  return sheetAxisLayout(sizes, sheetRowHeight, maxRows);
+}
+
+export function sheetColumnLayout(widths = [], edits = []) {
+  const sizes = new Map();
+  for (const [start, end, pixels] of widths) {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || !Number.isFinite(pixels)) continue;
+    const width = Math.min(maxSheetColumnWidth, Math.max(minSheetColumnWidth, pixels));
+    const limit = Math.min(end, maxCols);
+    for (let col = Math.max(0, start); col < limit; col++) sizes.set(col, width);
+  }
+  applySizes(sizes, edits, maxCols, minSheetColumnWidth, maxSheetColumnWidth);
+  return sheetAxisLayout(sizes, sheetColumnWidth, maxCols);
 }
 
 export function columnName(index) {

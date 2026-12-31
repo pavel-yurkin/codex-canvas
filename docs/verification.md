@@ -110,6 +110,8 @@ The spreadsheet check (`node scripts/check-spreadsheets.mjs`) covers XLSX creati
 
 For focused XLSX verification, run `node --test server/xlsx.test.js tests/spreadsheet-api.test.js tests/xlsx-context.test.js`. The worker and API tests cover Excel cell images, original styles and formulas, fill serialization, scoped files and versioned restoration. The chat context tests check the source path, worksheet names, formulas and A1:H8 sample, along with previews after saves or external changes.
 
+The resize checks drag a column header in a tab and a row header in the inline editor. They verify the grid sizes after saving and reloading, and confirm that the resized dimensions are in the XLSX file. The worker tests cover imported column spans and preserve hidden, grouping and style attributes when a span is split.
+
 The session check (`node scripts/check-session.mjs`) restarts the browser with a disposable profile and synthetic folders. It checks automatic reopening, direct links, explicit closure, missing folders, canvas and graph cameras, late chat synchronization, split panes, pins, draft text, image attachments and chat settings. The reading check (`node scripts/check-reading-positions.mjs`) covers Markdown, deferred chat history and focus across a split. Both accept `BROWSER=webkit`.
 
 The drawing check covers each tool, a fast eraser gesture, constrained shapes, width and color changes, undo and redo, panning, zoom and reload. It checks both the saved data and canvas pixels. The graph check verifies background routing, selection, node and folder dragging, position reset, and keyboard navigation.

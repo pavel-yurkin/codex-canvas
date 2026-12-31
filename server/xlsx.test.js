@@ -12,6 +12,8 @@ const redPixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7
 const greenPixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGNg+MUARAAG3QH1LFN0AQAAAABJRU5ErkJggg=='
 const picture = (row, col, image = redPixel) => ({ ...edit(row, col, ''), image })
 const fill = (row, col, color, sheet = 0) => ({ sheet, row, col, fill: color })
+const height = (row, pixels, sheet = 0) => ({ sheet, row, height: pixels })
+const width = (col, pixels, sheet = 0) => ({ sheet, col, width: pixels })
 
 function excelImageCells(bytes) {
   const python = process.platform === 'win32' ? 'python.exe' : 'python3'
@@ -92,6 +94,24 @@ test('XLSX saves sparse fills on empty, formula and image cells independently of
   assert.deepEqual([sheet.rows, sheet.cols], [3, 2])
 })
 
+test('XLSX saves row heights and column widths sparsely alongside cell edits, images and formulas', async () => {
+  const first = await editWorkbook(await blankWorkbook(), [edit(0, 0, '10'), edit(1, 0, '=A1+1'), picture(2, 1)])
+  const { updated, result } = await editAndReadWorkbook(first, [
+    height(0, 37), height(1048575, 545), width(0, 145), width(16383, 1785),
+    height(0, 49), width(0, 146), edit(0, 0, '12'),
+  ])
+  const [sheet] = result.sheets
+  assert.deepEqual(sheet.rowHeights, [[0, 49], [1048575, 545]])
+  assert.deepEqual(sheet.columnWidths, [[0, 1, 146], [16383, 16384, 1785]])
+  assert.deepEqual(sheet.cells, [[0, 0, 12], [1, 0, '=A1+1', '=A1+1']])
+  assert.deepEqual(sheet.images, [[2, 1, redPixel]])
+  assert.deepEqual([sheet.rows, sheet.cols], [3, 2])
+  assert.deepEqual(excelImageCells(updated), { B3: redPixel.split(',')[1] })
+  const preview = (await readWorkbook(updated, { preview: true })).sheets[0]
+  assert.equal(preview.rowHeights, undefined)
+  assert.equal(preview.columnWidths, undefined)
+})
+
 test('Named XLSX edits preserve formulas and Excel cell images and reject stale versions', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'orbiwise-xlsx-edit-'))
   t.after(() => rm(folder, { recursive: true, force: true }))
@@ -162,6 +182,56 @@ function fixture(bytes, transform) {
     'sys.stdout.buffer.write(out.getvalue())',
   ].join('\n')], { input: bytes })
 }
+
+test('XLSX reads imported dimensions and resizes sections of existing column spans without changing their other attributes', async () => {
+  const source = fixture(await blankWorkbook(), [
+    'files["xl/calcChain.xml"] = "<calcChain/>"',
+    'files[rels] = files[rels].replace("</Relationships>", \'<Relationship Id="rId2" Type="r/calcChain" Target="calcChain.xml"/></Relationships>\')',
+    'files[one] = """<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+    '<x:dimension ref="B2"/><x:sheetFormatPr defaultRowHeight="15"/>',
+    '<x:cols><x:col min="2" max="6" width="8.7109375" style="1" hidden="1" outlineLevel="2" bestFit="1"/></x:cols>',
+    '<x:cols><x:col min="9" max="12" width="10" collapsed="1" customWidth="1"/></x:cols>',
+    '<x:sheetData><x:row r="2" ht="30" hidden="1" collapsed="1" outlineLevel="1" customFormat="1" s="1" spans="2:2">',
+    '<x:c r="B2"><x:f>1+2</x:f><x:v>3</x:v></x:c></x:row></x:sheetData></x:worksheet>"""',
+  ].join('\n'))
+  const [initial] = (await readWorkbook(source)).sheets
+  assert.deepEqual(initial.rowHeights, [[1, 40]])
+  assert.deepEqual(initial.columnWidths, [[1, 6, 61], [8, 12, 70]])
+  const { updated, result: { sheets: [sheet] } } = await editAndReadWorkbook(source, [
+    height(1, 53), height(3, 1), width(0, 1), width(3, 137), width(7, 91),
+  ])
+  assert.deepEqual(sheet.rowHeights, [[1, 53], [3, 1]])
+  assert.deepEqual(sheet.columnWidths, [[0, 1, 1], [1, 3, 61], [3, 4, 137], [4, 6, 61], [7, 8, 91], [8, 12, 70]])
+  assert.deepEqual(sheet.cells, initial.cells)
+  fixture(updated, [
+    'from xml.etree import ElementTree as ET',
+    'tree = ET.fromstring(files[one])',
+    'assert [node.tag.split("}")[-1] for node in tree] == ["dimension", "sheetFormatPr", "cols", "cols", "sheetData"]',
+    'assert tree.find("{*}dimension").get("ref") == "B2"',
+    'groups = tree.findall("{*}cols")',
+    'assert [[(col.get("min"), col.get("max")) for col in group] for group in groups] == [[("1","1"), ("2","3"), ("4","4"), ("5","6")], [("8","8"), ("9","12")]]',
+    'for col in groups[0][1:]: assert col.get("style") == "1" and col.get("hidden") == "1" and col.get("outlineLevel") == "2"',
+    'assert groups[0][1].get("bestFit") == groups[0][3].get("bestFit") == "1"',
+    'assert groups[0][2].get("bestFit") is None and groups[0][2].get("customWidth") == "1"',
+    'assert groups[1][1].get("collapsed") == "1"',
+    'rows = tree.find("{*}sheetData")',
+    'assert rows[0].attrib == dict(r="2", ht="39.75", hidden="1", collapsed="1", outlineLevel="1", customFormat="1", s="1", spans="2:2", customHeight="1")',
+    'assert rows[1].attrib == dict(r="4", ht="0.75", customHeight="1")',
+    'assert files["xl/calcChain.xml"] == "<calcChain/>" and "forceFullCalc" not in files[book]',
+  ].join('\n'))
+})
+
+test('XLSX rejects invalid axis edits and applies worksheet protection to resizing', async () => {
+  const blank = await blankWorkbook()
+  for (const change of [height(0, 0), height(0, 546), height(1048576, 40), height(0, '40'), height(1, 40, 1),
+    width(0, -1), width(0, 1786), width(16384, 100), width(0, 12.5), width(0, true),
+    { ...height(1, 40), col: 2, value: 'cell' }, { ...height(1, 40), width: 100 }]) {
+    await assert.rejects(editWorkbook(blank, [change]), { status: 400 })
+  }
+  const protectedSheet = fixture(blank, 'files[one] = files[one].replace("</worksheet>", \'<sheetProtection sheet="1"/></worksheet>\')')
+  await assert.rejects(editWorkbook(protectedSheet, [height(0, 50)]), { status: 422 })
+  await assert.rejects(editWorkbook(protectedSheet, [width(0, 100)]), { status: 422 })
+})
 
 test('Imported XLSX fills resolve solid colors and changing them preserves the original style and formulas', async () => {
   const source = fixture(await blankWorkbook(), [

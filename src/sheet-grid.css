@@ -99,14 +99,30 @@
   border-right: 1px solid var(--line-strong);
   border-bottom: 1px solid var(--line-strong);
 }
-.sheet-scroll [role="columnheader"] { position: absolute; width: var(--sheet-col); cursor: s-resize; }
+.sheet-scroll [role="columnheader"] { position: absolute; cursor: s-resize; }
 .sheet-scroll :is([role="rowheader"], .sheet-corner) { position: sticky; top: auto; left: 0; z-index: 3; }
 .sheet-scroll [role="rowheader"] { cursor: e-resize; }
 .sheet-scroll [data-active="true"] { color: var(--accent-text); background: var(--accent-wash); }
+.sheet-column-resize, .sheet-row-resize {
+  position: absolute;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  touch-action: none;
+}
+.sheet-column-resize { top: 0; right: 0; bottom: 0; width: 9px; cursor: col-resize; }
+.sheet-row-resize { left: 0; right: 0; bottom: 0; height: 9px; cursor: row-resize; }
+.sheet-column-resize:hover, .sheet-row-resize:hover,
+.sheet-column-resize:focus-visible, .sheet-row-resize:focus-visible { background: var(--accent-wash); outline-offset: -2px; }
+.sheet-scroll[data-resizing="col"], .sheet-scroll[data-resizing="col"] * { cursor: col-resize; }
+.sheet-scroll[data-resizing="row"], .sheet-scroll[data-resizing="row"] * { cursor: row-resize; }
+.sheet-resize-guide { position: absolute; z-index: 2; background: var(--accent); pointer-events: none; }
+.sheet-resize-guide[data-axis="col"] { top: 0; bottom: 0; width: 2px; }
+.sheet-resize-guide[data-axis="row"] { left: 0; right: 0; height: 2px; }
 .sheet-row [role="gridcell"] {
   position: absolute;
   top: 0;
-  width: var(--sheet-col);
   height: var(--sheet-row);
   padding: 0 7px;
   line-height: calc(var(--sheet-row) - 1px);
@@ -146,7 +162,6 @@
 .sheet-range { pointer-events: none; z-index: 1; }
 .sheet-scroll .sheet-editor {
   z-index: 2;
-  width: var(--sheet-col);
   height: var(--sheet-row);
   padding: 0 5px;
   outline: none;

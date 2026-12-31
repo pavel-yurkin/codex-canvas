@@ -25,12 +25,19 @@ const clean = {
   error: '', saveFailed: false, saving: false, loading: false,
 };
 const pushHistory = (stack, entry) => [...stack.slice(-39), entry];
-const keyOf = edit => edit.sheet * maxRows * maxCols + keyFor(edit.row, edit.col);
+function keyOf(edit) {
+  if (edit.height !== undefined) return `${edit.sheet}:row:${edit.row}`;
+  if (edit.width !== undefined) return `${edit.sheet}:col:${edit.col}`;
+  return edit.sheet * maxRows * maxCols + keyFor(edit.row, edit.col);
+}
 const oversizedSave = body => new Blob([JSON.stringify(body)]).size > maxSpreadsheetSaveBytes;
 function unwrittenChanges(changes, sent) {
   return changes.flatMap(edit => {
     const written = sent.get(keyOf(edit));
     if (!written) return [edit];
+    if (edit.height !== undefined || edit.width !== undefined) {
+      return edit.height === written.height && edit.width === written.width ? [] : [edit];
+    }
     const { sheet, row, col, value, image, fill } = edit;
     const changedContent = value !== written.value || image !== written.image;
     const changedFill = fill !== written.fill;
@@ -260,7 +267,7 @@ function createDocument(id) {
         }
       }
       if (next.size > maxChanges) {
-        doc.update({ error: 'Сохрани текущие правки. За раз можно изменить до 5000 ячеек.' });
+        doc.update({ error: 'Сохрани текущие правки. За раз можно внести до 5000 изменений.' });
         return false;
       }
       const updated = [...next.values()];

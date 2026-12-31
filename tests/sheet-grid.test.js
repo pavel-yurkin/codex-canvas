@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   address, columnName, copyRange, keyFor, maxChanges, maxCols, maxRows,
   indexCells, parseAddress, parseTSV, pendingNumber, selectionRange,
+  maxSheetColumnWidth, maxSheetRowHeight, minSheetColumnWidth, minSheetRowHeight,
+  sheetColumnLayout, sheetColumnWidth, sheetRowHeight, sheetRowLayout,
 } from '../src/sheet-grid.js';
 
 test('Cell navigation covers Excel limits and rejects malformed or out-of-bounds addresses', () => {
@@ -28,6 +30,48 @@ test('Sparse lookup is reused until a sheet is replaced, including the last Exce
   assert.equal(indexCells(cells), index);
   assert.equal(indexCells([[0, 0, 'new']]).get(0)[2], 'new');
   assert.equal(index.get(0)[2], 'old');
+});
+
+test('Row geometry keeps custom and picture heights sparse through Excel’s last row', () => {
+  const last = maxRows - 1;
+  const images = new Map([[keyFor(2, 0), true], [keyFor(4, 0), true], [keyFor(4, 7), true]]);
+  const heights = new Map([[last, 900], [3, 10], [2, sheetRowHeight]]);
+  const { top, height, at } = sheetRowLayout(images, heights);
+
+  assert.equal(height(0), sheetRowHeight);
+  assert.equal(height(2), sheetRowHeight, 'an explicit default height overrides the picture height');
+  assert.equal(height(3), minSheetRowHeight);
+  assert.equal(height(4), 72);
+  assert.equal(height(last), maxSheetRowHeight);
+  assert.equal(top(4), 3 * sheetRowHeight + minSheetRowHeight);
+  assert.equal(top(last), last * sheetRowHeight + minSheetRowHeight + 72 - 2 * sheetRowHeight);
+  assert.equal(top(maxRows), top(last) + height(last));
+  for (const row of [0, 2, 3, 4, 5, 800_000, last]) {
+    assert.equal(at(top(row)), row);
+    assert.equal(at(top(row + 1) - 0.25), row);
+  }
+  assert.equal(at(-20), 0);
+  assert.equal(at(top(maxRows) + 10), last);
+});
+
+test('Column geometry uses imported width spans and overrides through the last Excel column', () => {
+  const last = maxCols - 1;
+  const spans = [[1, 4, 50], [3, 5, 100], [last - 1, maxCols, 150]];
+  const edits = [[2, 240], [3, 20], [last, 2000]];
+  const { top, height, at } = sheetColumnLayout(spans, edits);
+
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(height), [sheetColumnWidth, 50, 240, minSheetColumnWidth, 100, sheetColumnWidth]);
+  assert.equal(height(last - 1), 150);
+  assert.equal(height(last), maxSheetColumnWidth);
+  assert.equal(top(5), sheetColumnWidth + 50 + 240 + minSheetColumnWidth + 100);
+  assert.equal(top(last), top(5) + (last - 6) * sheetColumnWidth + 150);
+  assert.equal(top(maxCols), top(last) + height(last));
+  for (const col of [0, 1, 2, 3, 4, 5, 15_000, last - 1, last]) {
+    assert.equal(at(top(col)), col);
+    assert.equal(at(top(col + 1) - 0.25), col);
+  }
+  assert.equal(at(-20), 0);
+  assert.equal(at(top(maxCols) + 10), last);
 });
 
 test('Selection sums use the XLSX number rules before the first save', () => {
