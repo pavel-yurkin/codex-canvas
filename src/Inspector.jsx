@@ -1,16 +1,18 @@
 import { isSpreadsheet } from './spreadsheets.js';
 import { isPresentation } from './presentations.js';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArchiveRestore, ArrowLeft, ArrowUpRight, ChevronRight, EyeOff, File, FileText, Folder,
+import { ArchiveRestore, ArrowLeft, ArrowUpRight, ChevronRight, EyeOff, File, FileText, Folder, Globe,
   FolderOpen, Image, LayoutDashboard, MessageSquare, Pencil, Plus, Presentation, Table2, RefreshCw, StickyNote, X } from 'lucide-react';
 import { CardRemovalActions, isContextMenuKey } from './CanvasContextMenu.jsx';
 import { canDeleteCard, isRemovalKey } from './canvas-removal.js';
 import { canvasStroke } from './canvas-colors.js';
+import { canRenameMarkdownFile } from './board.js';
 import { fileManager } from './platform.js';
 import { readViewState, saveViewState, trackPosition } from './view-state.js';
 
 const nodeDetails = {
   workspace: { Icon: LayoutDashboard, label: 'Доска' },
+  link: { Icon: Globe, label: 'Веб-ссылка' },
   frame: { Icon: Folder, label: 'Папка' },
   folder: { Icon: Folder, label: 'Папка' },
   file: { Icon: File, label: 'Файл' },
@@ -72,9 +74,8 @@ function Tree({ parentId, level = 0, ...tree }) {
       },
     };
     return (
-      <div key={node.id}>
-        <div className={`tree-row${selectedId === node.id ? ' current' : ''}`} data-hidden={node.hidden}
-          style={{ paddingInlineStart: 3 + level * 17 }}>
+      <div key={node.id} style={{ '--tree-indent': level * 17 + 'px' }}>
+        <div className={`tree-row${selectedId === node.id ? ' current' : ''}`} data-hidden={node.hidden}>
           {hasChildren ? (
             <button type="button" className="tree-disclosure" aria-label={label} title={label}
               aria-expanded={expanded} aria-controls={branchId} onClick={() => setExpanded(node.id, !expanded)} {...rowEvents}>
@@ -110,7 +111,7 @@ function Tree({ parentId, level = 0, ...tree }) {
           )}
         </div>
         {hasChildren && (
-          <div id={branchId} hidden={!expanded}>
+          <div id={branchId} className="tree-branch" hidden={!expanded}>
             {expanded && <Tree {...tree} parentId={node.id} level={level + 1} />}
           </div>
         )}
@@ -298,6 +299,7 @@ export default memo(function Inspector({ board, title, node, run, visible, close
     onContextMenu: (event, item) => onContextMenu(event, item.id, item.kind === 'frame' ? newFolderAction(item.id) : undefined),
     onOpenFolder, onVisibility, onRemove };
   const { Icon, label } = node ? detailsFor(node) : {};
+  const markdownRename = canRenameMarkdownFile(node);
   const artifact = node?.archived && node.artifactPath;
   const filePath = artifact || node?.path;
   const backLabel = previousFolder && `Назад: ${previousFolder.title}`;
@@ -336,8 +338,9 @@ export default memo(function Inspector({ board, title, node, run, visible, close
           </div>
           <div className="inspect-title">
             <h2>{node.title}</h2>
-            {(!node.imported || node.kind === 'chat') && !['folder', 'file'].includes(node.kind) && (
-              <button type="button" className="icon-btn" title="Переименовать" aria-label="Переименовать" onClick={() => rename(node)}><Pencil size={14} /></button>
+            {(markdownRename || ((!node.imported || node.kind === 'chat') && !['folder', 'file', 'markdown'].includes(node.kind))) && (
+              <button type="button" className="icon-btn" title={markdownRename ? 'Переименовать файл' : 'Переименовать'}
+                aria-label={markdownRename ? 'Переименовать файл' : 'Переименовать'} onClick={() => rename(node)}><Pencil size={14} /></button>
             )}
           </div>
           {filePath && <button type="button" className="path-link" title={filePath} onClick={() => reveal(node.id)}>

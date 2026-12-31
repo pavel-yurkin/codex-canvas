@@ -30,6 +30,7 @@ async function start(url = base) {
     const send = json => route.fulfill({ json })
     if (pathname === '/api/workspaces') return send({ workspaces: folders })
     const [, id, endpoint] = pathname.match(/^\/api\/workspaces\/(alpha|beta)\/(.+)$/) ?? []
+    if (endpoint === 'folders') return send({ folders: [] })
     if (endpoint === 'board') {
       boards.push(id)
       return send({ root: '/' + id, nodes: [chat, note], edges: [] })

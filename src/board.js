@@ -1,6 +1,7 @@
 import { presentationSize, presentationExtension, maxPresentationBytes } from './presentations.js';
 import { spreadsheetExtension, spreadsheetSize, maxSpreadsheetBytes } from './spreadsheets.js';
 import { workspaceAPIPath } from './workspace-api.js';
+import { webLinkSize } from './web-links.js';
 
 export async function api(path, method = 'GET', body) {
   const response = await fetch(workspaceAPIPath(path), {
@@ -154,10 +155,15 @@ export function canSaveChatTranscript(node) {
   return node.kind === 'chat' && Boolean(node.threadId || node.messages?.length);
 }
 
+export function canRenameMarkdownFile(node) {
+  return node?.kind === 'markdown' && Boolean(node.path && node.id) && !node.vaultNote && !node.folderOnly && !node.id.startsWith('file-');
+}
+
 export function dimensions(kind, parent) {
   if (kind === 'spreadsheet') return spreadsheetSize;
   if (kind === 'presentation') return presentationSize;
   if (kind === 'workspace') return { width: 300, height: 110 };
+  if (kind === 'link') return webLinkSize;
   if (kind === 'chat') return { width: 310, height: 122 };
   if (kind === 'sticky') return { width: 224, height: 174 };
   if (kind === 'markdown') return { width: 320, height: 248 };

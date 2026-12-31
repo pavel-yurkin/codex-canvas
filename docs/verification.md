@@ -1,12 +1,26 @@
 # Verification
 
-Use Node.js 24+, pnpm and Python 3.9+ (`python3` on your executable search path). Run these checks in a disposable copy if a running launcher serves this checkout. The server reads `dist/` on each request. The following commands copy the application and test inputs, leaving local workspaces and the original build in place.
+Use Node.js 24+, pnpm and Python 3.9+ (`python.exe` on Windows, `python3` on macOS and Linux). Run these checks in a disposable copy if a running launcher serves this checkout. The server reads `dist/` on each request. The following commands copy the application and test inputs, leaving local workspaces and the original build in place.
 
 ```sh
 scratch=$(mktemp -d)
 mkdir "$scratch/app"
 cp -R index.html package.json pnpm-lock.yaml pnpm-workspace.yaml vite.config.js public src server tests scripts macos "$scratch/app/"
 cd "$scratch/app"
+pnpm install --frozen-lockfile
+pnpm build
+pnpm test
+```
+
+Run the equivalent from the repository root in PowerShell on Windows.
+
+```powershell
+$verifyRoot = Join-Path ([IO.Path]::GetTempPath()) ('orbiwise-verify-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $verifyRoot | Out-Null
+$verifyCopy = New-Item -ItemType Directory -Path (Join-Path $verifyRoot 'app')
+$verifyInputs = 'index.html', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.js', 'public', 'src', 'server', 'tests', 'scripts', 'windows'
+Copy-Item -LiteralPath $verifyInputs -Destination $verifyCopy.FullName -Recurse
+Set-Location -LiteralPath $verifyCopy.FullName
 pnpm install --frozen-lockfile
 pnpm build
 pnpm test
@@ -32,6 +46,17 @@ curl -fsS "$base/api/workspaces"
 
 Health and listing should leave the roots untouched. The explicit legacy board request initializes only the temporary legacy folder. The folder list then includes its `default` ID. Stop this test server with Ctrl+C.
 
+Set the same server options in PowerShell. Use `Invoke-RestMethod` for the four requests above, with the printed loopback address as the base URL.
+
+```powershell
+$env:PORT = '0'
+$env:CANVAS_VAULT_DIR = Join-Path $verifyRoot 'legacy'
+$env:CANVAS_WORKSPACES_DIR = Join-Path $verifyRoot 'storage'
+$env:CODEX_HOME = Join-Path $verifyRoot 'codex'
+$env:CANVAS_CODEX_BIN = Join-Path $verifyRoot 'no-cli'
+pnpm start
+```
+
 The static server tests in `server/static-files.test.js` use temporary files. They cover HTML and asset cache headers, rejected paths, full MP4 playback requests, byte ranges, invalid ranges and body-free HEAD responses. To check the animated theme manually, select **Аниме**, pause the clip, resume it and switch tabs. The clip should keep its position when paused and stop when the page is hidden.
 
 On macOS, check the Swift launcher in an empty temporary directory after building.
@@ -43,6 +68,12 @@ plutil -lint "$scratch/Applications/Orbiwise.app/Contents/Info.plist"
 ```
 
 These commands check packaging without launching another server or replacing your installed app.
+
+On Windows, verify packaging in the disposable copy with the .NET 8 SDK. The installer reports the path to the packaged executable.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\Install-Orbiwise.ps1 -InstallDirectory (Join-Path $verifyRoot 'launcher') -NoDesktopShortcut
+```
 
 ## Chat forks
 
@@ -63,7 +94,7 @@ To check the interface without a live CLI, start the temporary server above and 
 
 ## Browser
 
-After building, run `pnpm test:browser` with Google Chrome, Poppler, LibreOffice and `zip` installed. Playwright Core is a development dependency. Most checks serve local fixtures to the browser. The full integration check runs a real loopback server and a simulated CLI, with temporary storage roots. It never needs a signed-in account.
+After building, run `pnpm test:browser` with Google Chrome, Poppler and LibreOffice installed. The PowerPoint fixture uses `python.exe` on Windows and `zip` on macOS and Linux. Playwright Core is a development dependency. Most checks serve local fixtures to the browser. The full integration check runs a real loopback server and a simulated CLI, with temporary storage roots. It never needs a signed-in account.
 
 ```sh
 pnpm test:browser
@@ -71,23 +102,27 @@ SHOTS="$scratch/screens" node scripts/check-orbiwise.mjs
 node scripts/check-tables.mjs dist "$scratch/table.png"
 ```
 
-The integration check covers the seven themes, folder creation, dropping a connector on a card, link labels, Markdown links on disk, backlinks, navigation, split panes, the context picker, sending a message, reloading, drawing, graph navigation, disconnecting, export, renaming and creating the example. It verifies the exact sources passed to the CLI. The optional `SHOTS` directory receives screenshots of synthetic data.
+The integration check (`node scripts/check-orbiwise.mjs`) covers the scrollable theme menu, keyboard navigation, all registered themes, folder creation, dropping a connector on a card, link labels, Markdown links on disk, backlinks, navigation, split panes, the context picker, sending a message, reloading, drawing, graph navigation, disconnecting, export, renaming and creating the example. It verifies the exact sources passed to the CLI, deferred Codex history, automatic and manual chat titles, and explicit Markdown export of chat transcripts. The optional `SHOTS` directory receives screenshots of synthetic data.
 
-The spreadsheet check (`node scripts/check-spreadsheets.mjs`) uses a temporary folder and Python 3.9+. It verifies local XLSX creation and import, range paste, formulas, undo and redo, tab drafts, saved bytes and canvas previews. Saving an imported copy must leave the original and the other workbook unchanged. Set `BROWSER=webkit` to use an installed Playwright WebKit.
+The spreadsheet check (`node scripts/check-spreadsheets.mjs`) covers XLSX creation and import, cell images, live formulas, range paste, fixed card geometry during inline editing, and draft transfer between the card and full tab. It exercises preset and custom fills in the full tab toolbar, clearing colors, and retaining cell values, formulas and fills across save and reload. Committed edits autosave, edits made during an in-flight save use the returned file version, and undo and redo restore the exact saved workbook bytes. A file version conflict preserves the newer workbook and the local draft. The refresh confirmation pauses autosave, and **Сбросить и обновить** discards the pending edits.
+
+For focused XLSX verification, run `node --test server/xlsx.test.js tests/spreadsheet-api.test.js tests/xlsx-context.test.js`. The worker and API tests cover Excel cell images, original styles and formulas, fill serialization, scoped files and versioned restoration. The chat context tests check the source path, worksheet names, formulas and A1:H8 sample, along with previews after saves or external changes.
 
 The session check (`node scripts/check-session.mjs`) restarts the browser with a disposable profile and synthetic folders. It checks automatic reopening, direct links, explicit closure, missing folders, canvas and graph cameras, late chat synchronization, split panes, pins, draft text, image attachments and chat settings. The reading check (`node scripts/check-reading-positions.mjs`) covers Markdown, deferred chat history and focus across a split. Both accept `BROWSER=webkit`.
 
 The drawing check covers each tool, a fast eraser gesture, constrained shapes, width and color changes, undo and redo, panning, zoom and reload. It checks both the saved data and canvas pixels. The graph check verifies background routing, selection, node and folder dragging, position reset, and keyboard navigation.
 
-The folder menu check hides a parent and the active workspace, reloads the page and restores them. It also opens and cancels the Trash confirmation. Any request that would modify the test catalog fails the check.
+The folder menu check (`node scripts/check-folder-menu.mjs`) verifies the main board section, indentation in the startup picker, lazy discovery of unopened nested folders, and a single registration request when opening a folder on its own canvas. It checks Back navigation, duplicate prevention, hiding and restoring folders across reloads, and cancellation of the Trash confirmation. Run `node --test tests/nested-workspaces.test.js tests/workspace-menu.test.js` for catalog ancestry, folder discovery without creating a layout, path validation and registration across server restarts.
+
+The web link check (`node scripts/check-web-links.mjs`) verifies URL paste on the canvas, plain text paste inside Markdown, manual creation from **Ссылка**, preview title and image, opening the original URL with its query and fragment, JSON Canvas export, and removal of the card without a file operation. Browser fixtures serve the preview and destination locally. Run `node --test server/link-preview.test.js tests/web-link-board.test.js` to check preview fetch restrictions, DNS and redirect validation, raster signatures, saved URL cards and URL context passed to a linked chat.
 
 The canvas removal check verifies Delete, Backspace, toolbar and context menu actions, cancellation, hiding and restoring cards, closing deleted tabs and retrying after a partial failure. It covers chat transcripts, unopened chats, unsent drafts and mixed selections. A temporary workspace registry moves files to a test directory in place of the system Trash.
 
 The [quick chat checks](#quick-chat-placement) use a temporary server, two workspaces and a simulated CLI. They cover keyboard and toolbar placement, saved bindings, split panes, drafts and the model settings sent to Codex.
 
-The folder creation check uses the board writer in a temporary directory. It verifies the sidebar context menu in an empty workspace, a populated tree and a narrow pane. It checks keyboard access, cancellation, nested paths on disk, placement, focus and reload.
+The folder creation check (`node scripts/check-folder-creation.mjs`) uses the board writer in a temporary directory. It verifies the sidebar context menu in empty, populated and narrow layouts, including vertical guides at successive expanded levels. It checks keyboard access, cancellation, nested paths on disk, placement, focus and reload. A click inside a frame selects the deepest enclosing frame. The test persists larger and smaller dimensions using the resize handles, checks controls on a card inside the frame and verifies double-click navigation in a narrow layout.
 
-The Markdown creation check places empty notes on a temporary board and inside a nested folder at a reduced zoom level. It verifies the click position, filenames, Escape cancellation and the file picker for importing an existing note.
+The Markdown creation check (`node scripts/check-markdown-creation.mjs`) covers placement at reduced zoom, imported notes, toolbar order, **5** for Markdown and physical **N** for a sticky note with a Russian keyboard layout. It verifies inline geometry, autosave, moving an unsaved draft to a tab, and actual file renaming from a card. Renaming preserves file bytes, the H1, the open editor and the canvas node, updates generated links, and keeps a synchronized `.markdown` file in the same folder after a rescan.
 
 The chat check renders a synthetic reply in a narrow tab. It checks inline and display math, literal code, unsupported TeX, scroll position and a chart that loads only on click. It also checks that the chart can handle input without access to the parent document. The HTTP tests in `tests/chat-visualization-api.test.js` cover path restrictions, file limits and response headers using temporary folders.
 
@@ -113,15 +148,16 @@ node scripts/check-chat-shortcuts.mjs
 BROWSER=webkit node scripts/check-chat-shortcuts.mjs
 ```
 
-For a manual check, open a disposable workspace and use the [default shortcuts](../README.md#quick-chats).
+For a manual check, open a disposable workspace and use the [default shortcuts](../README.md#quick-chats). Use `Ctrl` on Windows and `⌘` on macOS for quick chats.
 
 | Action | Expected result |
 | --- | --- |
 | Select **Рука** and press 1 through 4 individually. Then press the physical V key in either keyboard layout. | The digits leave the hand active. V selects the cursor. |
-| Press ⌘1, switch to ⌘3 and cancel with Escape, V or a second ⌘3. | The highlighted model changes. No chat or transcript is created. |
-| Zoom out, press ⌘2 and click inside a nested folder. | One Sol Ultra card appears under the pointer. The message field has focus, the zoom stays the same and the transcript belongs to the inner folder. |
+| Press 5 and cancel with Escape. Press the physical N key in either keyboard layout. | 5 arms Markdown placement. N arms sticky note placement. |
+| Use quick chat 1, switch to quick chat 3 and cancel with Escape, V or the same shortcut again. | The highlighted model changes. No chat or transcript is created. |
+| Zoom out, use quick chat 2 and click inside a nested folder. | One Sol Ultra card appears under the pointer. The message field has focus, the zoom stays the same and the chat belongs to the inner folder. |
 | Repeat the placement from a chat tab that has an unsent draft. | A separate card appears on the canvas. Returning to the original tab restores its draft. |
-| Assign ⌘4 to **Создать и привязать**, place a chat, reload and press ⌘4. | The same chat opens in a tab. No duplicate is created. |
+| Assign quick chat 4 to **Создать и привязать**, place a chat, reload and use the same shortcut again. | The same chat opens in a tab. No duplicate is created. |
 
 ## Performance
 

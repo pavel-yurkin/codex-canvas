@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hiddenFoldersKey, readHiddenFolders, setFolderHidden, workspaceMenu } from '../src/workspace-menu.js'
+import { hiddenFoldersKey, readHiddenFolders, setFolderHidden, workspaceFolderTree, workspaceMenu } from '../src/workspace-menu.js'
 
 function storage(t, value) {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
@@ -36,6 +36,26 @@ test('The legacy workspace is available only when active or needed for parent na
   assert.deepEqual(visible('a'), ['default', 'a', 'b'])
   assert.deepEqual(visible('default'), visible('a'))
   assert.equal(workspaceMenu(catalog, 'a', new Set(['default'])).parent.id, 'default')
+})
+
+test('The active main board comes first and physical folders fill gaps between saved boards', () => {
+  const main = { id: 'balance', title: 'balance', root: 'C:\\work\\balance' }
+  const unrelated = { id: 'other', title: 'Other', root: 'C:\\other' }
+  const child = { id: 'mobs', title: 'mobs', root: 'C:\\work\\balance\\data\\mobs',
+    parentWorkspaceId: main.id, pathFromParent: 'data/mobs' }
+  const data = { title: 'data', root: 'C:\\work\\balance\\data', path: 'data' }
+  const additional = { title: 'actors', root: 'C:\\work\\balance\\data\\actors', path: 'data/actors' }
+  const discoveries = new Map([[main.root, [data]], [data.root, [child, additional]]])
+  const { mainRow, rows, activeBranch } = workspaceFolderTree([unrelated, child, main], child.id, new Set(), discoveries)
+  assert.equal(mainRow.workspace.id, main.id)
+  assert.deepEqual(rows.map(({ workspace, depth }) => [workspace.title, depth]), [
+    ['balance', 0], ['data', 1], ['mobs', 2], ['actors', 2], ['Other', 0],
+  ])
+  assert.deepEqual(activeBranch, new Set([child.root, data.root, main.root]))
+  assert.equal(rows.find(row => row.workspace === additional).scope, main.id)
+  const picker = workspaceFolderTree([unrelated, child, main])
+  assert.equal(picker.rows[0].workspace.id, unrelated.id)
+  assert.equal(picker.mainRow, undefined)
 })
 
 test('Only workspace IDs persist and restoring one folder keeps the others hidden', t => {

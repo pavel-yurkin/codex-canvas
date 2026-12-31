@@ -1,12 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Background, ConnectionMode, MarkerType, MiniMap, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore, useStoreApi } from '@xyflow/react';
-import { ArrowDownToLine, ArrowUpRight, Check, File as FileIcon, FileText, Folder, FolderOpen,
+import { ArrowDownToLine, ArrowUpRight, Check, File as FileIcon, FileText, Folder, FolderOpen, Globe,
   Hand, Image, LayoutDashboard, Link2, Map as MapIcon, Maximize, MessageSquare, Minus, Mouse, MousePointer2, Network, PanelLeft, Pencil, Plus, StickyNote, Table2, Touchpad, X } from 'lucide-react';
-import { api, absolutePosition, byDepth, canvasFileKind, dimensions, frameAt, frameTargets,
+import { api, absolutePosition, byDepth, canRenameMarkdownFile, canvasFileKind, dimensions, frameAt, frameTargets,
   importCanvasFile, nextMarkdownName, placeAtRoot, placeInFrame, streamChat } from './board.js';
 import { boardConnection, changedSources, chatReference, handleSide, linkedFile } from './connections.js';
 import { isSpreadsheet, spreadsheetSize } from './spreadsheets.js';
-import { checkSheets, refreshOpenSheets } from './spreadsheet-store.js';
+import { checkSheets, flushSheets, refreshOpenSheets } from './spreadsheet-store.js';
 import { isPresentation, presentationFormats, presentationSize } from './presentations.js';
 import { PresentationTab, PresentationViewer } from './Presentation.jsx';
 import ConnectionPreview from './ConnectionPreview.jsx';
@@ -21,7 +21,7 @@ import { turnOptions } from './chat-run-options.js';
 import { linkedSources, maxSources } from './chat-sources.js';
 import CanvasContextMenu, { isContextMenuKey } from './CanvasContextMenu.jsx';
 import RemoveCardsDialog from './RemoveCardsDialog.jsx';
-import { canHideCard, isRemovalKey, planCardRemoval, removalPaths, removalRequest } from './canvas-removal.js';
+import { canDeleteCard, canHideCard, isRemovalKey, planCardRemoval, removalPaths, removalRequest } from './canvas-removal.js';
 import { fileManager, isWindows, recycleBin } from './platform.js';
 import { SelectionColors } from './CanvasColorPalette.jsx';
 import { canvasStroke, canvasTint } from './canvas-colors.js';
@@ -45,6 +45,7 @@ import { saveWorkspaceSession, useChatSession } from './workspace-session.js';
 import { readCanvasSession, saveCanvasSession } from './canvas-session.js';
 import { useViewportSession } from './viewport-session.js';
 import { CANVAS_TAB_ID, restoreWorkspace, updateWorkspace } from './workspace-tabs.js';
+import { maxWebLinkLength, webLink } from './web-links.js';
 
 const SpreadsheetDialog = lazy(() => import('./SpreadsheetDialog.jsx'));
 const SpreadsheetTab = lazy(() => import('./SpreadsheetTab.jsx'));
@@ -54,11 +55,11 @@ const tools = [
   { id: 'select', label: 'Курсор', key: 'V', Icon: MousePointer2 },
   { id: 'hand', label: 'Рука', key: 'H', Icon: Hand },
   { id: 'draw', label: 'Рисовать', key: 'P', Icon: Pencil },
-  { id: 'sticky', label: 'Стикер', key: '5', Icon: StickyNote },
+  { id: 'markdown', label: 'Markdown', key: '5', Icon: FileText, title: 'Создать заметку Markdown (5) · Shift + клик для импорта' },
   { id: 'frame', label: 'Папка', Icon: Folder },
   { id: 'workspace', label: 'Доска', Icon: LayoutDashboard },
-  { id: 'chat', label: 'Чат', Icon: MessageSquare },
-  { id: 'markdown', label: 'Markdown', key: 'N', Icon: FileText, title: 'Создать заметку Markdown · Shift + клик для импорта' },
+  { id: 'web-link', label: 'Ссылка', Icon: Globe, title: 'Добавить веб-ссылку' },
+  { id: 'sticky', label: 'Стикер', key: 'N', Icon: StickyNote },
   { id: 'spreadsheet', label: 'Таблица', Icon: Table2, title: 'Создать или импортировать XLSX' },
   { id: 'link', label: 'Связь', key: 'C', Icon: Link2 },
   { id: 'graph', label: 'Граф', key: 'G', Icon: Network },
@@ -74,8 +75,8 @@ const toolHints = {
 };
 
 const placementModes = new Set(['frame', 'chat', 'sticky', 'workspace', 'markdown']);
-const mediaKinds = new Set(['sticky', 'markdown', 'image', 'folder', 'file', 'workspace']);
-const icons = { frame: Folder, folder: Folder, file: FileIcon, chat: MessageSquare, sticky: StickyNote, markdown: FileText, image: Image };
+const mediaKinds = new Set(['sticky', 'markdown', 'image', 'folder', 'file', 'workspace', 'link']);
+const icons = { frame: Folder, folder: Folder, file: FileIcon, chat: MessageSquare, sticky: StickyNote, markdown: FileText, image: Image, link: Globe };
 const workspaceSuffix = workspaceId === 'default' ? '' : ':' + workspaceId;
 const draftStorageKey = 'codex-canvas-chat-drafts' + workspaceSuffix;
 const optionsStorageKey = 'codex-canvas-run-options' + workspaceSuffix;
@@ -221,8 +222,10 @@ function NameDialog({ dialog, pending, submit, close }) {
   const deleting = dialog.kind === 'trash';
   const labeling = dialog.kind === 'edge';
   const newChat = dialog.kind === 'chat' && !dialog.node;
-  const title = labeling ? 'Подпись связи' : dialog.kind === 'frame' ? 'Новая папка' : 'Новый чат';
-  const renameTitle = dialog.kind === 'chat' ? 'Переименовать чат' : 'Переименовать';
+  const newLink = dialog.kind === 'link' && !dialog.node;
+  const fileRename = canRenameMarkdownFile(dialog.node);
+  const title = labeling ? 'Подпись связи' : newLink ? 'Новая ссылка' : dialog.kind === 'frame' ? 'Новая папка' : 'Новый чат';
+  const renameTitle = fileRename ? 'Переименовать файл' : dialog.kind === 'chat' ? 'Переименовать чат' : 'Переименовать';
   const Icon = labeling ? Link2 : deleting ? Folder : icons[dialog.kind];
   const [presetId, setPresetId] = useState('');
   useEffect(() => {
@@ -249,11 +252,14 @@ function NameDialog({ dialog, pending, submit, close }) {
           <label htmlFor="item-name">Текст на стрелке</label>
           <input id="item-name" ref={inputRef} maxLength={80}
             defaultValue={dialog.edge.label ?? ''} placeholder="Оставь пустым, чтобы убрать подпись" />
+        </> : newLink ? <>
+          <label htmlFor="item-name">URL страницы</label>
+          <input id="item-name" ref={inputRef} type="url" maxLength={maxWebLinkLength} placeholder="https://example.com" required />
         </> : <>
           <p><FolderOpen size={15} />{dialog.parent?.path || 'Корень папки'}</p>
-          <label htmlFor="item-name">Название</label>
-          <input id="item-name" ref={inputRef} required={!newChat} maxLength={100}
-            defaultValue={dialog.node?.title ?? dialog.suggestion ?? ''}
+          <label htmlFor="item-name">{fileRename ? 'Имя файла' : 'Название'}</label>
+          <input id="item-name" ref={inputRef} required={!newChat} maxLength={fileRename ? 109 : 100}
+            defaultValue={fileRename ? dialog.node.path.split('/').at(-1) : dialog.node?.title ?? dialog.suggestion ?? ''}
             placeholder={newChat ? 'Автоматически по первому сообщению' : dialog.kind === 'frame' ? 'Например, Дизайн' : undefined} />
           {newChat && <>
             <label htmlFor="chat-preset" className="preset-label">Настройки Codex</label>
@@ -269,7 +275,7 @@ function NameDialog({ dialog, pending, submit, close }) {
           <button type="button" ref={cancelRef} className="button outline" onClick={close} disabled={pending}>Отмена</button>
           <button type="submit" className={deleting ? 'button danger' : 'button primary'} disabled={pending}>{deleting
             ? pending ? 'Перемещаем…' : 'В Корзину'
-            : pending ? 'Сохранение…' : dialog.node || labeling ? 'Сохранить' : 'Создать'}</button>
+            : pending ? 'Сохранение…' : newLink ? 'Добавить ссылку' : dialog.node || labeling ? 'Сохранить' : 'Создать'}</button>
         </div>
       </form>
     </div>
@@ -288,10 +294,12 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   const viewport = useViewportSession('orbiwise-viewport:' + workspaceId);
   const [previous] = useState(() => readCanvasSession(workspaceId, initialBoard.nodes));
   const [selectedIds, setSelectedIds] = useState(previous.selectedIds);
+  const [paneFrameId, setPaneFrameId] = useState(null);
   const selection = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedId = selectedIds.length === 1 ? selectedIds[0] : null;
   const [openedChatId, setOpenedChatId] = useState(previous.openedChatId);
-  function setSelectedId(id) {
+  function setSelectedId(id, fromPane = false) {
+    setPaneFrameId(fromPane ? id : null);
     setSelectedIds(current => {
       const next = typeof id === 'function' ? id(current.length === 1 ? current[0] : null) : id;
       return next ? [next] : [];
@@ -421,7 +429,8 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     ?? board.root.split(/[\\/]/).filter(Boolean).at(-1) ?? 'Рабочая папка';
   const boardTitle = showGraph ? 'Граф связей' : workspaceTitle;
   const inspectorNode = showGraph || navigatorOpen ? null : selected;
-  const inspectorVisible = navigatorOpen || Boolean(inspectorNode && (inspectorNode.kind === 'frame' || detailsOpen));
+  const inspectorVisible = navigatorOpen || Boolean(inspectorNode && (detailsOpen ||
+    (inspectorNode.kind === 'frame' && inspectorNode.id !== paneFrameId)));
   const linkDocuments = useMemo(() => mergeNoteDocuments(board.nodes, linkedNotes.documents), [board.nodes, linkedNotes.documents]);
   const overviewHeadings = useMemo(() => new Map(linkedNotes.documents.map(note => [note.id, note.heading])), [linkedNotes.documents]);
   const noteIndex = useMemo(() => createNoteLinkIndex(linkDocuments), [linkDocuments]);
@@ -640,7 +649,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       setDialog({ kind: 'trash', node, title: node.title, path: boardRef.current.root + '/' + node.path });
       return;
     }
-    if (!items.every(canHideCard)) {
+    if (!items.every(canHideCard) && (action === 'hide' || !items.every(canDeleteCard))) {
       notify('Убери папки и ссылки на доски из выделения. Их можно удалить по отдельности.');
       return;
     }
@@ -937,12 +946,22 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       }
       const supported = files.filter(canvasFileKind);
       if (!supported.length) {
-        const text = clipboard?.getData('text/plain')?.trim();
-        if (!text?.startsWith(location.origin + '/?workspace=')) return;
-        const target = new URL(text).searchParams.get('workspace');
-        if (!target || target === workspaceId || !workspaces.some(item => item.id === target)) return;
-        event.preventDefault();
-        addWorkspaceLink(canvasInsertionPoint(), target);
+        const url = webLink(clipboard?.getData('text/plain') || clipboard?.getData('text/uri-list'));
+        if (!url) return;
+        const point = canvasInsertionPoint();
+        const page = new URL(url);
+        if (page.origin === location.origin && page.pathname === '/' && page.searchParams.has('workspace')) {
+          const target = page.searchParams.get('workspace');
+          if (!target || target === workspaceId || !workspaces.some(item => item.id === target)) return;
+          event.preventDefault();
+          addWorkspaceLink(point, target);
+        } else {
+          event.preventDefault();
+          const parent = frameAt(point, targetsRef.current);
+          changeMode('select');
+          closeContextMenu();
+          createWebLink(url, parent, insertionPosition('link', parent, point)).catch(error => notify(error.message, true));
+        }
         return;
       }
       event.preventDefault();
@@ -1390,6 +1409,14 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     return flow.screenToFlowPosition(canvasPointer.current || { x: left + width / 2, y: top + height / 2 });
   }
 
+  async function createWebLink(input, parent, pos) {
+    const url = webLink(input);
+    if (!url) throw new Error('Введи ссылку, которая начинается с http:// или https://.');
+    const node = await createCanvasNode({ kind: 'link', url }, parent, { ...pos, ...dimensions('link', parent) });
+    mergeNode(node);
+    open(node.id);
+  }
+
   async function addFiles(files, point, parent = frameAt(point, targetsRef.current)) {
     changeMode('select');
     closeContextMenu();
@@ -1592,10 +1619,12 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       suggestion: ('Обсудить · ' + first.title).slice(0, 100) });
   }
 
-  async function flushForMove(pendingEdges = edgeWrite.current) {
+  async function flushForMove(pendingEdges = edgeWrite.current, includedId) {
     await pendingEdges;
     const editor = workspaceSwitchRef.current;
-    await editor.flush(new Set(editor.drafts().map(([id]) => id)));
+    const ids = new Set(editor.drafts().map(([id]) => id));
+    if (includedId) ids.add(includedId);
+    await editor.flush(ids);
   }
 
   function rename(node) {
@@ -1614,6 +1643,22 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     setSavingDialog(true);
     try {
       const { node, kind, parent, pos, sources } = dialog;
+      if (!node && kind === 'link') {
+        await createWebLink(title, parent, pos);
+        setDialog(null);
+        return;
+      }
+      if (canRenameMarkdownFile(node)) {
+        const pendingEdges = edgeWrite.current;
+        const updated = await queueNodeWrite(node.id, async () => {
+          await flushForMove(pendingEdges, node.id);
+          return api('/nodes/' + node.id, 'PATCH', { title, expectedPath: node.path });
+        });
+        mergeNode({ ...updated, changedMarkdown: [...new Set([node.id, ...(updated.changedMarkdown ?? [])])] });
+        setDialog(null);
+        notify('Файл переименован');
+        return;
+      }
       if (node) await flushForMove();
       if (sources) await workspaceSwitchRef.current.flush(new Set(sources.map(source => source.id)));
       let item;
@@ -1735,7 +1780,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
         const current = new Map(boardRef.current.nodes.map(item => [item.id, item]));
         for (const item of items) {
           const node = current.get(item.id);
-          if (!node || node.path !== item.path || node.artifactPath !== item.artifactPath || node.threadId !== item.threadId) {
+          if (!node || node.path !== item.path || node.artifactPath !== item.artifactPath || node.threadId !== item.threadId || node.url !== item.url) {
             throw new Error('Карточка изменилась. Открой подтверждение заново.');
           }
         }
@@ -1754,7 +1799,8 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
             applyTrashBoard(updated, path => moved.has(path?.normalize('NFC')), removed.filter(item => item.kind === 'chat'));
           }
         }
-        if (!chats.length) notify(items.length === 1 ? 'Файл перемещён в Корзину' : 'Файлы перемещены в Корзину');
+        if (items.every(item => item.kind === 'link')) notify(items.length === 1 ? 'Ссылка удалена' : 'Ссылки удалены');
+        else if (!chats.length && !items.some(item => item.kind === 'link')) notify(items.length === 1 ? 'Файл перемещён в Корзину' : 'Файлы перемещены в Корзину');
         else notify(items.length === 1 ? 'Чат удалён из Orbiwise' : 'Выбранные карточки удалены');
       }
       setDialog(null);
@@ -1915,6 +1961,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
         connect({ source: linkStart, target: node.id });
       }
     } else if (mode === 'select') {
+      setPaneFrameId(null);
       if ((event.metaKey || event.ctrlKey) && (node.kind === 'chat' || canEditMarkdown(node) || isDocument(node))) {
         openTab(node.id);
         return;
@@ -2094,6 +2141,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       linkedSheets = sources.filter(isSpreadsheet).map(node => node.id);
       const notes = sources.filter(canEditMarkdown);
       if (notes.length) await workspaceSwitchRef.current.flush(new Set(notes.map(note => note.id)));
+      await flushSheets(linkedSheets);
       await streamChat(id, { text, files, options: turnOptions(options, catalog.models) }, event => {
         if (event.node) mergeNode(event.node);
         if (event.type === 'node' && !userSaved) {
@@ -2330,6 +2378,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   });
   const cardActions = useStableActions({
     saveSticky: (id, text) => saveStickyContent(id, 'text', text),
+    renameFile: rename,
     openStickerPalette: (event, id) => openContextMenu(event, [id], { picker: true }),
     saveStickyTitle: (id, title) => saveStickyField(id, 'title', title),
     openMarkdown, openCanvasMarkdown, closeCanvasMarkdown, openNote, openPresentation,
@@ -2387,8 +2436,15 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
     },
     onPaneClick: event => {
       if (panning) return;
-      if (placementModes.has(mode)) placeAt(event, mode);
-      else { closeChat(); setEdgeId(null); setLinkStart(null); }
+      if (placementModes.has(mode)) return placeAt(event, mode);
+      closeChat();
+      setEdgeId(null);
+      setLinkStart(null);
+      if (mode !== 'select') return;
+      const point = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+      const folder = frameAt(point, targetsRef.current);
+      // React Flow clears its previous selection after the pane click callback.
+      if (folder) queueMicrotask(() => setSelectedId(folder.id, true));
     },
     onDoubleClick: event => {
       if (mode !== 'select' || panning || !event.target.classList.contains('react-flow__pane')) return;
@@ -2407,6 +2463,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
       else if (canEditMarkdown(item.data.node)) openMarkdown(item.id);
       else if (item.type === 'chat') open(item.id);
       else if (item.type === 'workspace') openWorkspaceLink(item.data.node);
+      else if (item.type === 'link') window.open(item.data.node.url, '_blank', 'noopener,noreferrer');
       else if (item.type === 'folder') openNestedFolder(item.data.node.path);
       else if (isSpreadsheet(item.data.node)) openCanvasSpreadsheet(item.id);
       else if (isPresentation(item.data.node)) openPresentation(item.id);
@@ -2540,6 +2597,10 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
               disabled={seeding}
               onClick={event => {
                 if (id === 'spreadsheet') setDialog({ kind: 'spreadsheet' });
+                else if (id === 'web-link') {
+                  const point = canvasInsertionPoint();
+                  makeDialog('link', frameAt(point, targetsRef.current), point);
+                }
                 else if (id === 'markdown' && event.shiftKey) openMarkdownPicker();
                 else changeMode(mode === id && placementSlot === null ? 'select' : id);
               }}>
@@ -2629,7 +2690,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
 
         {mode === 'select' && !panning && !contextMenu && colorItems.length > 0 && (
           <SelectionColors key={edgeId ?? selectedIds.join(',')} items={colorItems} edgePoint={selectedEdge && edgePoint.current}
-            onRemove={!selectedEdge && colorItems.every(canHideCard) ? () => requestRemoval(colorItems) : null}
+            onRemove={!selectedEdge && (colorItems.every(canHideCard) || colorItems.every(canDeleteCard)) ? () => requestRemoval(colorItems) : null}
             minimap={minimap} footer={canvasFoot}
             onChange={color => changeColor(colorItems, selectedEdge, color)} />
         )}
@@ -2688,6 +2749,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
             onSwitch={selectFolder} onCreate={createFolder} onCloseFolder={() => selectFolder(null)}
             onAddWorkspaceLink={() => addWorkspaceLink()}
             onOpenFolder={openFolder}
+            onOpenSubfolder={path => openFolder(path).catch(error => notify(error.message, true))}
             onTrashFolder={folder => setDialog({ kind: 'trash', folder, title: folder.title, path: folder.root })}
             listError={workspaceListError} onRetry={loadWorkspaces} />
         </div>

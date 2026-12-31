@@ -5,7 +5,7 @@ import { ArrowUpRight, FileText, Folder, Link2, Maximize2, MessageSquare, Minimi
 import ArtifactPreview from './ArtifactPreview.jsx';
 import { ChatContent, ChatDraftsContext, ChatRunActions, ForkChatButton, RenameChatButton, exampleForChat, useChatData } from './ChatPanel.jsx';
 import { ExampleDialogue } from './ChatTranscript.jsx';
-import { DirectoryEntryNode, ImageNode, MarkdownNode, StickyNode, WorkspaceNode } from './MediaNodes.jsx';
+import { DirectoryEntryNode, ImageNode, LinkNode, MarkdownNode, StickyNode, WorkspaceNode } from './MediaNodes.jsx';
 import { CanvasTitleBadge } from './CanvasTitles.jsx';
 import { showsChatComposer } from './board.js';
 import { chatPreviewText } from './chat-markup.js';
@@ -147,6 +147,7 @@ export const nodeTypes = {
   chat: resizableCard(ChatNode, 200, 105),
   sticky: resizableCard(StickyNode, 160, 105),
   image: resizableCard(ImageNode, 140, 110),
+  link: resizableCard(LinkNode, 185, 112),
   markdown: resizableCard(MarkdownNode, 180, 140),
   folder: resizableCard(DirectoryEntryNode, 150, 85),
   file: resizableCard(DirectoryEntryNode, 150, 85),

@@ -133,6 +133,51 @@ test('Source and target moves, frame renames, and hiding maintain the correct fi
   assert.equal(read(source), 'Text')
 })
 
+test('Markdown rename preserves synced identity, extension, body, and links, and rejects collisions', t => {
+  const { root, board, note, read } = fixture(t)
+  const folder = board.create({ kind: 'frame', title: 'Docs' })
+  const directory = join(root, folder.path)
+  const source = note('Source', 'Reference')
+  const manual = note('Manual', '[Manual reference](Docs/Original.MaRkDoWn)')
+  const body = '\uFEFF# Keep this heading\r\n\r\nDetails'
+  writeFileSync(join(directory, 'Original.MaRkDoWn'), body)
+  writeFileSync(join(directory, 'Blocked.MaRkDoWn'), '# Another note')
+  const target = board.syncFolder().nodes.find(item => item.path === 'Docs/Original.MaRkDoWn')
+  assert.equal(target.imported, true)
+  const edge = arrow(source, target)
+  board.setEdges([edge])
+
+  assert.throws(() => board.update(target.id, { title: 'Blocked' }), { status: 409 })
+  assert.throws(() => board.update(target.id, { title: 'Moved', parentId: null }), { status: 400 })
+  assert.equal(read(source), 'Reference\n\n[Original](Docs/Original.MaRkDoWn)')
+  assert.equal(read(target), body)
+  assert.equal(readFileSync(join(directory, 'Blocked.MaRkDoWn'), 'utf8'), '# Another note')
+
+  const renamed = board.update(target.id, { title: 'Renamed.markdown', expectedPath: target.path })
+  assert.equal(renamed.path, 'Docs/Renamed.MaRkDoWn')
+  assert.deepEqual(renamed.changedMarkdown, [source.id])
+  assert.throws(() => board.update(target.id, { title: 'Stale dialog', expectedPath: target.path }), { status: 409 })
+  const caseOnly = board.update(target.id, { title: 'RENAMED', expectedPath: renamed.path })
+  assert.deepEqual(caseOnly, { ...renamed, title: 'RENAMED', path: 'Docs/RENAMED.MaRkDoWn' })
+  assert.deepEqual(readdirSync(directory).sort(), ['Blocked.MaRkDoWn', 'RENAMED.MaRkDoWn'])
+  assert.equal(read(caseOnly), body)
+  assert.equal(read(source), 'Reference\n\n[RENAMED](Docs/RENAMED.MaRkDoWn)')
+  assert.equal(read(manual), '[Manual reference](Docs/Original.MaRkDoWn)')
+  const { nodes, edges } = createBoard(root).syncFolder()
+  assert.deepEqual(nodes.find(item => item.id === target.id), board.getNode(target.id))
+  assert.deepEqual(edges, [edge])
+
+  renameSync(join(root, caseOnly.path), join(directory, 'Moved outside.MaRkDoWn'))
+  assert.throws(() => board.update(target.id, { title: 'Stale' }), { status: 409 })
+  assert.equal(board.getNode(target.id).path, caseOnly.path)
+  assert.equal(readFileSync(join(directory, 'Moved outside.MaRkDoWn'), 'utf8'), body)
+
+  const native = note('Native', '# Existing heading')
+  const nativeRenamed = board.update(native.id, { title: 'New name.md' })
+  assert.equal(nativeRenamed.path, 'New name.md')
+  assert.equal(read(nativeRenamed), '# Existing heading')
+})
+
 test('Chat deep links use the selected folder and preserve context through forks without writing transcripts', async t => {
   const { root, temp, read } = fixture(t)
   const registry = () => createWorkspaceRegistry(join(temp, 'Legacy'), join(temp, 'Storage'))

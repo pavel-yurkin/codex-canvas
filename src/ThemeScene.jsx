@@ -92,6 +92,9 @@ function DigitalRain() {
 }
 
 const scenes = {
+  venom: () => <div className="theme-print venom-snake" />,
+  bite: () => <div className="theme-print bite-lips" />,
+  censor: () => <div className="theme-print censor-eye" />,
   cat: CatScene,
   aurora: Aurora,
   synth: Synthwave,

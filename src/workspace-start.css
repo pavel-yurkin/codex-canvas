@@ -7,9 +7,6 @@
   animation: show-loading .15s .2s backwards;
 }
 @keyframes show-loading { from { opacity: 0; } }
-.start-header .theme-switcher {
-  justify-content: flex-end;
-}
 .workspace-start {
   isolation: isolate;
   position: relative;
@@ -87,12 +84,6 @@
 .start-folders button span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .start-folders button svg:first-child { color: var(--accent-text); }
 .start-folders button svg:last-child { color: var(--quiet); }
-@media (min-width: 420px) and (max-width: 620px) {
-  .start-header .theme-switcher { flex-basis: 264px; }
-}
-@media (max-width: 419px) {
-  .start-header .theme-switcher { justify-content: center; }
-}
 @media (max-width: 420px) {
   .start-actions .button { width: 100%; }
 }

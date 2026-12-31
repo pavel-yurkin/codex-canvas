@@ -15,14 +15,23 @@ try {
   const page = await browser.newPage({ viewport: { width: 1100, height: 750 } })
   page.setDefaultTimeout(4500)
   const errors = []
+  const openedFolders = []
+  const workspaces = [{ id: 'test', title: 'Проверка', root }]
+  let nestedBoard
   page.on('pageerror', error => errors.push(error.message))
   await page.route('**/*', route => {
     const req = route.request()
     const { pathname } = new URL(req.url())
     const send = json => route.fulfill({ json })
-    if (pathname === '/api/workspaces') return send({ workspaces: [{ id: 'test', title: 'Проверка', root }] })
-    const api = pathname.replace('/api/workspaces/test/', '/')
-    if (api === '/board') return send(board.get())
+    if (pathname === '/api/workspaces' && req.method() === 'GET') return send({ workspaces })
+    if (pathname === '/api/workspaces' && req.method() === 'POST' && nestedBoard) {
+      openedFolders.push(req.postDataJSON().path)
+      const workspace = { id: 'nested', title: 'Вложенная рамка', root: nestedBoard.get().root }
+      workspaces.push(workspace)
+      return send({ workspace })
+    }
+    const api = pathname.replace(/^\/api\/workspaces\/(?:test|nested)\//u, '/')
+    if (api === '/board') return send((pathname.startsWith('/api/workspaces/nested/') ? nestedBoard : board).get())
     if (api === '/project/chats') return send({ chats: [], nodes: [] })
     if (api === '/models') return send({ models: [] })
     if (api === '/markdown/links') return send({ documents: [], folders: [], edges: [] })
@@ -98,11 +107,110 @@ try {
   await page.getByRole('button', { name: 'Закрыть карточку' }).click()
   await page.locator('.canvas-navigator-toggle').click()
   await entry('Отчёты').waitFor()
+  const branches = panel.locator('.tree-branch:visible')
+  const guides = await branches.evaluateAll(elements => elements.map(element => {
+    const guide = getComputedStyle(element, '::before')
+    return { content: guide.content, border: guide.borderInlineStartWidth,
+      x: element.getBoundingClientRect().left + parseFloat(guide.insetInlineStart) }
+  }))
+  assert.equal(guides.length, 2)
+  for (const guide of guides) {
+    assert.notEqual(guide.content, 'none')
+    assert.equal(guide.border, '1px')
+  }
+  assert.equal(guides[1].x - guides[0].x, 17)
+  await entry('Свернуть папку «Январь»').click()
+  await entry('Отчёты').waitFor({ state: 'hidden' })
+  assert.equal(await branches.count(), 1)
+  await entry('Развернуть папку «Январь»').click()
+  await entry('Отчёты').waitFor()
   await blank()
   await create.click()
   await submit('Материалы')
+
+  const frame = board.create({ kind: 'frame', title: 'Выбор рамки', x: 1800, y: 1800, width: 700, height: 440 })
+  const nested = board.create({ kind: 'frame', title: 'Вложенная рамка', parentId: frame.id, x: 110, y: 100, width: 380, height: 230 })
+  const sticky = board.create({ kind: 'sticky', title: 'Карточка внутри', parentId: nested.id, x: 30, y: 65, width: 170, height: 110 })
+  nestedBoard = createBoard(join(root, nested.path))
+  await page.setViewportSize({ width: 1420, height: 750 })
+  await page.addInitScript(() => {
+    localStorage.removeItem('orbiwise-canvas-view:test')
+    localStorage.setItem('orbiwise-viewport:test', JSON.stringify({ x: -1690, y: -1770, zoom: 1 }))
+  })
+  await page.reload()
+
+  const node = item => page.locator(`.react-flow__node[data-id="${item.id}"]`)
+  const selected = page.locator('.react-flow__node.selected')
+  async function pointInside(item, x, y) {
+    const box = await node(item).boundingBox()
+    assert.ok(box)
+    return { x: box.x + box.width * x, y: box.y + box.height * y }
+  }
+  async function selectInterior(item, point) {
+    await page.mouse.click(point.x, point.y)
+    await node(item).and(selected).waitFor()
+    assert.deepEqual(await selected.evaluateAll(nodes => nodes.map(node => node.dataset.id)), [item.id])
+  }
+  async function resizeFrame(item, dx, dy) {
+    const handle = node(item).locator('.canvas-resize-handle.bottom.right')
+    await handle.waitFor()
+    const box = await handle.boundingBox()
+    assert.ok(box)
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    const [saved] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'PATCH' &&
+        new URL(response.url()).pathname === '/api/workspaces/test/nodes/' + item.id),
+      (async () => {
+        await page.mouse.move(x, y)
+        await page.mouse.down()
+        await page.mouse.move(x + dx, y + dy, { steps: 8 })
+        await page.mouse.up()
+      })(),
+    ])
+    assert.ok(saved.ok())
+    const updated = board.getNode(item.id)
+    assert.equal(updated.x, item.x)
+    assert.equal(updated.y, item.y)
+    return updated
+  }
+
+  await node(frame).waitFor()
+  await selectInterior(frame, await pointInside(frame, 0.8, 0.55))
+  const larger = await resizeFrame(frame, 54, 38)
+  assert.ok(larger.width > frame.width && larger.height > frame.height)
+  const smaller = await resizeFrame(frame, -86, -62)
+  assert.ok(smaller.width < frame.width && smaller.height < frame.height)
+  assert.deepEqual(board.getNode(nested.id), nested)
+
+  const nestedInterior = await pointInside(nested, 0.83, 0.64)
+  await selectInterior(nested, nestedInterior)
+  await node(nested).locator('.canvas-resize-handle.bottom.right').waitFor()
+  const stickyText = node(sticky).locator('textarea.sticky-text')
+  await stickyText.click()
+  assert.equal(await stickyText.evaluate(element => element === document.activeElement), true)
+  await node(sticky).getByRole('button', { name: `Переименовать стикер «${sticky.title}»` }).click()
+  const stickyTitle = node(sticky).getByLabel('Название стикера')
+  assert.equal(await stickyTitle.inputValue(), sticky.title)
+  await stickyTitle.press('Escape')
+  await page.mouse.click(1250, 165)
+  await selected.waitFor({ state: 'detached' })
+  assert.equal(openedFolders.length, 0)
+
+  await page.setViewportSize({ width: 650, height: 750 })
+  await page.reload()
+  await node(nested).waitFor()
+  const narrowInterior = await pointInside(nested, 0.13, 0.86)
+  assert.ok(narrowInterior.x < 280, 'The click should be inside the area covered by the narrow inspector')
+  await selectInterior(nested, narrowInterior)
+  await node(nested).locator('.canvas-resize-handle.bottom.right').waitFor()
+  assert.equal(await page.locator('#canvas-inspector.inspector-visible').count(), 0)
+  await page.mouse.dblclick(narrowInterior.x, narrowInterior.y)
+  await page.waitForURL('http://127.0.0.1/?workspace=nested')
+  await page.getByRole('tab', { name: 'Вложенная рамка', exact: true }).waitFor()
+  assert.deepEqual(openedFolders.map(path => resolve(path)), [join(root, nested.path)])
   assert.deepEqual(errors, [])
-  console.log('Folder creation in empty, populated and narrow trees, nested paths and cancellation passed')
+  console.log('Folder creation, nested paths, clicking and resizing frame interiors, and double-click navigation passed')
 } finally {
   await browser.close()
   await rm(root, { recursive: true, force: true })

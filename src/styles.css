@@ -5,7 +5,7 @@
   color-scheme: dark;
   font-synthesis: none;
   --base: #0c100d;
-  --canvas: #090e0b;
+  --canvas: #0d1812;
   --canvas-grid: #284536;
   --canvas-edge: #69ba82;
   --panel: #101813;
@@ -344,6 +344,17 @@ kbd { padding: 2px 4px; color: var(--muted); background: var(--raised); border-r
 .tree { margin: 12px 0 0; }
 .tree-row {
   color: var(--muted); display: flex; align-items: stretch; min-height: 33px; border-radius: 7px;
+  padding-inline-start: calc(3px + var(--tree-indent, 0px));
+}
+.tree-branch { position: relative; }
+.tree-branch::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset-block: 0 2px;
+  inset-inline-start: calc(14px + var(--tree-indent, 0px));
+  border-inline-start: 1px solid var(--line-strong);
+  pointer-events: none;
 }
 .tree-row:hover, .tree-row.current { background: var(--accent-wash); color: var(--accent-text); }
 .tree-disclosure, .tree-entry, .tree-open-folder { border: 0; background: transparent; color: inherit; border-radius: 6px; }

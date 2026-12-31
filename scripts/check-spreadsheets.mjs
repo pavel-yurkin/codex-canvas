@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { chromium, webkit } from 'playwright-core'
 import { editWorkbook, readWorkbook } from '../server/xlsx.js'
+import { spreadsheetAutosaveDelay } from '../src/spreadsheets.js'
 
 const tmp = await realpath(await mkdtemp(join(tmpdir(), 'orbiwise-sheets-')))
 const errors = []
@@ -38,10 +39,19 @@ for await (const line of createInterface({ input: process.stdin })) {
   const path = scope + '/spreadsheets'
   const file = node => join(workspace.root, node.path)
   browser = process.env.BROWSER === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'chrome' })
-  page = await browser.newPage({ viewport: { width: 1512, height: 940 } })
-  page.setDefaultTimeout(9000)
-  page.on('pageerror', e => errors.push(e.message))
-  page.on('response', r => { if (r.status() >= 400) errors.push(r.status() + ' ' + r.url()) })
+  async function newPage() {
+    const view = await browser.newPage({ viewport: { width: 1512, height: 940 } })
+    view.setDefaultTimeout(9000)
+    view.on('pageerror', e => errors.push(e.message))
+    view.on('response', r => { if (r.status() >= 400) errors.push(r.status() + ' ' + r.url()) })
+    return view
+  }
+  page = await newPage()
+  // Keep the manual-save and dirty draft scenarios deterministic without delaying rendering or draft persistence.
+  await page.addInitScript(delay => {
+    const schedule = window.setTimeout.bind(window)
+    window.setTimeout = (callback, timeout, ...args) => schedule(callback, timeout === delay ? 60 * 60 * 1000 : timeout, ...args)
+  }, spreadsheetAutosaveDelay)
   const button = (parent, name) => parent.getByRole('button', { name, exact: true })
   const dialog = page.locator('dialog.name-dialog')
   const title = dialog.getByLabel('Название таблицы', { exact: true })
@@ -127,6 +137,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   await nodeGrid.locator('[data-cell="B3"][data-current="true"]').waitFor()
   assert.equal(await inline.count(), 1, 'Only the editor in the selected card may be open')
   assert.equal(await nodeEditor.locator('.spreadsheet-tab').count(), 1)
+  assert.equal(await button(nodeEditor, 'Цвет заливки').count(), 0)
   async function checkCardGeometry() {
     const nodeBounds = await workbookNode.boundingBox()
     const editorBounds = await nodeEditor.boundingBox()
@@ -156,7 +167,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   await inlineAddress.fill('A5')
   await inlineAddress.press('Enter')
   await nodeGrid.locator('[data-cell="A5"][data-current="true"]').waitFor()
-  await page.evaluate(async () => {
+  const pasteImage = () => page.evaluate(async () => {
     const bitmap = document.createElement('canvas')
     bitmap.width = bitmap.height = 2
     const context = bitmap.getContext('2d')
@@ -167,6 +178,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     clipboardData.items.add(new File([png], 'cell.png', { type: 'image/png' }))
     document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
   })
+  await pasteImage()
   await cell('A5').locator('img').waitFor()
   const scrollBefore = await nodeGrid.evaluate(element => element.scrollTop)
   await nodeGrid.hover()
@@ -246,13 +258,74 @@ for await (const line of createInterface({ input: process.stdin })) {
   assert.equal(await cell('D5').innerText(), 'Отложено')
   assert.equal(await cell('B2').innerText(), '40')
 
-  // A sparse edit at Excel's far corner must not generate a million DOM rows.
   const address = tab.locator('.sheet-address')
-  async function jump(value) {
+  const fillButton = button(tab.locator('.spreadsheet-actions'), 'Цвет заливки')
+  assert.equal(await button(tab, 'Цвет заливки').count(), 1)
+  async function selectRange(value) {
     await address.fill(value)
     await address.press('Enter')
+  }
+  async function jump(value) {
+    await selectRange(value)
     await cell(value).waitFor()
   }
+  async function applyFill(choice) {
+    await fillButton.click()
+    await button(tab, choice).click()
+  }
+  const background = address => cell(address).evaluate(element => getComputedStyle(element).backgroundColor)
+  const yellow = 'rgb(243, 213, 119)'
+  const green = 'rgb(129, 223, 151)'
+  await cell('A1').click()
+  await applyFill('Жёлтый')
+  assert.equal(await background('A1'), yellow)
+  await cell('A1').click()
+  await paste('Товар с заливкой')
+  assert.equal(await cell('A1').innerText(), 'Товар с заливкой')
+  assert.equal(await background('A1'), yellow, 'Typing into a colored cell must retain its fill')
+  await cell('B2').click()
+  await paste('42')
+  await selectRange('B2:C4')
+  await applyFill('Зелёный')
+  const greenCells = ['B2', 'C2', 'B3', 'C3', 'B4', 'C4']
+  for (const address of greenCells) assert.equal(await background(address), green)
+  assert.equal(await cell('B2').innerText(), '42', 'Coloring a cell must retain its unsaved value')
+  assert.equal(await cell('B4').innerText(), '67')
+  assert.equal(await cell('C4').innerText(), '')
+  await button(tab, 'Отменить правку').click()
+  assert.notEqual(await background('C4'), green)
+  assert.equal(await cell('B2').innerText(), '42')
+  await button(tab, 'Повторить правку').click()
+  assert.equal(await background('C4'), green)
+  await exchange('PUT', '/' + imported.id, () => button(tab, 'Сохранить XLSX').click())
+  const coloredSheet = (await readWorkbook(await readFile(file(imported)))).sheets[0]
+  const expectedCells = importedSheet.cells.map(cell => {
+    const [row, col] = cell
+    if (row === 0 && col === 0) return [row, col, 'Товар с заливкой']
+    if (row === 1 && col === 1) return [row, col, 42]
+    return cell
+  })
+  assert.deepEqual(coloredSheet.cells, expectedCells)
+  const greenFills = [[1, 1], [1, 2], [2, 1], [2, 2], [3, 1], [3, 2]].map(([row, col]) => [row, col, '#81DF97'])
+  assert.deepEqual(coloredSheet.fills, [[0, 0, '#F3D577'], ...greenFills])
+  await page.reload()
+  await cell('C4').waitFor()
+  assert.equal(await background('A1'), yellow)
+  for (const address of greenCells) assert.equal(await background(address), green)
+  await cell('A1').click()
+  await applyFill('Без заливки')
+  assert.notEqual(await background('A1'), yellow)
+  await cell('D4').click()
+  await fillButton.click()
+  await tab.getByLabel('Свой цвет заливки').fill('#1d4ed8')
+  await button(tab, 'Применить цвет').click()
+  assert.equal(await background('D4'), 'rgb(29, 78, 216)')
+  await exchange('PUT', '/' + imported.id, () => button(tab, 'Сохранить XLSX').click())
+  const clearedSheet = (await readWorkbook(await readFile(file(imported)))).sheets[0]
+  assert.deepEqual(clearedSheet.cells, expectedCells)
+  assert.deepEqual(clearedSheet.fills, [...greenFills, [3, 3, '#1D4ED8']])
+
+  // A sparse edit at Excel's far corner must not generate a million DOM rows.
   await jump('XFD1048576')
   await paste('Конец')
   await jump('A1')
@@ -276,8 +349,134 @@ for await (const line of createInterface({ input: process.stdin })) {
   await button(tab, 'Отменить правку').click()
   await jump('D5')
   assert.equal(await cell('D5').innerText(), 'Отложено')
+
+  // Use a clean browser context with the real autosave delay and its own workbook.
+  await page.close()
+  page = await newPage()
+  const creation = await fetch(base + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Автосохранение', x: 780, y: 460 }),
+  })
+  assert.ok(creation.ok)
+  const automatic = await creation.json()
+  const automaticPath = file(automatic)
+  const saveURL = base + path + '/' + automatic.id
+  const automaticTab = page.locator('.spreadsheet-tab')
+  const automaticCell = address => automaticTab.getByRole('grid').locator(`[data-cell="${address}"]`)
+  const automaticEditor = automaticTab.locator('.sheet-editor')
+  const automaticStatus = automaticTab.locator('.spreadsheet-hint')
+  async function automaticSave(action, pending = false) {
+    await exchange('PUT', '/' + automatic.id, async () => {
+      await action()
+      if (pending) await automaticStatus.filter({ hasText: 'Автосохранение…' }).waitFor()
+    })
+    await automaticStatus.filter({ hasText: 'Сохранено' }).waitFor()
+    return readFile(automaticPath)
+  }
+  await page.goto(base + '/?workspace=' + workspace.id)
+  const automaticCard = page.locator(`.react-flow__node[data-id="${automatic.id}"]`)
+  await button(automaticCard, 'Открыть таблицу').click()
+  const emptyBytes = await readFile(automaticPath)
+  await automaticCell('A1').dblclick()
+  await automaticEditor.fill('17')
+  await page.waitForTimeout(spreadsheetAutosaveDelay + 100)
+  assert.deepEqual(await readFile(automaticPath), emptyBytes, 'Typing must leave the workbook unchanged until the cell edit is committed')
+  const typedBytes = await automaticSave(() => automaticEditor.press('Enter'), true)
+  assert.deepEqual((await readWorkbook(typedBytes)).sheets[0].cells, [[0, 0, 17]])
+
+  const isAutoWrite = request => request.url() === saveURL && request.method() === 'PUT'
+  const releaseWrite = Promise.withResolvers()
+  let held = false
+  await page.route(saveURL, async route => {
+    if (held || !isAutoWrite(route.request())) return route.continue()
+    held = true
+    const response = await route.fetch()
+    await releaseWrite.promise
+    return route.fulfill({ response })
+  })
+  try {
+    const [firstRequest] = await Promise.all([
+      page.waitForRequest(isAutoWrite),
+      (async () => {
+        await automaticCell('A2').click()
+        await paste('4\t5')
+      })(),
+    ])
+    await automaticStatus.filter({ hasText: 'Автосохранение…' }).waitFor()
+    await automaticCell('A3').click()
+    const automaticFormula = automaticTab.getByLabel('Значение или формула')
+    await automaticFormula.fill('=SUM(A1:B2)')
+    await automaticFormula.press('Enter')
+    const nextWrite = page.waitForResponse(r => isAutoWrite(r.request()) &&
+      r.request().postDataJSON().changes?.some(change => change.value === '=SUM(A1:B2)'))
+    releaseWrite.resolve()
+    const nextResponse = await nextWrite
+    assert.ok(nextResponse.ok())
+    const firstResponse = await firstRequest.response()
+    assert.ok(firstResponse.ok())
+    const firstSaved = await firstResponse.json()
+    assert.equal(nextResponse.request().postDataJSON().version, firstSaved.version, 'Queued edits must use the version returned by the first save')
+    await automaticStatus.filter({ hasText: 'Сохранено' }).waitFor()
+  } finally {
+    releaseWrite.resolve()
+    await page.unroute(saveURL)
+  }
+  const formulaBytes = await readFile(automaticPath)
+  const automaticValues = [[0, 0, 17], [1, 0, 4], [1, 1, 5], [2, 0, '=SUM(A1:B2)', '=SUM(A1:B2)']]
+  assert.deepEqual((await readWorkbook(formulaBytes)).sheets[0].cells, automaticValues)
+  await automaticCell('A4').click()
+  const imageBytes = await automaticSave(pasteImage)
+  const automaticImage = (await readWorkbook(imageBytes)).sheets[0].images
+  assert.equal(automaticImage.length, 1)
+  assert.deepEqual(automaticImage[0].slice(0, 2), [3, 0])
+  const fillBytes = await automaticSave(async () => {
+    await automaticCell('A1').click()
+    await button(automaticTab.locator('.spreadsheet-actions'), 'Цвет заливки').click()
+    await button(automaticTab, 'Жёлтый').click()
+  })
+  assert.deepEqual((await readWorkbook(fillBytes)).sheets[0].fills, [[0, 0, '#F3D577']])
+  assert.deepEqual(await automaticSave(() => button(automaticTab, 'Отменить правку').click()), imageBytes)
+  assert.deepEqual(await automaticSave(() => button(automaticTab, 'Повторить правку').click()), fillBytes)
+  await page.reload()
+  await automaticCell('A4').locator('img').waitFor()
+  assert.equal(await automaticCell('A1').innerText(), '17')
+  assert.equal(await automaticCell('B2').innerText(), '5')
+  assert.equal(await automaticCell('A3').innerText(), '26')
+  assert.equal(await automaticCell('A1').evaluate(element => getComputedStyle(element).backgroundColor), yellow)
+
+  await automaticCell('C1').dblclick()
+  await automaticEditor.fill('Отменённая правка')
+  await button(automaticTab, 'Обновить таблицу').click()
+  await page.getByRole('dialog').waitFor()
+  await page.waitForTimeout(spreadsheetAutosaveDelay + 100)
+  assert.deepEqual(await readFile(automaticPath), fillBytes, 'Pending confirmation must pause autosave')
+  await button(page.getByRole('dialog'), 'Сбросить и обновить').click()
+  await automaticStatus.filter({ hasText: 'Сохранено' }).waitFor()
+  assert.equal(await automaticCell('C1').innerText(), '')
+
+  const externalBytes = await editWorkbook(fillBytes, [{ sheet: 0, row: 0, col: 0, value: 'Внешняя правка' }])
+  await page.route(saveURL, async route => {
+    if (isAutoWrite(route.request())) await writeFile(automaticPath, externalBytes)
+    await route.continue()
+  })
+  const [conflict] = await Promise.all([
+    page.waitForResponse(r => isAutoWrite(r.request())),
+    (async () => {
+      await automaticCell('B1').click()
+      await paste('Черновик')
+    })(),
+  ])
+  assert.equal(conflict.status(), 409)
+  await page.unroute(saveURL)
+  await automaticTab.getByRole('alert').filter({ hasText: 'Таблица изменилась' }).waitFor()
+  await page.waitForTimeout(spreadsheetAutosaveDelay + 100)
+  assert.equal(await automaticCell('B1').innerText(), 'Черновик')
+  assert.deepEqual(await readFile(automaticPath), externalBytes, 'Autosave must preserve the newer file after a conflict')
+  const conflictLog = errors.indexOf('409 ' + saveURL)
+  assert.notEqual(conflictLog, -1)
+  errors.splice(conflictLog, 1)
+
   assert.deepEqual(errors, [])
-  console.log('XLSX in-card and tab editing, fixed card geometry, cell images, live formulas, save, refresh and import passed in', browser.browserType().name())
+  console.log('XLSX in-card and tab editing, fixed card geometry, cell images, live formulas, fill colors, autosave, conflicts and import passed in', browser.browserType().name())
 } catch (error) {
   console.error(errors)
   if (page) console.error(await page.locator('body').innerText().catch(() => ''))

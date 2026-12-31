@@ -37,7 +37,7 @@ export default function RemoveCardsDialog({ dialog, pending, edges, submit, clos
             Чат · {item.title}
             {deleting && removalPaths(item).map(path => <span key={path}>{path}</span>)}
             {deleting && !item.path && !item.artifactPath && <span>Без связанного Markdown-файла</span>}
-          </> : item.path ?? item.title}</li>)}
+          </> : item.kind === 'link' ? <>Ссылка · {item.title}<span>{item.url}</span></> : item.path ?? item.title}</li>)}
         </ul>
         {trash && <p>{chats.length
           ? `Указанные файлы и локальные вложения чатов переместятся в ${recycleBin}.`

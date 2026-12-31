@@ -79,6 +79,10 @@
   scrollbar-color: var(--line-active) transparent;
 }
 .workspace-switcher-list li { display: flex; align-items: center; gap: 2px; }
+.workspace-primary { position: sticky; top: -5px; z-index: 1; background: var(--panel); }
+.workspace-group-label { padding: 6px 8px 4px; color: var(--muted); font-size: 11px; font-weight: 650; }
+.workspace-folder-toggle { display: inline-grid; place-items: center; flex: 0 0 24px; width: 24px; height: 28px; }
+.workspace-folder-toggle[aria-expanded='true'] > svg { transform: rotate(90deg); }
 .workspace-switcher-list li .workspace-switcher-item { position: relative; min-width: 0; flex: 1; }
 .workspace-switcher-list li[aria-level]:not([aria-level='1']) .workspace-switcher-item::before {
   content: '';

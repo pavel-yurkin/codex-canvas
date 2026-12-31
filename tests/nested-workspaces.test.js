@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -91,4 +91,71 @@ test('nested workspaces keep separate files and stable links across server resta
   assert.deepEqual(await request('/board'), remaining)
   assert.deepEqual((await request(child.scope + '/board')).nodes, [nested.node])
   assert.deepEqual((await request(nested.scope + '/board')).nodes, [note])
+
+  const balancePath = join(temporary, 'balance')
+  const mobsPath = join(balancePath, 'mobs')
+  const district = join(balancePath, 'sector')
+  const deep = join(district, 'nested')
+  const unrelated = join(temporary, 'balances')
+  for (const folder of [mobsPath, deep, unrelated, join(balancePath, '.hidden'), join(balancePath, 'chat_archive'),
+    join(balancePath, 'chat-images-123'), join(balancePath, 'node_modules')]) {
+    await mkdir(folder, { recursive: true })
+  }
+  await writeFile(join(balancePath, 'note.md'), 'A regular file')
+  const alias = join(balancePath, 'alias')
+  try { await symlink(unrelated, alias, process.platform === 'win32' ? 'junction' : 'dir') } catch (error) {
+    if (!['EACCES', 'EPERM', 'ENOTSUP'].includes(error.code)) throw error
+    t.diagnostic('Directory symlink check requires additional permission.')
+  }
+
+  const attach = async path => (await request('/workspaces', 'POST', { path })).workspace
+  const deepBoard = await attach(deep)
+  assert.equal(deepBoard.parentWorkspaceId, undefined)
+  const other = await attach(unrelated)
+  const balance = await attach(balancePath)
+  let catalog = (await request('/workspaces')).workspaces
+  assert.deepEqual(catalog.find(item => item.id === deepBoard.id), {
+    ...deepBoard, parentWorkspaceId: balance.id, pathFromParent: 'sector/nested',
+  })
+  assert.equal(catalog.find(item => item.id === other.id).parentWorkspaceId, undefined)
+
+  const browse = '/workspaces/' + balance.id + '/folders'
+  const folders = (await request(browse)).folders
+  assert.deepEqual(folders, [
+    { title: 'mobs', root: await realpath(mobsPath), path: 'mobs' },
+    { title: 'sector', root: await realpath(district), path: 'sector' },
+  ])
+  assert.deepEqual((await request(browse + '?path=sector')).folders, [
+    { title: 'nested', root: deepBoard.root, path: 'sector/nested', workspaceId: deepBoard.id },
+  ])
+  for (const unsafe of ['../balances', '.hidden', 'sector/../../balances', 'sector\\nested', unrelated]) {
+    await request(browse + '?path=' + encodeURIComponent(unsafe), 'GET', undefined, 400)
+  }
+  for (const unavailable of ['missing', 'note.md', 'alias']) {
+    await request(browse + '?path=' + unavailable, 'GET', undefined, 404)
+  }
+  assert.deepEqual(await readdir(mobsPath), [])
+  assert.deepEqual(await readdir(district), ['nested'])
+  assert.deepEqual((await request('/workspaces')).workspaces, catalog)
+
+  const mobs = await attach(mobsPath)
+  const districtBoard = await attach(district)
+  assert.equal(mobs.parentWorkspaceId, balance.id)
+  assert.equal(mobs.pathFromParent, 'mobs')
+  assert.equal(districtBoard.parentWorkspaceId, balance.id)
+  assert.equal((await request(browse)).folders[0].workspaceId, mobs.id)
+  // The legacy scope works as well without opening its canvas.
+  await mkdir(join(temporary, 'vault', 'local'))
+  assert.deepEqual((await request('/workspaces/default/folders')).folders.map(item => item.path), ['local'])
+
+  await stop()
+  await unlink(join(balancePath, '.codex-canvas.json'))
+  await start()
+  assert.equal((await request(browse)).folders[0].workspaceId, mobs.id)
+  assert.ok(!(await readdir(balancePath)).includes('.codex-canvas.json'), 'Browsing never initializes a layout')
+  catalog = (await request('/workspaces')).workspaces
+  assert.deepEqual(catalog.find(item => item.id === deepBoard.id), {
+    ...deepBoard, parentWorkspaceId: districtBoard.id, pathFromParent: 'nested',
+  })
+  assert.deepEqual(catalog.find(item => item.id === child.target.id), child.target)
 })

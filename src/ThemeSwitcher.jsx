@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
-import { Pause, Play } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, Pause, Play } from 'lucide-react';
 import { appearanceKey, readAppearance, saveAppearance, themes } from './appearance.js';
 import cat from './cat.svg';
 import './theme-switcher.css';
@@ -41,6 +41,7 @@ export function useAppearance() {
 
 // The swatches share the silhouettes and palette of each canvas.
 function Swatch({ id }) {
+  const sunset = useId();
   if (id === 'cat') return <img src={cat} alt="" draggable="false" className="theme-swatch swatch-cat" width="23" height="23" />;
   return (
     <svg viewBox="0 0 32 32" width="23" height="23" className={'theme-swatch swatch-' + id} aria-hidden="true">
@@ -55,15 +56,33 @@ function Swatch({ id }) {
         <circle cx="14.6" cy="17.4" r="11.7" fill="#030305" />
         <path fill="#fff" d="M24 2Q24.3 8 30 8.5Q24.4 9 24 15Q23.5 9 18 8.5Q23.5 8 24 2Z" />
       </>}
+      {id === 'venom' && <>
+        <path fill="#171c0a" d="M1 3 16 9 31 3 27 19 16 25 5 19Z" />
+        <path fill="#c0ff32" d="m6 10 8 4-5 1zm20 0-8 4 5 1z" />
+        <path fill="#fffde1" d="M7 17l5 2-1 7zm18 0-5 2 1 7z" />
+        <path fill="#a568ff" d="M14 20h4v6l4 4-6-2-6 2 4-4z" />
+      </>}
+      {id === 'bite' && <>
+        <path fill="#ff387c" d="M1 14 10 8Q13 6 16 9Q19 6 22 8L31 14Q16 37 1 14" />
+        <path fill="#330520" d="M4 14Q16 12 28 14Q16 26 4 14" />
+        <path fill="#fff4e9" d="M8 14h5l-1 7zm16 0h-5l1 7z" />
+        <path stroke="#ffb5d1" strokeWidth="1.5" d="m9 10 4-1m1 14h5" />
+      </>}
+      {id === 'censor' && <>
+        <path fill="#fff3d3" d="M1 16Q16 0 31 16Q16 32 1 16" />
+        <circle cx="16" cy="16" r="7" fill="#171412" />
+        <circle cx="18" cy="14" r="2" fill="#fff3d3" />
+        <path stroke="#ff3d1b" strokeWidth="4" d="M2 25 30 7" />
+      </>}
       {id === 'aurora' && <>
         <circle cx="8" cy="8" r="1" fill="#eaffff" /><circle cx="24" cy="6" r=".8" fill="#c1cdff" />
         <path fill="#373e9f" d="M0 22 8 14 15 21 24 13 32 22V32H0Z" />
         <path fill="#101747" d="M0 25 7 21 11 23 18 17 25 24 32 19V32H0Z" />
       </>}
       {id === 'synth' && <>
-        <circle cx="16" cy="16" r="11" fill="url(#synth-sunset)" />
+        <circle cx="16" cy="16" r="11" fill={`url(#${sunset})`} />
         <defs>
-          <linearGradient id="synth-sunset" x2="0" y2="1">
+          <linearGradient id={sunset} x2="0" y2="1">
             <stop stopColor="#ffdc68" /><stop offset="1" stopColor="#fb167a" />
           </linearGradient>
         </defs>
@@ -91,36 +110,87 @@ function Swatch({ id }) {
 }
 
 export default function ThemeSwitcher({ theme, paused, reduced, update }) {
+  const [open, setOpen] = useState(false);
+  const picker = useRef(null);
+  const trigger = useRef(null);
+  const list = useRef(null);
+  const listId = useId();
   const hint = reduced ? 'Анимация отключена в настройках системы'
     : paused ? 'Включить анимацию тем' : 'Приостановить анимацию тем';
   const MotionIcon = paused || reduced ? Play : Pause;
 
+  useLayoutEffect(() => {
+    if (!open) return;
+    list.current.querySelector('[aria-selected="true"]').focus();
+    function outside(event) {
+      if (!picker.current.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener('pointerdown', outside, true);
+    return () => document.removeEventListener('pointerdown', outside, true);
+  }, [open]);
+
+  function close() {
+    setOpen(false);
+    trigger.current.focus({ preventScroll: true });
+  }
+
   function navigate(event) {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
-    const index = themes.indexOf(theme);
+    if (!open) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        setOpen(true);
+      }
+      return;
+    }
+    event.stopPropagation();
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      if (event.key === 'Escape') event.preventDefault();
+      close();
+      return;
+    }
+    const options = list.current.children;
+    const index = [...options].indexOf(event.target);
     const next = {
-      ArrowLeft: (index + themes.length - 1) % themes.length,
-      ArrowRight: (index + 1) % themes.length,
+      ArrowUp: (index + options.length - 1) % options.length,
+      ArrowDown: (index + 1) % options.length,
       Home: 0,
-      End: themes.length - 1,
+      End: options.length - 1,
     }[event.key];
     if (next === undefined) return;
     event.preventDefault();
-    event.currentTarget.children[next].focus({ preventScroll: true });
-    update({ theme: themes[next] });
+    options[next].focus();
   }
 
   return (
     <div className="theme-switcher">
-      <div role="radiogroup" aria-label="Тема оформления" className="theme-choices" onKeyDown={navigate}>
-        {themes.map(item => (
-          <button type="button" className="theme-choice" key={item.id} role="radio" aria-label={item.name}
-            aria-checked={item === theme} tabIndex={item === theme ? 0 : -1}
-            title={item.name + (item.animated ? ' · С анимацией' : '')} onClick={() => update({ theme: item })}>
-            <Swatch id={item.id} />
-            <span>{item.name}</span>
-          </button>
-        ))}
+      <div className="theme-picker" ref={picker} onKeyDown={navigate}
+        onBlur={event => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        }}>
+        <button type="button" ref={trigger} className="theme-trigger" aria-haspopup="listbox"
+          aria-expanded={open} aria-controls={open ? listId : undefined}
+          aria-label={`Тема оформления «${theme.name}»`} title="Сменить тему оформления"
+          onClick={() => setOpen(!open)}>
+          <Swatch id={theme.id} />
+          <span>{theme.name}</span>
+          <ChevronDown className="theme-chevron" size={15} aria-hidden="true" />
+        </button>
+        {open && (
+          <div className="theme-choices" ref={list} id={listId} role="listbox" aria-label="Тема оформления">
+            {themes.map(item => (
+              <button type="button" className="theme-choice" key={item.id} role="option" aria-label={item.name}
+                aria-selected={item === theme} tabIndex={-1}
+                title={item.name + (item.animated ? ' · С анимацией' : '')}
+                onClick={() => { update({ theme: item }); close(); }}>
+                <Swatch id={item.id} />
+                <span>{item.name}</span>
+                {item.animated && <Play size={11} className="theme-animated" aria-hidden="true" />}
+                {item === theme && <Check className="theme-check" size={16} strokeWidth={2.5} aria-hidden="true" />}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       {theme.animated && (
         <button type="button" className="theme-motion" disabled={reduced} title={hint} aria-label={hint}

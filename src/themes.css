@@ -1,6 +1,6 @@
 /* Shared tokens are computed at the root so dialogs and portals follow the theme. */
 :root {
-  --canvas-sky: radial-gradient(ellipse at 42% 28%, #101e16, transparent 70%);
+  --canvas-sky: none;
   --shadow-color: #0007;
   --shadow-sm: 0 4px 11px var(--shadow-color), 0 1px 2px var(--shadow-color);
   --shadow-lg: 0 10px 28px var(--shadow-color);
@@ -134,7 +134,6 @@
 :root[data-theme="black"] {
   --base: #000;
   --canvas: #000;
-  --canvas-sky: none;
   --canvas-grid: #292929;
   --canvas-edge: #a7a7a7;
   --panel: #0a0a0a;
@@ -161,6 +160,91 @@
   --shadow-lg: 0 12px 32px #000c, inset 0 1px 0 #ffffff0f;
 }
 
+:root[data-theme="venom"] {
+  --base: #0c0f09;
+  --canvas: #0c0f09;
+  --canvas-sky: linear-gradient(120deg, #1d260f, transparent 39%, #21182d88);
+  --canvas-grid: #c0ff3240;
+  --canvas-edge: #be93ff;
+  --panel: #151812;
+  --card: #1d2219;
+  --raised: #262e1f;
+  --hover: #323d29;
+  --ink: #f7ffea;
+  --content: #e4ecd9;
+  --muted: #becab2;
+  --quiet: #9aa98b;
+  --line: #36412b;
+  --line-soft: #2a3122;
+  --line-strong: #4a5938;
+  --line-active: #8eb349;
+  --accent: #c0ff32;
+  --accent-hover: #d7ff78;
+  --accent-text: #cdff64;
+  --accent-ink: #111606;
+  --accent-wash: #314415;
+  --secondary: #be93ff;
+  --positive: #c0ff72;
+  --shadow-sm: 2px 3px 0 #050604;
+  --shadow-lg: 4px 5px 0 #050604;
+}
+
+:root[data-theme="bite"] {
+  --base: #180913;
+  --canvas: #1b0716;
+  --canvas-sky: linear-gradient(135deg, #4a0b29, #1b0716 40%, #310c2b 82%, #5b112f);
+  --canvas-grid: #ff7fa438;
+  --canvas-edge: #ff77ae;
+  --panel: #250f1d;
+  --card: #351327;
+  --raised: #441b32;
+  --hover: #5a213e;
+  --ink: #fff3f6;
+  --content: #ffe2ed;
+  --muted: #e6b6c8;
+  --quiet: #c18ba4;
+  --line: #532039;
+  --line-soft: #42192e;
+  --line-strong: #783252;
+  --line-active: #cf568f;
+  --accent: #ff5995;
+  --accent-hover: #ff8cb4;
+  --accent-text: #ff97bd;
+  --accent-ink: #2d0419;
+  --accent-wash: #651638;
+  --secondary: #ffcc9b;
+  --shadow-color: #12020ead;
+  --shadow-sm: 0 3px 16px #10010799, inset 0 1px #ff8ebb16;
+}
+
+:root[data-theme="censor"] {
+  --base: #121110;
+  --canvas: #201e1b;
+  --canvas-sky: repeating-linear-gradient(165deg, #00000017 0 1px, transparent 1px 5px);
+  --canvas-grid: #f6e8d835;
+  --canvas-edge: #ff623f;
+  --panel: #191816;
+  --card: #262421;
+  --raised: #302e2b;
+  --hover: #403c37;
+  --ink: #fff5df;
+  --content: #f2e7d4;
+  --muted: #cfc6b8;
+  --quiet: #aaa295;
+  --line: #413e39;
+  --line-soft: #34322e;
+  --line-strong: #5b574f;
+  --line-active: #cd664c;
+  --accent: #ff603a;
+  --accent-hover: #ff815e;
+  --accent-text: #ff9674;
+  --accent-ink: #180904;
+  --accent-wash: #572417;
+  --secondary: #ffe8ba;
+  --shadow-sm: 3px 3px 0 #090807;
+  --shadow-lg: 5px 6px 0 #090807;
+}
+
 :root[data-theme]:not([data-theme="taiga"]) {
   --accent-glow: color-mix(in srgb, var(--accent) 18%, transparent);
   --example-ink: var(--secondary-text);
@@ -185,12 +269,66 @@
   --frame-chip: var(--accent-glow);
 }
 
+[data-theme="venom"] :is(.brand strong, .canvas-empty h1, .start-panel h1) {
+  font-weight: 900;
+  font-style: italic;
+  color: var(--accent);
+  text-shadow: 2px 2px #7841bb;
+}
+[data-theme="venom"] :is(.tool-dock, .zoom-controls, .start-panel, .canvas-empty) {
+  border-color: var(--line-active);
+  border-radius: 3px 15px;
+  box-shadow: 3px 3px 0 #070905, 5px 5px 0 #9466d1;
+}
+[data-theme="venom"] .workspace-tab[data-active="true"]::after {
+  background: repeating-linear-gradient(-55deg, var(--accent) 0 8px, transparent 8px 13px);
+}
+[data-theme="venom"] :is(.tool-dock button[aria-pressed="true"], .root-folder-icon, .theme-trigger) {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+[data-theme="bite"] .brand strong {
+  color: #ffb6cd;
+  font-style: italic;
+  text-shadow: 0 0 4px #ff225d, 0 0 14px #ff225d;
+}
+[data-theme="bite"] :is(.tool-dock, .zoom-controls, .start-panel, .canvas-empty) {
+  border-color: #bf4075;
+  box-shadow: inset 0 0 10px #fa146e26, 0 0 22px #ff00552e, var(--shadow-sm);
+}
+[data-theme="bite"] :is(.button.primary, .editor-send:not(.editor-stop), .theme-trigger) {
+  background: linear-gradient(150deg, #ffaeaf, #ff528f 75%);
+  color: var(--accent-ink);
+  border-radius: 22px;
+  border-color: #ff99b8;
+}
+[data-theme="bite"] .workspace-tab[data-active="true"]::after { box-shadow: 0 -2px 10px #ff297f; }
+
+[data-theme="censor"] :is(.brand strong, .canvas-empty h1, .start-panel h1) {
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: -.05em;
+}
+[data-theme="censor"] :is(.button, .tool-dock, .tool-dock button, .zoom-controls, .theme-trigger,
+  .start-panel, .canvas-empty, .media-node, .chat-card, .workspace-tab, .workspace-switcher-trigger) {
+  border-radius: 2px;
+}
+[data-theme="censor"] :is(.start-panel, .canvas-empty, .tool-dock) {
+  box-shadow: 4px 4px #080706, 7px 7px var(--accent);
+}
+[data-theme="censor"] :is(.tool-dock button[aria-pressed="true"], .theme-trigger, .root-folder-icon) {
+  color: var(--base);
+  background: var(--ink);
+}
+[data-theme="censor"] .workspace-tab[data-active="true"]::after { height: 4px; }
+
 /* Onyx keeps the drawing surface black and reserves silver for controls. */
 [data-theme="black"] .brand-mark { box-shadow: 0 0 0 1px var(--line-strong); }
 [data-theme="black"] :is(.start-panel, .canvas-empty, .tool-dock, .zoom-controls, .chat-tab .message-editor) {
   background: linear-gradient(165deg, #ffffff0b, transparent 46%), var(--panel);
 }
-[data-theme="black"] :is(.theme-choice[aria-checked="true"], .tool-dock button[aria-pressed="true"], .root-folder-icon) {
+[data-theme="black"] :is(.theme-trigger, .tool-dock button[aria-pressed="true"], .root-folder-icon) {
   background: var(--accent);
   color: var(--accent-ink);
   border-color: var(--accent);
@@ -218,15 +356,15 @@
   transform: rotate(-5deg);
   text-shadow: 1px 2px var(--shadow-color), 2px 3px #fa4a98;
 }
-[data-theme="cat"] :is(.theme-choice[aria-checked="true"], .tool-dock button[aria-pressed="true"], .root-folder-icon) {
+[data-theme="cat"] :is(.theme-trigger, .tool-dock button[aria-pressed="true"], .root-folder-icon) {
   background: var(--accent);
   color: var(--accent-ink);
   border-color: var(--shadow-color);
   box-shadow: 2px 2px 0 var(--shadow-color);
   font-weight: 800;
 }
-[data-theme="cat"] .theme-choice[aria-checked="true"] { position: relative; }
-[data-theme="cat"] .theme-choice[aria-checked="true"]::before {
+[data-theme="cat"] .theme-trigger { position: relative; }
+[data-theme="cat"] .theme-trigger::before {
   content: '';
   position: absolute;
   top: -8px;
@@ -348,7 +486,7 @@
   font-style: italic;
   text-shadow: -2px 2px #dd3d97, 2px -1px #0e8892;
 }
-[data-theme="anime"] :is(.theme-choice[aria-checked="true"], .button.primary) {
+[data-theme="anime"] :is(.theme-trigger, .button.primary) {
   color: #301735;
   background: linear-gradient(115deg, #ff90cb, #ffe380);
   border-color: #fff3f9;

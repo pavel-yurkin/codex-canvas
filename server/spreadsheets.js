@@ -11,13 +11,33 @@ const conflict = () => problem(409, 'Таблица изменилась. Ско
 const tooLarge = () => problem(413, 'Размер таблицы не должен превышать 32 МБ.')
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 
+const revisions = new Map()
+const maxRevisionBytes = 64 * 1024 * 1024
+const maxRevisions = 120
+const revisionKey = (absolute, version) => absolute + '\0' + version
+let revisionBytes = 0
+
+function rememberRevision(absolute, version, bytes) {
+  const key = revisionKey(absolute, version)
+  const previous = revisions.get(key)
+  if (previous) revisions.delete(key)
+  else revisionBytes += bytes.length
+  revisions.set(key, previous ?? bytes)
+  while (revisionBytes > maxRevisionBytes || revisions.size > maxRevisions) {
+    const [oldest, removed] = revisions.entries().next().value
+    revisionBytes -= removed.length
+    revisions.delete(oldest)
+  }
+}
+
 // Canvas and linked chats request the same 8×8 sample. Cache small samples
 // only, keyed by actual content after each request's workspace/file checks.
 const previews = new Map()
 function rememberPreview(version, { sheets }) {
   if (previews.has(version)) return
-  const sample = sheets.map(({ name, rows, cols, cells }) => ({
+  const sample = sheets.map(({ name, rows, cols, cells, fills }) => ({
     name, rows, cols, cells: cells.filter(([row, col]) => row < 8 && col < 8),
+    ...(fills && { fills: fills.filter(([row, col]) => row < 8 && col < 8) }),
   }))
   const json = JSON.stringify(sample)
   if (json.length > 65536) return
@@ -94,13 +114,22 @@ export async function loadSpreadsheet(board, id, preview = false) {
 }
 
 export async function saveSpreadsheet(board, id, input) {
-  const { version, changes } = input
-  if (typeof version !== 'string' || !version || !Array.isArray(changes) || !changes.length || changes.length > 5000) {
+  const { version, changes, restoreVersion } = input ?? {}
+  const restoring = Object.hasOwn(input ?? {}, 'restoreVersion')
+  if (typeof version !== 'string' || !version) throw problem(400, 'Укажи текущую версию таблицы.')
+  if (restoring && (typeof restoreVersion !== 'string' || !restoreVersion || Object.hasOwn(input, 'changes'))) {
+    throw problem(400, 'Для восстановления укажи одну версию таблицы.')
+  }
+  if (!restoring && (!Array.isArray(changes) || !changes.length || changes.length > 5000)) {
     throw problem(400, 'Нужна версия таблицы и от 1 до 5000 правок.')
   }
   const { absolute, info, bytes } = await source(board(), id)
   if (input.url || version !== digest(bytes)) throw conflict()
-  const { updated, result } = await editAndReadWorkbook(bytes, changes)
+  const restored = restoring ? revisions.get(revisionKey(absolute, restoreVersion)) : null
+  if (restoring && !restored) throw problem(410, 'Эта версия таблицы больше недоступна.')
+  const { updated, result } = restored
+    ? { updated: restored, result: await readWorkbook(restored) }
+    : await editAndReadWorkbook(bytes, changes)
   spreadsheetContent('.xlsx', updated)
   const temp = join(dirname(absolute), '.orbiwise-' + randomUUID() + '.tmp')
   try {
@@ -109,10 +138,11 @@ export async function saveSpreadsheet(board, id, input) {
     // Recheck identity immediately before the atomic replacement.
     if (board().getReferencePath(id).absolute !== absolute || !sameFile(info, lstatSync(absolute, { bigint: true }))) throw conflict()
     renameSync(temp, absolute)
+    rememberRevision(absolute, version, bytes)
   } finally {
     try { unlinkSync(temp) } catch (e) { if (e.code !== 'ENOENT') throw e }
   }
-  const nextVersion = digest(updated)
+  const nextVersion = restoring ? restoreVersion : digest(updated)
   rememberPreview(nextVersion, result)
   return { ...result, version: nextVersion }
 }

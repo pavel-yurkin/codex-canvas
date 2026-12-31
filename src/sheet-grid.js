@@ -44,6 +44,17 @@ export function columnName(index) {
 
 export const address = ({ row, col }) => columnName(col) + (row + 1);
 export const keyFor = (row, col) => row * maxCols + col;
+export const changesCellContent = edit => edit.value !== undefined || edit.image !== undefined;
+
+export function cellFillStyle(fill) {
+  if (!/^#[\da-f]{6}$/iu.test(fill ?? '')) return undefined;
+  const [red, green, blue] = fill.slice(1).match(/../gu).map(channel => {
+    const value = Number.parseInt(channel, 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  return { backgroundColor: fill, color: luminance > 0.18 ? '#000' : '#fff' };
+}
 
 // Workbooks are replaced on save/refresh. Reuse an immutable sheet's sparse
 // index across tab switches without retaining closed workbooks.

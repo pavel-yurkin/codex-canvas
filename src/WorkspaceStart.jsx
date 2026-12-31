@@ -1,11 +1,12 @@
-import { ChartNoAxesCombined, ChevronRight, Folder, FolderOpen, FolderPlus, SquareTerminal } from 'lucide-react';
+import { useState } from 'react';
+import { ChartNoAxesCombined, ChevronRight, Folder, FolderOpen, FolderPlus, LayoutDashboard, SquareTerminal } from 'lucide-react';
 import Brand from './Brand.jsx';
 import ThemeSwitcher, { useAppearance } from './ThemeSwitcher.jsx';
 import ThemeScene from './ThemeScene.jsx';
 import { useFolderActions } from './useFolderActions.jsx';
 import { isWindows } from './platform.js';
 import { workspaceCatalog, workspacePageURL } from './workspace-api.js';
-import { setFolderHidden } from './workspace-menu.js';
+import { setFolderHidden, workspaceFolderTree } from './workspace-menu.js';
 import './workspace-start.css';
 
 function FolderArt() {
@@ -43,11 +44,12 @@ async function openFolder(input) {
 
 export default function WorkspaceStart({ workspaces = [], error }) {
   const appearance = useAppearance();
+  const [folderError, setFolderError] = useState('');
   const { form, title, showForm, chooseFolder, nativePicker, creating } = useFolderActions({
     onOpenFolder: path => openFolder({ path }),
     onCreate: (title, template) => openFolder({ title, template }),
   });
-  const folders = workspaces.filter(item => item.id !== 'default');
+  const { rows: folders } = workspaceFolderTree(workspaces);
 
   return (
     <div className="app">
@@ -68,6 +70,7 @@ export default function WorkspaceStart({ workspaces = [], error }) {
               {error && <div className="start-error" role="alert">
                 {error} <button type="button" onClick={() => window.location.reload()}>Повторить</button>
               </div>}
+              {folderError && <p className="start-error" role="alert">{folderError}</p>}
               <div className="start-actions">
                 <button className="button primary" type="button" disabled={creating} onClick={chooseFolder}>
                   <FolderOpen size={18} /> {creating ? 'Выбор папки…' : 'Открыть папку'}
@@ -87,16 +90,19 @@ export default function WorkspaceStart({ workspaces = [], error }) {
               {folders.length > 0 && <nav className="start-folders" aria-label="Мои папки">
                 <h2>Мои папки</h2>
                 <ul>
-                  {folders.map(folder => (
-                    <li key={folder.id}>
-                      <button type="button" disabled={creating} title={folder.root}
-                        onClick={() => openWorkspace(folder.id)}>
-                        <Folder size={17} />
+                  {folders.map(({ id, workspace: folder, depth }) => {
+                    const Icon = depth ? Folder : LayoutDashboard;
+                    return <li key={id} aria-level={depth + 1} style={{ paddingInlineStart: Math.min(depth, 7) * 16 }}>
+                      <button type="button" disabled={creating} title={folder.root} onClick={() => {
+                        if (folder.id) openWorkspace(folder.id);
+                        else openFolder({ path: folder.root }).catch(problem => setFolderError(problem.message));
+                      }}>
+                        <Icon size={17} aria-hidden="true" />
                         <span>{folder.title}</span>
-                        <ChevronRight size={15} />
+                        <ChevronRight size={15} aria-hidden="true" />
                       </button>
-                    </li>
-                  ))}
+                    </li>;
+                  })}
                 </ul>
               </nav>}
             </>}

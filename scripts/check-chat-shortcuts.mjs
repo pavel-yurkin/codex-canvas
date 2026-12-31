@@ -159,12 +159,12 @@ try {
   // Bare digits still belong to canvas tools. Physical V also works with a Russian layout.
   const tools = page.locator('.tool-dock')
   const hand = tools.getByRole('button', { name: 'Рука', exact: true })
-  const sticky = tools.getByRole('button', { name: 'Стикер', exact: true })
+  const markdown = tools.getByRole('button', { name: 'Markdown', exact: true })
   const cursor = tools.getByRole('button', { name: 'Курсор', exact: true, pressed: true })
   await hand.click()
   for (const n of [...slotNumbers, 5]) {
     await page.keyboard.press('Digit' + n)
-    const activeTool = n < 5 ? hand : sticky
+    const activeTool = n < 5 ? hand : markdown
     assert.equal(await activeTool.getAttribute('aria-pressed'), 'true', 'Unexpected canvas tool on ' + n)
     assert.equal(await dock.locator('button[data-chat-slot][aria-pressed="true"]').count(), 0)
     assert.equal(await dialog.isVisible(), false)

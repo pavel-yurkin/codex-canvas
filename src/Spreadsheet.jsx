@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, Pencil, Table2, X } from 'lucide-react';
 import { api } from './board.js';
-import { address } from './sheet-grid.js';
+import { address, cellFillStyle, changesCellContent } from './sheet-grid.js';
 import { useSheetPreview } from './spreadsheet-store.js';
 import useCardPreview from './useCardPreview.js';
 import './spreadsheet.css';
@@ -11,25 +11,29 @@ const stopPropagation = event => event.stopPropagation();
 
 function Preview({ sheet, index, changes, onOpenCell }) {
   const base = useMemo(() => {
-    const grid = Array.from({ length: 5 }, () => Array(4).fill(''));
+    const grid = Array.from({ length: 5 }, () => Array.from({ length: 4 }, () => ({ value: '', fill: null })));
     for (const [row, col, value] of sheet.cells) {
-      if (row < grid.length && col < 4) grid[row][col] = String(value).slice(0, 100);
+      if (row < grid.length && col < 4) grid[row][col].value = String(value).slice(0, 100);
     }
     for (const [row, col] of sheet.images ?? []) {
-      if (row < grid.length && col < 4) grid[row][col] = 'Изображение';
+      if (row < grid.length && col < 4) grid[row][col].value = 'Изображение';
+    }
+    for (const [row, col, fill] of sheet.fills ?? []) {
+      if (row < grid.length && col < 4) grid[row][col].fill = fill;
     }
     return grid;
   }, [sheet]);
-  const values = base.map(row => [...row]);
+  const grid = base.map(row => row.map(cell => ({ ...cell })));
   for (const edit of changes ?? []) {
-    if (edit.sheet === index && edit.row < values.length && edit.col < 4) {
-      values[edit.row][edit.col] = edit.image ? 'Изображение' : edit.value.slice(0, 100);
-    }
+    if (edit.sheet !== index || edit.row >= grid.length || edit.col >= 4) continue;
+    const cell = grid[edit.row][edit.col];
+    if (changesCellContent(edit)) cell.value = edit.image ? 'Изображение' : edit.value.slice(0, 100);
+    if (edit.fill !== undefined) cell.fill = edit.fill;
   }
   return <table aria-hidden="true" className="spreadsheet-mini" data-editable={Boolean(onOpenCell)}>
     <thead><tr>{['A', 'B', 'C', 'D'].map(name => <th key={name}>{name}</th>)}</tr></thead>
-    <tbody>{values.map((row, i) => <tr key={i}>{row.map((value, j) =>
-      <td key={j} data-sheet-preview-cell={address({ row: i, col: j })}
+    <tbody>{grid.map((row, i) => <tr key={i}>{row.map(({ value, fill }, j) =>
+      <td key={j} data-sheet-preview-cell={address({ row: i, col: j })} style={cellFillStyle(fill)}
         onClick={onOpenCell ? event => {
           event.stopPropagation();
           onOpenCell({ sheet: index, row: i, col: j });

@@ -11,6 +11,7 @@ const edit = (row, col, value, sheet = 0) => ({ sheet, row, col, value })
 const redPixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4yMAARAAIgAHj6JENKwAAAABJRU5ErkJggg=='
 const greenPixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGNg+MUARAAG3QH1LFN0AQAAAABJRU5ErkJggg=='
 const picture = (row, col, image = redPixel) => ({ ...edit(row, col, ''), image })
+const fill = (row, col, color, sheet = 0) => ({ sheet, row, col, fill: color })
 
 function excelImageCells(bytes) {
   const python = process.platform === 'win32' ? 'python.exe' : 'python3'
@@ -68,6 +69,27 @@ test('XLSX pictures use Excel cell metadata and survive save, reopen, replacemen
   await assert.rejects(editWorkbook(cleared, [picture(0, 1, 'data:image/svg+xml;base64,YQ==')]), { status: 400 })
   await assert.rejects(editWorkbook(cleared, [picture(0, 1, 'data:image/png;base64,YQ==')]), { status: 400 })
   await assert.rejects(editWorkbook(cleared, [{ ...picture(0, 1), value: 'also text' }]), { status: 400 })
+})
+
+test('XLSX saves sparse fills on empty, formula and image cells independently of their contents', async () => {
+  const first = await editWorkbook(await blankWorkbook(), [edit(0, 0, '=1+2'), picture(1, 0)])
+  const { updated, result } = await editAndReadWorkbook(first, [
+    fill(0, 0, '#ffCC00'), fill(1, 0, '#33AA77'), fill(2, 0, '#33aa77'),
+    { ...edit(2, 1, '10'), fill: '#BB88DD' }, fill(2, 1, '#33AA77'), fill(9, 8, '#225588'),
+  ])
+  const expected = [[0, 0, '#FFCC00'], [1, 0, '#33AA77'], [2, 0, '#33AA77'], [2, 1, '#33AA77'], [9, 8, '#225588']]
+  assert.deepEqual(result.sheets[0].fills, expected)
+  assert.deepEqual(result.sheets[0].cells, [[0, 0, '=1+2', '=1+2'], [2, 1, 10]])
+  assert.equal(result.sheets[0].rows, 10)
+  assert.equal(result.sheets[0].cols, 9)
+  assert.deepEqual((await readWorkbook(updated, { preview: true })).sheets[0].fills, expected.slice(0, 4))
+  assert.deepEqual(excelImageCells(updated), { A2: redPixel.split(',')[1] })
+  const recolored = await editWorkbook(updated, [edit(2, 1, '20'), fill(1, 0, null), fill(9, 8, null)])
+  const { sheets: [sheet] } = await readWorkbook(recolored)
+  assert.deepEqual(sheet.fills, [expected[0], expected[2], expected[3]])
+  assert.deepEqual(sheet.cells, [[0, 0, '=1+2', '=1+2'], [2, 1, 20]])
+  assert.deepEqual(sheet.images, [[1, 0, redPixel]])
+  assert.deepEqual([sheet.rows, sheet.cols], [3, 2])
 })
 
 test('Named XLSX edits preserve formulas and Excel cell images and reject stale versions', async t => {
@@ -141,6 +163,47 @@ function fixture(bytes, transform) {
   ].join('\n')], { input: bytes })
 }
 
+test('Imported XLSX fills resolve solid colors and changing them preserves the original style and formulas', async () => {
+  const source = fixture(await blankWorkbook(), [
+    'files[rels] = files[rels].replace("</Relationships>", """',
+    '<Relationship Id="rId2" Type="r/styles" Target="styles.xml"/>',
+    '<Relationship Id="rId3" Type="r/theme" Target="theme/theme1.xml"/>',
+    '<Relationship Id="rId4" Type="r/calcChain" Target="calcChain.xml"/></Relationships>""")',
+    'files["xl/styles.xml"] = """<x:styleSheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+    '<x:fills count="4"><x:fill><x:patternFill patternType="none"/></x:fill>',
+    '<x:fill><x:patternFill patternType="solid"><x:fgColor rgb="FFAABBCC"/></x:patternFill></x:fill>',
+    '<x:fill><x:patternFill patternType="solid"><x:fgColor indexed="3"/></x:patternFill></x:fill>',
+    '<x:fill><x:patternFill patternType="solid"><x:fgColor theme="4" tint="0.5"/></x:patternFill></x:fill></x:fills>',
+    '<x:cellXfs count="4"><x:xf fillId="0"/><x:xf numFmtId="14" fontId="1" borderId="1" fillId="1" xfId="0" applyAlignment="1">',
+    '<x:alignment horizontal="right"/></x:xf><x:xf fillId="2"/><x:xf fillId="3"/></x:cellXfs></x:styleSheet>"""',
+    'files["xl/theme/theme1.xml"] = """<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">',
+    '<a:themeElements><a:clrScheme><a:accent1><a:srgbClr val="000000"/></a:accent1></a:clrScheme></a:themeElements></a:theme>"""',
+    'files["xl/calcChain.xml"] = "<calcChain/>"',
+    'files[one] = files[one].replace("<sheetData/>", """<cols><col min="5" max="5" style="1"/></cols>',
+    '<sheetData><row r="1"><c r="A1" s="1"><v>46023</v></c><c r="B1" s="2"><f t="array" ref="B1:B2">SUM(1,2)</f><v>3</v></c>',
+    '<c r="C1" s="3"/></row></sheetData>""")',
+  ].join('\n'))
+  assert.deepEqual((await readWorkbook(source)).sheets[0].fills, [[0, 0, '#AABBCC'], [0, 1, '#00FF00'], [0, 2, '#808080']])
+  const changed = await editWorkbook(source, [fill(0, 0, '#335577'), fill(0, 1, null), fill(0, 4, '#335577')])
+  const { sheets: [sheet] } = await readWorkbook(changed)
+  assert.deepEqual(sheet.fills, [[0, 0, '#335577'], [0, 2, '#808080'], [0, 4, '#335577']])
+  assert.deepEqual(sheet.cells, [[0, 0, '2026-01-01'], [0, 1, 3, '=SUM(1,2)']])
+  fixture(changed, [
+    'from xml.etree import ElementTree as ET',
+    'styles = ET.fromstring(files["xl/styles.xml"])',
+    'formats = styles.find("{*}cellXfs")',
+    'cells = {cell.get("r"): cell for cell in ET.fromstring(files[one]).iterfind(".//{*}c")}',
+    'styled = formats[int(cells["A1"].get("s"))]',
+    'assert cells["A1"].get("s") == cells["E1"].get("s")',
+    'assert styled.get("fillId") == "4" and styled.get("applyFill") == "1"',
+    'assert styled.get("fontId") == styled.get("borderId") == styled.get("applyAlignment") == "1"',
+    'assert styled.get("xfId") == "0" and styled.get("numFmtId") == "14"',
+    'assert styled.find("{*}alignment").get("horizontal") == "right"',
+    'assert cells["B1"].find("{*}f").get("ref") == "B1:B2"',
+    'assert files["xl/calcChain.xml"] == "<calcChain/>"',
+  ].join('\n'))
+})
+
 test('XLSX keeps other sheets, namespace declarations, styles, cached formulas, rich text and unrelated parts', async () => {
   const source = fixture(await blankWorkbook(), [
     'files[book] = files[book].replace("</sheets>", \'<sheet name="Итого" sheetId="2" r:id="rId2"/></sheets>\')',
@@ -187,7 +250,7 @@ test('XLSX rejects unsupported edits, invalid coordinates, encrypted, oversized 
   const bytes = await blankWorkbook()
   const cell = edit(0, 1, 'text')
   for (const change of [edit(0, 0, 'a', 1), edit(1048576, 0, 'a'), edit(0, 16384, 'a'), edit(0, 0, '\u0001'),
-    edit(0, 0, 'X'.repeat(32768)), edit(0, 0, 123)]) {
+    edit(0, 0, 'X'.repeat(32768)), edit(0, 0, 123), fill(0, 0, 'red'), fill(0, 0, ''), fill(0, 0, true)]) {
     await assert.rejects(editWorkbook(bytes, [change]), { status: 400 })
   }
   await assert.rejects(editWorkbook(bytes, Array(5001).fill(cell)), { status: 400 })

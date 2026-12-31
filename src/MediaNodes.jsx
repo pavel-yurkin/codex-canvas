@@ -6,14 +6,16 @@ import ConnectionHandles from './ConnectionHandles.jsx';
 import { CanvasTitleBadge } from './CanvasTitles.jsx';
 import { memo, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useStore } from '@xyflow/react';
-import { ArrowUpRight, Check, File, FileText, Folder, Image, LayoutDashboard, Palette, Pencil, StickyNote, Unlink2, X } from 'lucide-react';
+import { ArrowUpRight, Check, File, FilePenLine, FileText, Folder, Globe, Image, LayoutDashboard, Palette, Pencil, StickyNote, Unlink2, X } from 'lucide-react';
 import { NoteOverview, useArtifact } from './ArtifactPreview.jsx';
 import { MarkdownImageRevision } from './BoardMarkdown.jsx';
 import ChatImage, { canvasImagePath } from './ChatImage.jsx';
 import { colorLabel } from './CanvasColorPalette.jsx';
 import { notePreview } from './note-preview.js';
 import { CanvasMarkdownEditorContext } from './canvas-markdown-editor.js';
-import { workspaceId } from './workspace-api.js';
+import { workspaceAPIPath, workspaceId } from './workspace-api.js';
+import { api, canRenameMarkdownFile } from './board.js';
+import useCardPreview from './useCardPreview.js';
 import { fileManager } from './platform.js';
 import './media-nodes.css';
 import './workspace-node.css';
@@ -33,6 +35,41 @@ function MediaCard({ node, selected, Icon, linkStart, headingTitle, headingActio
     </article>
     <CanvasTitleBadge title={displayTitle} />
   </>);
+}
+
+export function LinkNode({ data, selected }) {
+  const { node, linkStart, placing } = data;
+  const url = node.url;
+  const host = new URL(url).hostname;
+  const resource = '/nodes/' + node.id;
+  const visible = useCardPreview(data, selected);
+  const [preview, setPreview] = useState(null);
+  const metadata = preview?.url === url ? preview : null;
+  const [failedImage, setFailedImage] = useState(null);
+  useEffect(() => {
+    if (!visible || metadata) return;
+    let active = true;
+    api(resource + '/link-preview').then(result => {
+      if (active) setPreview({ ...result, url });
+    }, () => {
+      if (active) setPreview({ url });
+    });
+    return () => { active = false; };
+  }, [metadata, resource, url, visible]);
+
+  const title = node.title === host ? metadata?.title || host : node.title;
+  return <MediaCard node={node} selected={selected} linkStart={linkStart} Icon={Globe}
+    label={title} displayTitle={title} headingTitle={<strong data-canvas-title title={title}>{title}</strong>}
+    headingAction={!placing && <a className="icon-btn image-open-button nodrag nopan" aria-label="Открыть ссылку"
+      title="Открыть ссылку" href={url} target="_blank" rel="noopener noreferrer" onClick={event => event.stopPropagation()}
+      onDoubleClick={event => event.stopPropagation()}><ArrowUpRight size={16} aria-hidden="true" /></a>}>
+    <div className="web-link-preview">
+      {visible && metadata?.hasImage && failedImage !== url
+        ? <img src={workspaceAPIPath(resource + '/link-image')} alt="" draggable={false} onError={() => setFailedImage(url)} />
+        : <><Globe size={25} aria-hidden="true" />{metadata?.description && <p>{metadata.description}</p>}</>}
+    </div>
+    <div className="web-link-host" title={url}>{host}</div>
+  </MediaCard>;
 }
 
 function StickyTitleEditor({ node, editable, saveTitle }) {
@@ -326,7 +363,7 @@ export function DirectoryEntryNode({ data, selected }) {
 
 export function MarkdownNode({ data, selected }) {
   const { node, linkStart, placing, openMarkdown, openNote, markdownRevision, overviewHeading, previewsReady,
-    editingMarkdown, focusMarkdown, openCanvasMarkdown, closeCanvasMarkdown } = data;
+    editingMarkdown, focusMarkdown, openCanvasMarkdown, closeCanvasMarkdown, renameFile } = data;
   const detail = useStore(state => {
     if (editingMarkdown) return 'edit';
     const [panX, panY, zoom] = state.transform;
@@ -344,7 +381,7 @@ export function MarkdownNode({ data, selected }) {
     showActions={editingMarkdown || (!placing && detail !== 'title')}
     openMarkdown={openMarkdown} openNote={openNote} markdownRevision={markdownRevision}
     overviewHeading={overviewHeading} focusMarkdown={focusMarkdown}
-    openCanvasMarkdown={openCanvasMarkdown} closeCanvasMarkdown={closeCanvasMarkdown} />;
+    openCanvasMarkdown={openCanvasMarkdown} closeCanvasMarkdown={closeCanvasMarkdown} renameFile={renameFile} />;
 }
 
 function EmbeddedMarkdown({ id, focused }) {
@@ -368,7 +405,7 @@ const preventCanvasFileDrop = event => {
 // when its own content, controls or level of detail actually changes.
 const MarkdownCard = memo(function MarkdownCard({
   node, selected, linkStart, detail, showActions, openMarkdown, openNote, markdownRevision, overviewHeading,
-  focusMarkdown, openCanvasMarkdown, closeCanvasMarkdown,
+  focusMarkdown, openCanvasMarkdown, closeCanvasMarkdown, renameFile,
 }) {
   const editing = detail === 'edit';
   const showPreview = detail === 'preview';
@@ -376,10 +413,16 @@ const MarkdownCard = memo(function MarkdownCard({
   const { heading: previewHeading, markdown } = useMemo(() => notePreview(artifact?.markdown ?? null), [artifact?.markdown]);
   const heading = showPreview && artifact ? previewHeading : overviewHeading ?? previewHeading;
   const title = heading || node.title;
+  const fileName = node.path?.split('/').at(-1) ?? node.title;
   const label = title === node.title ? title : `${title} — файл ${node.title}`;
   const editLabel = editing ? 'Свернуть редактор' : 'Редактировать Markdown на канвасе';
   const actions = showActions && (
     <div className="markdown-card-actions nodrag nopan" onDoubleClick={stopMarkdownEvent}>
+      {canRenameMarkdownFile(node) && <button className="icon-btn markdown-edit-button" type="button"
+        aria-label="Переименовать файл" title={`Переименовать файл «${fileName}»`}
+        onClick={event => { event.stopPropagation(); renameFile(node); }}>
+        <FilePenLine size={15} aria-hidden="true" />
+      </button>}
       <button className="icon-btn markdown-edit-button markdown-edit-on-canvas" type="button"
         title={editLabel} aria-label={editLabel} aria-expanded={editing}
         aria-controls={editing ? 'canvas-markdown-editor' : undefined}
@@ -401,7 +444,7 @@ const MarkdownCard = memo(function MarkdownCard({
     <MediaCard node={node} selected={selected} linkStart={linkStart} Icon={FileText} headingAction={actions}
       className={editing ? 'note-editing' : detail === 'title' ? 'note-title-only' : undefined}
       label={label} displayTitle={title}
-      headingTitle={<strong data-canvas-title title={heading && heading !== node.title ? heading + '\n' + node.title : node.title}>{title}</strong>}>
+      headingTitle={<strong data-canvas-title title={title !== fileName ? title + '\n' + fileName : fileName}>{title}</strong>}>
       {editing && <EmbeddedMarkdown id={node.id} focused={focusMarkdown} />}
       {showPreview && (
         <MarkdownImageRevision.Provider value={imageRevision}>

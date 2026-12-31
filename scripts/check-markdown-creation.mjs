@@ -1,11 +1,12 @@
 // Use the built client and a temporary board, with every request intercepted.
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, posix, resolve } from 'node:path'
 import { createBoard } from '../server/board.js'
 import { parseCanvasImport } from '../server/canvas-items.js'
+import { collectMarkdownLinks } from '../server/markdown-links.js'
 
 const { chromium, webkit } = createRequire(import.meta.url)('playwright-core')
 const dist = resolve(process.argv[2] ?? 'dist')
@@ -29,7 +30,7 @@ try {
     const api = pathname.replace('/api/workspaces/test/', '/')
     if (api === '/board') return send(board.get())
     if (api === '/project/chats') return send({ chats: [], nodes: [] })
-    if (api === '/markdown/links') return send({ documents: [], folders: [], edges: [] })
+    if (api === '/markdown/links') return send(await collectMarkdownLinks(board, []))
     if (api === '/nodes/import' && req.method() === 'POST') {
       const node = board.create(parseCanvasImport(req.postDataJSON()))
       created.push(node)
@@ -50,11 +51,14 @@ try {
     }
     return route.fulfill({ path: dist + (pathname === '/' ? '/index.html' : pathname) })
   })
-  const tool = page.locator('.tool-dock [aria-label="Markdown"]')
+  const toolbar = page.getByRole('navigation', { name: 'Инструменты канваса' })
+  const tool = toolbar.getByRole('button', { name: 'Markdown', exact: true })
+  const sticky = toolbar.getByRole('button', { name: 'Стикер', exact: true })
   const cards = page.locator('.react-flow__node-markdown')
-  const place = async (x, y, filename) => {
+  const place = async (x, y, filename, key) => {
     const index = created.length
-    await tool.click()
+    if (key) await page.keyboard.press(key)
+    else await tool.click()
     assert.equal(await tool.getAttribute('aria-pressed'), 'true')
     await page.mouse.click(x, y)
     const card = cards.nth(index)
@@ -66,11 +70,20 @@ try {
     assert.equal(await tool.getAttribute('aria-pressed'), 'false')
   }
   await page.goto('http://127.0.0.1/?workspace=test')
+  await tool.waitFor()
+  const toolOrder = await toolbar.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')))
+  assert.deepEqual(toolOrder.slice(3, 8), ['Markdown', 'Папка', 'Доска', 'Ссылка', 'Стикер'])
+  assert.equal(await tool.getAttribute('aria-keyshortcuts'), '5')
+  assert.equal(await sticky.getAttribute('aria-keyshortcuts'), 'N')
+  await tool.dispatchEvent('keydown', { key: 'т', code: 'KeyN', bubbles: true, cancelable: true })
+  await toolbar.getByRole('button', { name: 'Стикер', exact: true, pressed: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await toolbar.getByRole('button', { name: 'Курсор', exact: true, pressed: true }).waitFor()
   await tool.click()
   await page.keyboard.press('Escape')
   assert.equal(await tool.getAttribute('aria-pressed'), 'false')
   assert.equal(created.length, 0)
-  await place(450, 240, 'Новая заметка.md')
+  await place(450, 240, 'Новая заметка.md', 'Digit5')
   await place(810, 240, 'Новая заметка 2.md')
 
   const note = created[0]
@@ -179,10 +192,25 @@ try {
   assert.equal(pickers, 2)
   assert.equal(created.length, 4)
 
+  const heading = 'Заголовок остаётся прежним'
+  const contents = `# ${heading}\n\nТекст в исходном файле.\n`
   const compact = [
     board.create({ kind: 'markdown', title: 'Длинное название компактной заметки', x: 1650, y: 1450, width: 180, height: 140, text: 'Текст' }),
-    board.create({ kind: 'markdown', title: 'Широкая и низкая заметка', x: 1890, y: 1450, width: 438, height: 126, text: 'Текст' }),
+    board.create({ kind: 'markdown', title: 'Широкая и низкая заметка', x: 1890, y: 1450, width: 438, height: 126, text: contents }),
   ]
+  const [source, target] = compact
+  const edge = { id: 'rename-link', source: source.id, target: target.id }
+  board.setEdges([edge])
+  const readSource = () => readFile(join(root, source.path), 'utf8')
+  assert.ok((await readSource()).includes(`](${encodeURIComponent(target.path)})`))
+
+  const syncedFolder = board.create({ kind: 'frame', title: 'Файлы на диске', x: 1560, y: 1620, width: 900, height: 390 })
+  const syncedPath = posix.join(syncedFolder.path, 'Синхронизированная заметка.markdown')
+  await writeFile(join(root, syncedPath), contents)
+  const synced = board.syncFolder().nodes.find(node => node.path === syncedPath)
+  assert.equal(synced.imported, true)
+  board.update(synced.id, { x: 152, y: 80 })
+
   await page.addInitScript(() => localStorage.setItem('orbiwise-viewport:test', JSON.stringify({ x: -1450, y: -1270, zoom: 1 })))
   await page.reload()
   for (const { id, width, height } of compact) {
@@ -196,8 +224,48 @@ try {
     assert.ok(available >= lineHeight, `A ${width}×${height} Markdown card needs room to edit a full line (${available}px < ${lineHeight}px)`)
     await compactCard.getByRole('button', { name: 'Свернуть редактор' }).click()
   }
+
+  const markdownCard = item => page.locator(`.react-flow__node-markdown[data-id="${item.id}"]`)
+  async function renameFile(item, filename, newPath) {
+    const noteCard = markdownCard(item)
+    const before = await readFile(join(root, item.path))
+    await noteCard.getByRole('button', { name: 'Переименовать файл', exact: true }).click()
+    const rename = page.getByRole('dialog', { name: 'Переименовать файл', exact: true })
+    const fileName = rename.getByLabel('Имя файла', { exact: true })
+    assert.equal(await fileName.inputValue(), posix.basename(item.path))
+    await fileName.fill(filename)
+    await rename.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await rename.waitFor({ state: 'hidden' })
+    assert.equal(board.getNode(item.id).path, newPath)
+    assert.equal(board.getNode(item.id).parentId, item.parentId)
+    await assert.rejects(readFile(join(root, item.path)), { code: 'ENOENT' })
+    assert.deepEqual(await readFile(join(root, newPath)), before)
+    const noteHeading = noteCard.locator('[data-canvas-title]')
+    await noteHeading.filter({ hasText: heading }).waitFor()
+    assert.ok((await noteHeading.getAttribute('title')).includes(posix.basename(newPath)))
+    assert.equal(await canvasTab.getAttribute('aria-selected'), 'true')
+  }
+
+  const targetCard = markdownCard(target)
+  await targetCard.getByRole('button', { name: 'Редактировать Markdown на канвасе' }).click()
+  const targetEditor = targetCard.locator('.canvas-markdown-editor').getByLabel('Текст Markdown')
+  await targetEditor.waitFor()
+  await renameFile(target, 'Файл после переименования', 'Файл после переименования.md')
+  await targetEditor.waitFor()
+  await targetCard.getByRole('button', { name: 'Свернуть редактор' }).click()
+  assert.deepEqual(board.get().edges, [edge])
+  const sourceAfterRename = await readSource()
+  assert.ok(sourceAfterRename.includes(`](${encodeURIComponent('Файл после переименования.md')})`))
+  assert.ok(!sourceAfterRename.includes(`](${encodeURIComponent(target.path)})`))
+
+  const syncedFilename = 'Синхронизация после переименования.markdown'
+  const renamedSyncPath = posix.join(syncedFolder.path, syncedFilename)
+  await renameFile(synced, syncedFilename, renamedSyncPath)
+  const afterSync = board.syncFolder().nodes.filter(node => node.path === renamedSyncPath)
+  assert.equal(afterSync.length, 1)
+  assert.equal(afterSync[0].id, synced.id)
   assert.deepEqual(errors, [])
-  console.log('Markdown creation, inline editing, draft transfer, tab editing, nested placement and import passed')
+  console.log('Markdown creation, inline editing, draft transfer, file rename, nested placement and import passed')
 } finally {
   await browser.close()
   await rm(root, { force: true, recursive: true })

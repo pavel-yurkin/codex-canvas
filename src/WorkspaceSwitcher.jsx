@@ -1,11 +1,12 @@
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ArrowLeft, ChartNoAxesCombined, Check, ChevronDown, Eye, EyeOff, Folder, FolderClosed,
-  FolderOpen, FolderTree, MoreHorizontal, Plus, Trash2,
+  ArrowLeft, ChartNoAxesCombined, Check, ChevronDown, ChevronRight, Eye, EyeOff, Folder, FolderClosed,
+  FolderOpen, FolderTree, LayoutDashboard, MoreHorizontal, Plus, Trash2,
 } from 'lucide-react';
 import { useFolderActions } from './useFolderActions.jsx';
-import { hiddenFoldersKey, readHiddenFolders, setFolderHidden, workspaceMenu } from './workspace-menu.js';
+import { hiddenFoldersKey, readHiddenFolders, setFolderHidden, workspaceFolderTree, workspaceMenu } from './workspace-menu.js';
+import { workspaceCatalog } from './workspace-api.js';
 import { isWindows, recycleBin } from './platform.js';
 
 function FolderActions({ folder, hidden, back, onVisibility, onTrash }) {
@@ -43,13 +44,16 @@ function FolderActions({ folder, hidden, back, onVisibility, onTrash }) {
 }
 
 export default function WorkspaceSwitcher({
-  workspaces, activeId, onSwitch, onCreate, onOpenFolder, onCloseFolder, onTrashFolder, onAddWorkspaceLink,
+  workspaces, activeId, onSwitch, onCreate, onOpenFolder, onOpenSubfolder, onCloseFolder, onTrashFolder, onAddWorkspaceLink,
   listError, onRetry, backFolder, backLabel, onBack,
 }) {
   const [open, setOpen] = useState(false);
   const [hiddenIds, setHiddenIds] = useState(readHiddenFolders);
   const [actionsId, setActionsId] = useState(null);
   const [showHidden, setShowHidden] = useState(false);
+  const [discovered, setDiscovered] = useState(new Map());
+  const [branchOverrides, setBranchOverrides] = useState(new Map());
+  const browse = useRef(null);
   const { showForm, form, title, chooseFolder, nativePicker, pending, creating } = useFolderActions({
     onCreate, onOpenFolder, onDone: () => close(true),
   });
@@ -57,8 +61,19 @@ export default function WorkspaceSwitcher({
   const trigger = useRef(null);
   const popup = useRef(null);
   const panelId = useId();
-  const { active, rows, hidden } = useMemo(() =>
+  const { active, hidden } = useMemo(() =>
     workspaceMenu(workspaces, activeId, hiddenIds), [workspaces, activeId, hiddenIds]);
+  const { mainRow, rows, activeBranch } = useMemo(() =>
+    workspaceFolderTree(workspaces, activeId, hiddenIds, discovered), [workspaces, activeId, hiddenIds, discovered]);
+  const visible = useMemo(() => {
+    const expanded = new Set();
+    return rows.flatMap(row => {
+      if (row.parentId && !expanded.has(row.parentId)) return [];
+      const open = branchOverrides.get(row.id) ?? activeBranch.has(row.id);
+      if (open) expanded.add(row.id);
+      return [{ ...row, open }];
+    });
+  }, [rows, activeBranch, branchOverrides]);
   const folder = actionsId && workspaces.find(item => item.id === actionsId);
   const managing = Boolean(folder || (showHidden && hidden.length));
   const returnFocus = useRef(null);
@@ -73,14 +88,38 @@ export default function WorkspaceSwitcher({
     back();
   }
 
+  function openMenu() {
+    browse.current?.controller.abort();
+    browse.current = { controller: new AbortController(), pending: new Set() };
+    setBranchOverrides(new Map());
+    setDiscovered(new Map());
+    setOpen(true);
+  }
+
   const close = useCallback((restoreFocus = false) => {
     if (pending.current) return;
+    browse.current?.controller.abort();
     setOpen(false);
     returnFocus.current = null;
     back();
     showForm(null);
     if (restoreFocus) trigger.current?.focus({ preventScroll: true });
   }, [pending, showForm, back]);
+
+  useEffect(() => () => browse.current?.controller.abort(), []);
+  useEffect(() => {
+    if (!open || managing || form || !browse.current || !onOpenSubfolder) return;
+    const { pending, controller: { signal } } = browse.current;
+    for (const row of visible) {
+      if (!row.open || !row.scope || discovered.has(row.id) || pending.has(row.id)) continue;
+      pending.add(row.id);
+      const query = row.path ? '?' + new URLSearchParams({ path: row.path }) : '';
+      workspaceCatalog(undefined, '/' + encodeURIComponent(row.scope) + '/folders' + query, 'GET', signal).then(
+        ({ folders }) => { if (!signal.aborted) setDiscovered(current => new Map(current).set(row.id, folders)); },
+        () => { if (!signal.aborted) setDiscovered(current => new Map(current).set(row.id, null)); },
+      ).finally(() => pending.delete(row.id));
+    }
+  }, [open, managing, form, visible, discovered, onOpenSubfolder]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -143,7 +182,7 @@ export default function WorkspaceSwitcher({
     if (!open && !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
     event.preventDefault();
     if (!open) {
-      setOpen(true);
+      openMenu();
       return;
     }
     const buttons = [...popup.current.querySelectorAll('button:not(:disabled)')];
@@ -164,6 +203,44 @@ export default function WorkspaceSwitcher({
     if (next && !root.current?.contains(next) && !popup.current?.contains(next)) close();
   }
 
+  function renderRow(row) {
+    const { workspace: { id, title, root }, depth, open } = row;
+    const active = id === activeId;
+    const canExpand = row.hasChildren || discovered.get(row.id)?.length !== 0;
+    const Icon = depth === 0 ? LayoutDashboard : active ? FolderOpen : Folder;
+    return (
+      <li key={row.id} aria-level={depth + 1} style={{ paddingInlineStart: Math.min(depth, 7) * 16 }}>
+        {canExpand ? <button type="button" className="icon-btn workspace-folder-toggle" disabled={creating}
+          aria-expanded={open} aria-label={`${open ? 'Свернуть' : 'Развернуть'} «${title}»`}
+          onClick={() => {
+            if (!open && discovered.get(row.id) === null) {
+              setDiscovered(current => { const next = new Map(current); next.delete(row.id); return next; });
+            }
+            setBranchOverrides(current => new Map(current).set(row.id, !open));
+          }}><ChevronRight size={14} aria-hidden="true" /></button> : <span className="workspace-folder-toggle" />}
+        <button type="button" className="workspace-switcher-item" title={root} data-folder={id}
+          disabled={creating} aria-current={active ? 'true' : undefined}
+          onClick={() => {
+            close(true);
+            if (id) onSwitch(id);
+            else onOpenSubfolder(root);
+          }}>
+          <Icon size={15} aria-hidden="true" /><span>{title}</span>
+          {active && <Check size={15} strokeWidth={2} aria-hidden="true" />}
+        </button>
+        {id && <button type="button" className="icon-btn workspace-folder-more" disabled={creating}
+          title="Действия с папкой" aria-label={`Действия с папкой «${title}»`}
+          onClick={() => { returnFocus.current = id; setActionsId(id); }}>
+          <MoreHorizontal size={16} aria-hidden="true" />
+        </button>}
+      </li>
+    );
+  }
+
+  const primary = mainRow && visible.find(row => row.id === mainRow.id);
+  const children = primary ? visible.filter(row => row.root === primary.id && row.id !== primary.id) : [];
+  const others = primary ? visible.filter(row => row.root !== primary.id) : visible;
+
   return (
     <div ref={root} className={`workspace-switcher${backFolder ? ' workspace-switcher-nested' : ''}`} onKeyDown={navigate} onBlur={blur}>
       {backFolder && (
@@ -177,7 +254,7 @@ export default function WorkspaceSwitcher({
       <button ref={trigger} type="button" className="workspace-switcher-trigger"
         aria-label={active ? 'Папка «' + active.title + '»' : 'Выбрать папку'}
         aria-expanded={open} aria-controls={open ? panelId : undefined}
-        title={active?.root ?? 'Выбрать папку'} onClick={() => open ? close() : setOpen(true)}>
+        title={active?.root ?? 'Выбрать папку'} onClick={() => open ? close() : openMenu()}>
         <FolderOpen size={15} strokeWidth={1.8} aria-hidden="true" />
         <span>{active?.title ?? 'Папки'}</span>
         <ChevronDown className="workspace-switcher-chevron" size={14} aria-hidden="true" />
@@ -190,27 +267,15 @@ export default function WorkspaceSwitcher({
               onTrash={item => { close(); onTrashFolder(item); }} />
           ) : form ?? (
             <>
-              {rows.length > 0 && (
-                <ul className="workspace-switcher-list" aria-label="Список папок">
-                  {rows.map(({ workspace: { id, title, root }, depth }) => (
-                    <li key={id} aria-level={depth + 1} style={{ paddingInlineStart: Math.min(depth, 7) * 16 }}>
-                      <button type="button" className="workspace-switcher-item" title={root} data-folder={id}
-                        disabled={creating}
-                        aria-current={id === activeId ? 'true' : undefined}
-                        onClick={() => { close(true); onSwitch(id); }}>
-                        {id === activeId ? <FolderOpen size={15} aria-hidden="true" /> : <Folder size={15} aria-hidden="true" />}
-                        <span>{title}</span>
-                        {id === activeId && <Check size={15} strokeWidth={2} aria-hidden="true" />}
-                      </button>
-                      <button type="button" className="icon-btn workspace-folder-more" disabled={creating}
-                        title="Действия с папкой" aria-label={`Действия с папкой «${title}»`}
-                        onClick={() => { returnFocus.current = id; setActionsId(id); }}>
-                        <MoreHorizontal size={16} aria-hidden="true" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              {primary && <div className="workspace-primary">
+                <div className="workspace-group-label">Основная доска</div>
+                <ul className="workspace-switcher-list" aria-label="Основная доска">{renderRow(primary)}</ul>
+              </div>}
+              {(children.length > 0 || others.length > 0) && <ul className="workspace-switcher-list" aria-label="Список папок">
+                {children.map(renderRow)}
+                {primary && others.length > 0 && <li className="workspace-group-label">Другие доски</li>}
+                {others.map(renderRow)}
+              </ul>}
               {listError && (
                 <div className="workspace-switcher-status">
                   <p role="status">{typeof listError === 'string' ? listError : 'Не удалось загрузить список папок.'}</p>

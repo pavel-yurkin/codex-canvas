@@ -95,6 +95,9 @@ export async function collectLinkedContext(board, chatId, chatFolder, uploads, r
       case 'sticky':
         Object.assign(source, clipText(node.text, textLimit))
         break
+      case 'link':
+        source.url = node.url
+        break
       case 'markdown':
         try {
           const { path, markdown } = board.getMarkdown(node.id)

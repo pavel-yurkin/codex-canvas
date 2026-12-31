@@ -11,7 +11,7 @@ import stat
 import sys
 import tempfile
 import zipfile
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
@@ -19,10 +19,12 @@ from xml.parsers import expat
 # Isolated Python deliberately excludes the script directory from imports.
 sys.path.append(os.path.dirname(__file__))
 from xlsx_cell_images import CellImage, MAX_IMAGE_OUTPUT, WorkbookImages, decode_image, number
+from xlsx_cell_styles import WorkbookStyles, index as style_index
 
 MIB = 1024 * 1024
 MAX_ROWS, MAX_COLS = 1048576, 16384
 CELL_REF = re.compile(r'\$?([A-Z]{1,3})\$?([1-9]\d{0,6})')
+CELL_COLOR = re.compile(r'#[0-9A-Fa-f]{6}')
 MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 DOC = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 PKG = 'http://schemas.openxmlformats.org/package/2006/relationships'
@@ -206,22 +208,34 @@ def change_map(changes):
     for item in changes:
         if not isinstance(item, dict):
             fail(400, 'Проверь данные ячеек.')
-        sheet, row, col, value = (item.get(key) for key in ('sheet', 'row', 'col', 'value'))
+        sheet, row, col = (item.get(key) for key in ('sheet', 'row', 'col'))
         if (any(type(n) is not int or n < 0 for n in (sheet, row, col))
-                or row >= MAX_ROWS or col >= MAX_COLS or not isinstance(value, str)
-                or len(value) > 32767 or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]', value)):
-            fail(400, 'Проверь координаты ячейки и длину текста (до 32 767 символов).')
-        if 'image' in item:
-            if value:
-                fail(400, 'Изображение занимает всю ячейку.')
-            value = decode_image(item['image'], fail)
-        else:
-            value = value.replace('\r\n', '\n').replace('\r', '\n')
-        grouped.setdefault(sheet, {})[(row, col)] = value
+                or row >= MAX_ROWS or col >= MAX_COLS):
+            fail(400, 'Проверь координаты ячейки.')
+        if 'value' not in item and 'fill' not in item:
+            fail(400, 'Укажи новое значение или заливку ячейки.')
+        change = grouped.setdefault(sheet, {}).setdefault((row, col), {})
+        if 'fill' in item:
+            color = item['fill']
+            if color is not None and (not isinstance(color, str) or not CELL_COLOR.fullmatch(color)):
+                fail(400, 'Укажи цвет заливки в формате #RRGGBB.')
+            change['fill'] = color.upper() if color else None
+        if 'value' in item or 'image' in item:
+            value = item.get('value')
+            if (not isinstance(value, str) or len(value) > 32767
+                    or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]', value)):
+                fail(400, 'Проверь длину текста (до 32 767 символов).')
+            if 'image' in item:
+                if value:
+                    fail(400, 'Изображение занимает всю ячейку.')
+                value = decode_image(item['image'], fail)
+            else:
+                value = value.replace('\r\n', '\n').replace('\r', '\n')
+            change['value'] = value
     return grouped
 
 
-def fill(cell, value, images):
+def write_value(cell, value, images):
     """Keep style and address. Treat pasted identifiers with leading zeroes as text."""
     p = prefix(cell)
     vm = cell.get('vm')
@@ -261,7 +275,7 @@ def check_edits(root, updates):
         fail(422, 'Лист защищён. Сними защиту в Excel или создай копию.')
     targets = sorted(updates)
 
-    def check_range(ref, allow_corner):
+    def check_range(ref, targets, allow_corner):
         a, _, b = ref.partition(':')
         first, last = coords(a), coords(b or a)
         for i in range(bisect_left(targets, first), len(targets)):
@@ -272,13 +286,30 @@ def check_edits(root, updates):
                 fail(422, SPECIAL)
 
     for merge in children(root, 'mergeCells', 'mergeCell'):
-        check_range(merge.get('ref'), True)
+        check_range(merge.get('ref'), targets, True)
+    value_targets = [position for position in targets if 'value' in updates[position]]
     for formula in root.iter(p + 'f'):
         if formula.get('ref') and formula.get('t', 'normal') != 'normal':
-            check_range(formula.get('ref'), False)
+            check_range(formula.get('ref'), value_targets, False)
 
 
-def change_sheet(root, updates, images):
+def column_styles(root):
+    spans = sorted((style_index(col.get('min')) - 1, style_index(col.get('max')), style_index(col.get('style')))
+                   for col in children(root, 'cols', 'col') if 'style' in col.attrib)
+    return [span[0] for span in spans], spans
+
+
+def cell_style(cell, row, col, columns):
+    if 's' in cell.attrib:
+        return style_index(cell.get('s'))
+    if 's' in row.attrib and row.get('customFormat') in ('1', 'true'):
+        return style_index(row.get('s'))
+    starts, spans = columns
+    i = bisect_right(starts, col) - 1
+    return spans[i][2] if i >= 0 and col < spans[i][1] else 0
+
+
+def change_sheet(root, updates, images, styles):
     check_edits(root, updates)
     p = prefix(root)
     data = root.find(p + 'sheetData')
@@ -304,10 +335,13 @@ def change_sheet(root, updates, images):
         dim.set('ref', first if first == last else first + ':' + last)
 
     by_row = {}
-    for (r, c), value in updates.items():
-        by_row.setdefault(r, {})[c] = value
+    for (r, c), change in updates.items():
+        by_row.setdefault(r, {})[c] = change
+    columns = column_styles(root)
     for r, changes in by_row.items():
-        row = rows.setdefault(r, ET.Element(p + 'row', r=str(r + 1)))
+        row = rows.get(r)
+        if row is None:
+            row = ET.Element(p + 'row', r=str(r + 1))
         row.attrib.pop('spans', None)
         existing = {}
         col = -1
@@ -317,17 +351,29 @@ def change_sheet(root, updates, images):
                 fail()
             cell.set('r', address(r, col))
             existing[col] = cell
-        for c, value in changes.items():
-            cell = existing.setdefault(c, ET.Element(p + 'c', r=address(r, c)))
-            formula = cell.find(p + 'f')
-            if formula is not None and formula.get('t', 'normal') != 'normal':
-                fail(422, SPECIAL)
-            fill(cell, value, images)
+        for c, change in changes.items():
+            cell = existing.get(c)
+            if cell is None:
+                cell = ET.Element(p + 'c', r=address(r, c))
+            if 'fill' in change:
+                base = cell_style(cell, row, c, columns)
+                style = styles.change(base, change['fill'])
+                if style != base:
+                    cell.set('s', str(style))
+                    existing[c] = cell
+            if 'value' in change:
+                formula = cell.find(p + 'f')
+                if formula is not None and formula.get('t', 'normal') != 'normal':
+                    fail(422, SPECIAL)
+                write_value(cell, change['value'], images)
+                existing[c] = cell
         row[:] = [existing[c] for c in sorted(existing)] + [child for child in row if child.tag != p + 'c']
+        if len(row) or r in rows:
+            rows[r] = row
     data[:] = [rows[r] for r in sorted(rows)]
 
 
-def sheet_values(root, shared, formats, epoch1904, preview, budget, images):
+def sheet_values(root, shared, formats, epoch1904, preview, budget, images, styles):
     p = prefix(root)
     data = root.find(p + 'sheetData')
     if data is None:
@@ -335,6 +381,8 @@ def sheet_values(root, shared, formats, epoch1904, preview, budget, images):
     rows = cols = 0
     cells = []
     cell_images = []
+    fills = []
+    columns = column_styles(root)
     r = -1
     for row in data.findall(p + 'row'):
         r = int(row.get('r', r + 2)) - 1
@@ -353,21 +401,24 @@ def sheet_values(root, shared, formats, epoch1904, preview, budget, images):
             vm = number(cell.get('vm'))
             is_image = vm in images.sources and cell.find(p + 'f') is None
             content = [] if is_image else cell_value(cell, shared, formats, epoch1904)
-            if not content and not is_image:
+            color = styles.color(cell_style(cell, row, c, columns))
+            if not content and not is_image and not color:
                 continue
             rows = max(rows, r + 1)
             cols = max(cols, c + 1)
             budget[0] -= 1
             if budget[0] < 0:
                 fail(413, 'В книге больше 100 000 заполненных ячеек.')
-            if is_image:
-                if not preview:
-                    source = images.data_url(vm, budget[2])
-                    if source:
-                        budget[2] -= len(source)
-                        cell_images.append([r, c, source])
-                continue
             if preview and (r >= 8 or c >= 8):
+                continue
+            if color:
+                fills.append([r, c, color])
+            if is_image and not preview:
+                source = images.data_url(vm, budget[2])
+                if source:
+                    budget[2] -= len(source)
+                    cell_images.append([r, c, source])
+            if not content:
                 continue
             for value in content:
                 if isinstance(value, str):
@@ -378,6 +429,8 @@ def sheet_values(root, shared, formats, epoch1904, preview, budget, images):
     result = dict(rows=rows, cols=cols, cells=cells)
     if cell_images:
         result['images'] = cell_images
+    if fills:
+        result['fills'] = fills
     return result
 
 
@@ -385,7 +438,7 @@ def xml_bytes(root):
     return ET.tostring(root, encoding='utf-8', xml_declaration=True)
 
 
-def write_changes(package, book, rels, types, changed):
+def set_recalculation(book, rels, types, changed):
     # Rebuild dependencies on open rather than leaving stale calcChain entries.
     p = prefix(book)
     calc = book.find(p + 'calcPr')
@@ -406,6 +459,28 @@ def write_changes(package, book, rels, types, changed):
         if part.get('ContentType', '') == TYPE + 'calcChain+xml':
             types.remove(part)
             changed['[Content_Types].xml'] = xml_bytes(types)
+
+
+def add_styles_part(rels, types, names, changed):
+    used = {rel.get('Id') for rel in rels}
+    key = 1
+    while f'rId{key}' in used:
+        key += 1
+    location = 'xl/styles.xml'
+    suffix = 1
+    while location in names:
+        location = f'xl/orbiwiseStyles{suffix}.xml'
+        suffix += 1
+    ET.SubElement(rels, prefix(rels) + 'Relationship',
+                  Id=f'rId{key}', Type=DOC + '/styles', Target=location[3:])
+    ET.SubElement(types, prefix(types) + 'Override',
+                  PartName='/' + location, ContentType=TYPE + 'styles+xml')
+    changed['xl/_rels/workbook.xml.rels'] = xml_bytes(rels)
+    changed['[Content_Types].xml'] = xml_bytes(types)
+    return location
+
+
+def write_changes(package, changed, recalculate):
     out = io.BytesIO()
     size = 0
     names = dict.fromkeys((*package.namelist(), *changed))
@@ -413,7 +488,7 @@ def write_changes(package, book, rels, types, changed):
         fail(413, LARGE)
     with zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=3) as writer:
         for name in names:
-            if name == 'xl/calcChain.xml':
+            if recalculate and name == 'xl/calcChain.xml':
                 continue
             content = changed[name] if name in changed else package.read(name)
             size += len(content)
@@ -452,6 +527,7 @@ def process(package, edits, mode):
     sheet_paths = {}
     formats = {}
     shared = []
+    styles_path = theme_path = styles_tree = None
     for rel in rels:
         if not rel.get('Type') or rel.get('TargetMode') == 'External':
             continue
@@ -460,11 +536,16 @@ def process(package, edits, mode):
         if kind == 'worksheet':
             sheet_paths[rel.get('Id')] = target
         if kind == 'styles':
-            formats = date_formats(parse_xml(package, target))
+            styles_path = target
+            styles_tree = parse_xml(package, target)
+            formats = date_formats(styles_tree)
+        if kind == 'theme':
+            theme_path = target
         if kind == 'sharedStrings':
             table = parse_xml(package, target)
             shared = [text(item) for item in table.findall(prefix(table) + 'si')]
             del table
+    styles = WorkbookStyles(styles_tree, lambda: parse_xml(package, theme_path) if theme_path in names else None, fail)
 
     props = book.find(p + 'workbookPr')
     epoch1904 = props is not None and props.get('date1904') in ('true', '1')
@@ -486,10 +567,11 @@ def process(package, edits, mode):
         if root.tag != prefix(root) + 'worksheet':
             fail()
         if len(sheets) in edits:
-            change_sheet(root, edits[len(sheets)], images)
+            change_sheet(root, edits[len(sheets)], images, styles)
             changed[target] = xml_bytes(root)
         # A staged save always reads back the resulting XLSX before commit.
-        values = {} if mode == 'stage' else sheet_values(root, shared, formats, epoch1904, mode == 'preview', budget, images)
+        values = {} if mode == 'stage' else sheet_values(
+            root, shared, formats, epoch1904, mode == 'preview', budget, images, styles)
         sheets.append(dict(name=item.get('name'), **values))
         del root
 
@@ -499,7 +581,14 @@ def process(package, edits, mode):
         if max(edits) >= len(sheets):
             fail(400, 'Не удалось найти выбранный лист.')
         changed.update(images.part_changes())
-        return write_changes(package, book, rels, types, changed)
+        if styles.dirty:
+            if styles_path is None:
+                styles_path = add_styles_part(rels, types, names, changed)
+            changed[styles_path] = xml_bytes(styles.tree)
+        recalculate = any('value' in change for updates in edits.values() for change in updates.values())
+        if recalculate:
+            set_recalculation(book, rels, types, changed)
+        return write_changes(package, changed, recalculate)
     return json.dumps(dict(sheets=sheets), ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode('utf-8')
 
 

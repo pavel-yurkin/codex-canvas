@@ -17,6 +17,7 @@ import { chatTitleInput, cleanGeneratedTitle, fallbackChatTitle, needsChatTitle 
 import { sendChatVisualization } from './chat-visualization.js'
 import { portablePath } from './folder-layout.js'
 import { collectMarkdownLinks } from './markdown-links.js'
+import { linkPreview, linkPreviewImage } from './link-preview.js'
 import { isPresentation, maxPresentationBytes } from '../src/presentations.js'
 import { createPresentationRenderer } from './presentation-renderer.js'
 import { maxSpreadsheetBytes, maxSpreadsheetSaveBytes } from '../src/spreadsheets.js'
@@ -44,7 +45,7 @@ const openFinder = promisify(execFile)
 const windows = process.platform === 'win32'
 const maxBodySize = 512 * 1024
 const maxMarkdownBodySize = maxBodySize + 6 * maxMarkdownBytes
-const editableFields = ['title', 'parentId', 'x', 'y', 'width', 'height', 'archived', 'text', 'color']
+const editableFields = ['title', 'parentId', 'x', 'y', 'width', 'height', 'archived', 'text', 'color', 'url', 'expectedPath']
 class HttpError extends Error {
   constructor(status, message) {
     super(message)
@@ -711,7 +712,7 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
   const linkMatch = path.match(/^\/api\/workspace-links\/([\w-]+)$/)
   const [, deckId, page] = path.match(/^\/api\/presentations\/([\w-]+)(?:\/(\d+))?$/) ?? []
   const [, markdownId] = path.match(/^\/api\/markdown\/([\w-]+)$/) ?? []
-  const [, itemId, itemAction] = path.match(/^\/api\/nodes\/([\w-]+)\/(markdown|image|file)$/) ?? []
+  const [, itemId, itemAction] = path.match(/^\/api\/nodes\/([\w-]+)\/(markdown|image|file|link|link-preview|link-image)$/) ?? []
   const [, chatId, chatAction] = path.match(/^\/api\/chat\/([\w-]+)\/(send|stop|approval|questions|convert|export|fork|artifact|activity|history|image|generated-images|generated-image|visualization)$/) ?? []
 
   if (method === 'GET' && path === '/api/board') {
@@ -795,6 +796,18 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
     }
     const file = board.getCanvasFile(itemId)
     sendJson(res, 200, { path: file.path, markdown: readCanvasMarkdown(file.absolute) })
+  } else if (method === 'GET' && (itemAction === 'link-preview' || itemAction === 'link-image')) {
+    const node = getNode(board, itemId)
+    if (node.kind !== 'link') throw new HttpError(404, 'Веб-ссылка не найдена.')
+    const preview = await linkPreview(node.url).catch(() => null)
+    if (itemAction === 'link-preview') {
+      sendJson(res, 200, { title: preview?.title || node.title, description: preview?.description || '', hasImage: Boolean(preview?.image) })
+    } else {
+      if (!preview?.image) throw new HttpError(404, 'У страницы нет обложки.')
+      const image = await linkPreviewImage(preview.image).catch(() => null)
+      if (!image) throw new HttpError(404, 'Обложка страницы недоступна.')
+      sendImage(res, image)
+    }
   } else if (method === 'GET' && itemAction === 'image') {
     const reference = searchParams.get('path')
     if (itemId.startsWith(vaultMarkdownPrefix) && reference !== null) {
@@ -833,6 +846,9 @@ async function findApi(req, res, { path, searchParams, apiBase, workspace }) {
     const { path: expectedPath } = await readJson(req)
     workspaces.trashFile(workspace.id, moveToTrash, itemId, expectedPath)
     sendJson(res, 200, { board: board.get() })
+  } else if (method === 'DELETE' && itemAction === 'link') {
+    const { url } = await readJson(req)
+    sendJson(res, 200, { board: board.removeLink(itemId, url) })
   } else if (method === 'DELETE' && nodeMatch) {
     await readJson(req)
     await trashFolder(workspace.id, nodeMatch[1])
@@ -946,6 +962,11 @@ async function routeApi(req, res, { pathname, searchParams }) {
   const scope = pathname.match(/^\/api\/workspaces\/([\w-]+)(\/.*)$/)
   if (!scope && pathname.startsWith('/api/workspaces/')) throw new HttpError(404, 'Запрос не найден.')
   const path = scope ? '/api' + scope[2] : pathname
+  if (scope && path === '/api/folders') {
+    if (req.method !== 'GET') throw new HttpError(405, 'Метод не поддерживается.')
+    const folders = workspaces.folders(scope[1], searchParams.get('path') ?? '')
+    return sendJson(res, 200, { folders })
+  }
   if (req.method === 'GET' && path === '/api/health') {
     const root = scope ? workspaces.rootFor(scope[1]) : workspaces.legacyRoot
     return sendJson(res, 200, { app: 'orbiwise', root })

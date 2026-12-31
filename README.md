@@ -2,9 +2,9 @@
 
 # Orbiwise
 
-Orbiwise is a local visual workspace for Markdown notes, Codex chats, XLSX workbooks and presentations. Draw on the canvas, connect files to a conversation, or keep the board open beside the document you’re editing. The interface is in Russian and includes seven themes.
+Orbiwise is a local visual workspace for Markdown notes, Codex chats, XLSX workbooks and presentations. Draw on the canvas, connect files to a conversation, or keep the board open beside the document you’re editing. The interface is in Russian.
 
-[Windows app](#windows-app) · [Run locally](#run-locally) · [macOS app](#macos-app) · [Open a folder](#open-a-folder) · [Canvas shortcuts](#canvas-shortcuts) · [Quick chats](#quick-chats) · [Spreadsheets](#spreadsheets) · [Present slides](#present-slides) · [Chat context](#connect-sources-to-a-chat) · [Remove a card or file](#remove-a-card-or-file) · [Tab shortcuts](#tab-shortcuts) · [Markdown tables](#tables)
+[Windows app](#windows-app) · [Run locally](#run-locally) · [macOS app](#macos-app) · [Open a folder](#open-a-folder) · [Appearance](#appearance) · [Canvas shortcuts](#canvas-shortcuts) · [Web links](#web-links) · [Quick chats](#quick-chats) · [Spreadsheets](#spreadsheets) · [Present slides](#present-slides) · [Chat context](#connect-sources-to-a-chat) · [Remove a card or file](#remove-a-card-or-file) · [Tab shortcuts](#tab-shortcuts) · [Markdown tables](#tables)
 
 ![A weekend hike board with Markdown files, two sticky notes and a chat with three sources](docs/images/canvas.png)
 
@@ -18,7 +18,7 @@ Set-Location orbiwise
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\Install-Orbiwise.ps1
 ```
 
-Open the **Orbiwise** desktop shortcut. It starts the local server when needed and opens Orbiwise in its own WebView2 window. The installer stores the app in `%LOCALAPPDATA%\Orbiwise`. Keep the checkout in place. To update, save your work, close the app and rerun the installer from the updated checkout. The server can continue running after the window closes. Restart the server to load server changes.
+Open the **Orbiwise** desktop shortcut. It starts the local server when needed and opens Orbiwise in its own WebView2 window. The installer stores the app in `%LOCALAPPDATA%\Orbiwise`. Keep the checkout in place. To update, save your work, close the app, run `git pull --ff-only origin windows` from the `windows` checkout and rerun the installer. To pick up server changes, restart Windows before reopening the shortcut if the old server is still running.
 
 The Windows app uses **Ctrl+1** through **Ctrl+4** for quick chats, **C** for canvas connections, and the Windows Recycle Bin for files and folders. The `main` branch is the macOS version.
 
@@ -97,13 +97,19 @@ The first launch opens a folder picker. On subsequent launches Orbiwise reopens 
 
 Use the folder name in the top bar to switch workspaces. **Закрыть папку** returns to the picker and keeps the folder, layout and drafts. The next launch will show the picker until you open a folder again. Save or discard pending XLSX edits and wait for running Codex requests to finish before switching or closing a folder.
 
+The folder menu keeps the top-level board for the current hierarchy under **Основная доска**, even while a subfolder is open. Separate hierarchies appear under **Другие доски**. Use the chevron to browse a folder's immediate subfolders, then click a folder name to open its own canvas. This works the first time you visit a subfolder. The back arrow beside the current folder returns to the previous board or goes to its parent when there is no previous board.
+
 To hide a folder from the switcher, click **…** beside its name and choose **Убрать из списка**. This only changes the menu in the current app or browser profile. The open folder stays open, and its files, chats and child workspaces remain available.
 
 Choose **Скрытые папки** in the switcher and click a folder to restore it without leaving the current workspace. Reopening it from **Мои папки** or the folder picker also puts it back in the menu.
 
-The sidebar lists files, subfolders, and Codex chats. Click the refresh button next to **Содержимое папки** to discover new items. In narrow panes, use the folder panel button at the top left of the canvas to open the sidebar.
+The sidebar lists files, subfolders, and Codex chats. Vertical guide lines mark each expanded folder level. Click the refresh button next to **Содержимое папки** to discover new items. In narrow panes, use the folder panel button at the top left of the canvas to open the sidebar.
 
 Right-click empty space in the sidebar and choose **Создать папку**, even when the list is empty. The new folder goes in the workspace root under **Содержимое папки**, or inside the folder shown under **В этой папке**. To create a subfolder directly, right-click a folder row and choose **Создать подпапку**. Enter a name and press Enter. Orbiwise creates the directory on disk and adds a frame to the canvas.
+
+## Appearance
+
+Open **Тема оформления** in the top bar to see previews of the ten themes, including **Яд**, **Укус**, and **Цензура**. Use the mouse or press the arrow keys to browse, Home or End to jump, Enter to select, and Escape to close the menu. A play icon identifies animated themes such as **Укус**. Pause or resume animation with the button beside the picker. Orbiwise respects your system's reduced-motion setting and remembers your chosen theme and pause setting across folders.
 
 ## Canvases and chats
 
@@ -119,22 +125,22 @@ Right-click empty space in the sidebar and choose **Создать папку**,
 | `V` | Select the cursor. The same physical key works in the Russian layout (`М`). Drag across empty space to select several cards. |
 | Shift-click | Add a card to the selection or remove it. Drag the selection to move it. |
 | `H` or hold Space | Use the hand tool or pan temporarily. |
-| `⌘1` | Choose GPT-6.3 Astra Ultra, then click the canvas to place a new chat. |
-| `⌘2` | Choose GPT-6.2 Sol Ultra, then click the canvas to place a new chat. |
-| `⌘3` | Choose GPT-6.2 Sol Normal, then click the canvas to place a new chat. |
-| `⌘4` | [Assign the fourth quick chat](#quick-chats). This button starts empty. |
-| `⌘,` | Configure the four quick chat buttons for this folder. |
+| `Ctrl+1` / `⌘1` | Choose GPT-6.3 Astra Ultra, then click the canvas to place a new chat. |
+| `Ctrl+2` / `⌘2` | Choose GPT-6.2 Sol Ultra, then click the canvas to place a new chat. |
+| `Ctrl+3` / `⌘3` | Choose GPT-6.2 Sol Normal, then click the canvas to place a new chat. |
+| `Ctrl+4` / `⌘4` | [Assign the fourth quick chat](#quick-chats). This button starts empty. |
+| `Ctrl+Shift+,` / `⌘,` | Configure the four quick chat buttons for this folder. |
 | `P` | [Draw](#draw-on-the-board) on the canvas. |
-| `N` | Place a Markdown file. |
-| `C` | Click the canvas, enter a chat name and optionally choose a preset under **Настройки Codex**. |
+| `5` | Place a Markdown file. |
+| `C` | Connect two cards by clicking the source and then the destination. |
 | `G` | Open the [relationship graph](#relationship-graph). |
-| `5` | Choose the sticky note tool, then click to place the note. |
-| `L` | Connect two cards by clicking the source and then the destination. |
+| `N` | Choose the sticky note tool, then click to place the note. |
+| Double-click the canvas background | Open the new chat dialog. Double-click empty space inside a folder frame to open that folder's canvas. |
 | `M` | Show or hide the minimap. |
 | Delete or Backspace (`⌫`) | [Delete selected files and chats](#remove-a-card-or-file) after confirmation, or disconnect the selected arrow. |
 | Escape | Cancel the current tool or dismiss a dialog. |
 
-The zoom controls offer mouse and trackpad navigation and a button to fit the board in the pane. Drag a selected card's corner or edge to resize it. Orbiwise saves the new size. Chat cards at least 320 × 240 show the latest exchange and a composer once their history loads. Double-click a chat or click its composer to expand it in place.
+The zoom controls offer mouse and trackpad navigation and a button to fit the board in the pane. Card and folder titles keep the same text size as you zoom. Drag a selected card's corner or edge to resize it. Orbiwise saves the new size. Chat cards at least 320 × 240 show the latest exchange and a composer once their history loads. Double-click a chat or click its composer to expand it in place.
 
 ### Draw on the board
 
@@ -153,6 +159,12 @@ Press `P` or choose **Рисовать**. Pick a color and width, then drag to d
 
 Use **Связь** for arrows that follow cards and create links. Arrows drawn with the drawing tools stay on the drawing layer.
 
+### Web links
+
+Paste one HTTP or HTTPS address while the canvas is active, or choose **Ссылка** in the bottom toolbar and enter an address. The card shows the page title and an optional cover when Orbiwise can read them from a public site. Otherwise it shows the website's host name. Click the arrow on the card or double-click the card to open the page in your browser. The canvas keeps the full address, including any query or fragment.
+
+Connect the card directly to a chat to include its URL in **Контекст**. Select the card and press Delete to remove it and its canvas connections. Web links export as URL cards in `.canvas` files.
+
 ### Connect files
 
 Drag from any side of a card onto another card, or press `C` and click the two cards in sequence. Double-click a connector to edit its label. Select the connector and press Delete to disconnect it.
@@ -166,7 +178,11 @@ Drag from any side of a card onto another card, or press `C` and click the two c
 
 Choose **Папка** and click the canvas to create a subfolder. Click inside an existing frame to nest it. A folder frame shows files from the same directory tree. Use **Доска** for a [separate workspace](#nested-boards) with its own canvas.
 
+With the cursor tool active, click empty space inside a folder frame to select it, then drag a resize handle to adjust its size. Click a card inside the frame to select that item. Double-click the empty area to open the folder as its own canvas.
+
 Choose **Markdown** and click the canvas to create an empty `Новая заметка.md` at that point. Click inside a folder frame to save the note there. Orbiwise numbers additional notes in the same folder. Double-click the card to start writing. Press Escape before placing a note to cancel.
+
+Use **Переименовать файл** in a Markdown card header or context menu to change the file name on disk. Type a new name with or without the extension. Orbiwise keeps the original `.md` or `.markdown` extension, the note's H1 and its canvas connections. It updates the links it generated for those connections.
 
 Opening a folder uses its original files. Importing creates a **copy**. Drag UTF-8 `.md` or `.markdown` files up to 2 MiB each onto the canvas or into a frame. To use the file picker, choose **Markdown** and click **Импорт…** in the hint, or Shift-click **Markdown**.
 
@@ -186,15 +202,16 @@ Choose **Таблица** in the bottom toolbar. **Новая XLSX** creates a w
 
 Click a cell and type to replace its contents. Double-click or press `F2` to edit. Press `Enter` to move down, `Tab` to move right or `Escape` to cancel the current edit. Use the formula bar for longer values and formulas, and enter an address such as `B12` or `A2:C30` in the address box to jump to a range. Drag or Shift-click to select cells. Copy and paste tab-separated blocks, check the selection count, sum and mean, or switch worksheets along the bottom.
 
-- **Save** with **Сохранить XLSX**, `⌘S` or `Ctrl+S`. The canvas editor and tab use the same draft. Save before closing the editor, switching folders or sending a linked chat a question about the new values.
-- **Undo or discard edits** with the undo and redo buttons before saving, or choose **Обновить таблицу** to read the file again. If the file changed on disk, Orbiwise blocks the save. Copy your pending values elsewhere before confirming a reload.
+- **Autosave** writes finished edits to the XLSX about 650 ms after you stop editing. The canvas editor and tab share the same draft, and new edits queue while a save is in progress. Use **Сохранить XLSX**, `⌘S` or `Ctrl+S` to save immediately. If the file changed on disk, Orbiwise pauses autosave and keeps your draft. Copy any pending values you want to keep before confirming a reload with **Обновить таблицу**.
+- **Undo and redo** work on individual draft edits and recent saved batches during the current editing session. Saved batches use a limited history in the server's memory. Reopening the workbook or restarting the server can clear that history.
 - **Formulas** such as arithmetic, `SUM`, `AVERAGE` and `IF` recalculate as you edit. The formula bar shows the original formula. Orbiwise uses the saved result when it cannot evaluate a formula and requests recalculation in Excel on open. Start a value with an apostrophe to enter text literally.
 - **Pictures** can be pasted or dropped into a cell, or selected with **Вставить изображение в ячейку**. Use PNG or JPEG up to 4 MiB each. Saving embeds the picture as a cell value in the XLSX file. Excel versions with **Place in Cell** display it in the same cell.
+- **Fill colors** are available in a spreadsheet tab. Select a cell or range and click **Заливка** next to the file name. Choose a preset or a custom color, or use **Без заливки** to clear it. Saving writes the fill to the XLSX file for Excel.
 - **Limits** include 32 MiB per file, 100,000 populated cells per workbook, 32,767 characters per cell and 5,000 cells per copy, paste or save. Large or complex workbooks can hit additional size and processing limits.
 
 **Ask about a workbook.** Save the file, connect its card directly to a chat and check **Контекст**. Orbiwise includes a sample of saved cells from `A1:H8` on each sheet. For a question about the full dataset, ask Codex to read the workbook at the linked path and name the sheet, range and calculation you need. For the example above, try “Sum revenue in I2:I17 by channel and compare the last two weeks.”
 
-**Ask Codex to edit a workbook.** Connect the XLSX directly to a chat whose working folder contains the file. Specify the sheet and cells to update. The workbook is edited in place, preserving existing formulas and pictures in other cells. The canvas refreshes saved values after the turn and keeps any unsaved local edits.
+**Ask Codex to edit a workbook.** Connect the XLSX directly to a chat whose working folder contains the file. Specify the sheet and cells to update. Orbiwise saves pending edits before sending the prompt. The workbook is edited in place, preserving existing formulas and pictures in other cells. The canvas refreshes saved values after the turn and keeps edits you made while Codex was working.
 
 ### Present slides
 
@@ -218,37 +235,37 @@ See [Run locally](#run-locally) for the required tools. The server checks its ex
 
 On Windows, use `Ctrl+1` through `Ctrl+4`. The first three slots use the presets below, and slot 4 starts unassigned. Open settings with `Ctrl+Shift+,`.
 
-1. **Choose a model.** Press `⌘1`, `⌘2` or `⌘3` from any tab, or click the matching button at the bottom of the canvas. Orbiwise brings the canvas into focus and highlights your choice.
+1. **Choose a model.** Press `Ctrl+1`, `Ctrl+2` or `Ctrl+3` on Windows, or use `⌘1` through `⌘3` on macOS. You can also click the matching button at the bottom of the canvas. Orbiwise brings the canvas into focus and highlights your choice.
 2. **Click where you want the chat.** Click inside a folder frame to use that folder as the chat’s working directory. Click outside all frames to use the workspace root.
-3. **Start typing.** Orbiwise names the card automatically and focuses its message box. The canvas stays open at the current zoom. Choose **Во вкладке** to move the conversation into a tab.
+3. **Start typing.** Orbiwise focuses the message box and generates a title from the conversation. To set your own title, click the pencil in the chat card header. The canvas stays open at the current zoom. Choose **Во вкладке** to move the conversation into a tab.
 
-Before clicking the canvas, choose another model to switch presets. Press `Esc`, `V` or the same shortcut again to cancel. The chat file is created on placement. Orbiwise sends your prompt to Codex only when you submit it.
+Before clicking the canvas, choose another model to switch presets. Press `Esc`, `V` or the same shortcut again to cancel. Orbiwise sends your prompt to Codex when you submit it. The conversation is stored in Codex, with a Markdown copy available through **Сохранить переписку в .md**.
 
 | Shortcut | Initial model | Reasoning effort |
 | --- | --- | --- |
-| `⌘1` | GPT-6.3 Astra | Ultra |
-| `⌘2` | GPT-6.2 Sol | Ultra |
-| `⌘3` | GPT-6.2 Sol | Normal (`medium`) |
-| `⌘4` | Unassigned | Opens settings |
+| `Ctrl+1` / `⌘1` | GPT-6.3 Astra | Ultra |
+| `Ctrl+2` / `⌘2` | GPT-6.2 Sol | Ultra |
+| `Ctrl+3` / `⌘3` | GPT-6.2 Sol | Normal (`medium`) |
+| `Ctrl+4` / `⌘4` | Unassigned | Opens settings |
 
 ![A new Sol Normal chat ready for typing inside the June report folder, beside a sales note and a sticky note](docs/images/quick-chat-placement.png)
 
-In this example, `⌘3` followed by a click inside **Отчёт за июнь** creates the chat in that folder. To include the sales figures in the next prompt, click **Добавить контекст** and choose **Продажи**. Placing cards side by side leaves them unconnected. See [what each connection sends](#connect-sources-to-a-chat).
+In this example, `Ctrl+3` or `⌘3` followed by a click inside **Отчёт за июнь** creates the chat in that folder. To include the sales figures in the next prompt, click **Добавить контекст** and choose **Продажи**. Placing cards side by side leaves them unconnected. See [what each connection sends](#connect-sources-to-a-chat).
 
 #### Customize a quick chat
 
-Press `⌘,`, click the gear or right-click a quick chat button. Choose an action and click **Сохранить**. Settings apply to this workspace in the current app or browser profile.
+Press `Ctrl+Shift+,` on Windows or `⌘,` on macOS, click the gear, or right-click a quick chat button. Choose an action and click **Сохранить**. Settings apply to this workspace in the current app or browser profile.
 
 | Action | What the shortcut does |
 | --- | --- |
-| **Всегда новый** | Lets you place a fresh chat each time. This is the default for `⌘1`–`⌘3`. |
+| **Всегда новый** | Lets you place a fresh chat each time. This is the default for the first three slots. |
 | **Создать и привязать** | Lets you place one chat. Later presses open that conversation in a tab. |
 | **Чат из папки** | Opens the conversation you select, even if its card is hidden. |
 | **Не назначено** | Opens settings so you can assign the button later. |
 
 If a shortcut opens an old conversation and you want to place new cards, set that button to **Всегда новый**. To restore the defaults, click **Сбросить** and then **Сохранить**. Changing a binding keeps the original chat and its files. If you archive or delete a linked chat, its button offers to assign a chat again.
 
-On keyboards without Command or when a browser reserves a shortcut, use the buttons on the canvas. The number keys `1`–`4` alone leave the active tool unchanged. Model choices depend on your signed-in Codex account.
+If your browser reserves a shortcut, use the buttons on the canvas. The number keys `1`–`4` alone leave the active tool unchanged. Model choices depend on your signed-in Codex account.
 
 ![Quick chat settings with three model presets and one unassigned button](docs/images/chat-shortcuts-settings.png)
 
@@ -289,6 +306,7 @@ For an existing chat, draw a connection or choose **Добавить конте�
 | Markdown note, sticky note, or archived chat | Saved text or the archived summary |
 | Chat | Recent messages |
 | Image | An image attachment within the remaining upload allowance |
+| Web link | The full URL |
 | Folder frame created in Orbiwise | Visible child cards, including cards in nested frames |
 | Directly connected XLSX | Path and a preview of saved cells A1–H8 from each worksheet, including formulas, within the text budget |
 | Directly connected UTF-8 text, data or source file in a supported format, up to 512 KiB | Text and path. Examples include TXT, CSV, JSON, Python, TypeScript, Rust and C++. |
@@ -304,6 +322,7 @@ Select a file or chat and press **Delete** or **Backspace** (`⌫` on Mac), or c
 | --- | --- | --- |
 | Delete one or more files or chats | Shift-click to select multiple cards, then press Delete and confirm **В Корзину**. | Orbiwise removes the files from all registered boards that use them. A chat includes its transcript, local sent attachments and any archived summary. |
 | Delete a chat without a local file | Select the chat, press Delete and confirm **Удалить чат**. | Orbiwise removes the card without downloading its history. |
+| Delete a web link card | Select the link card, press Delete and confirm **Удалить ссылку**. | Orbiwise removes the URL card and its canvas connections. |
 | Hide a card and keep the file | Right-click and choose **Скрыть с канваса…**, then confirm. | Files stay in the folder. Hidden cards leave the graph, exports and linked frame context. |
 | Restore a card | Click the crossed-out eye beside it in **Содержимое папки**, or right-click and choose **Вернуть на канвас**. | Orbiwise restores the position, size, and color. Redraw any removed connections. |
 
@@ -414,7 +433,7 @@ Drag nodes or folder groups to arrange the graph. The graph remembers positions 
 
 ### Export to Obsidian
 
-Choose **Экспорт .canvas** in the top bar and save the file in the workspace folder to keep relative paths valid. The JSON Canvas file includes visible cards, folder groups, manual connections, and assigned colors. It references files on disk. Keep the referenced files alongside it when moving the board. Sticky notes export as text, board links use local Orbiwise URLs, and chats without a local Markdown file export with their title. Freehand drawings and shapes stay in `.orbiwise-drawing.json`. Back up that file with the workspace to keep your drawings. The JSON Canvas export omits the drawing layer.
+Choose **Экспорт .canvas** in the top bar and save the file in the workspace folder to keep relative paths valid. The JSON Canvas file includes visible cards, folder groups, manual connections, and assigned colors. It references files on disk. Keep the referenced files alongside it when moving the board. Sticky notes export as text, web links keep their original URLs, board links use local Orbiwise URLs, and chats without a local Markdown file export with their title. Freehand drawings and shapes stay in `.orbiwise-drawing.json`. Back up that file with the workspace to keep your drawings. The JSON Canvas export omits the drawing layer.
 
 ## Local files
 

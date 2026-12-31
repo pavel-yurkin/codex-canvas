@@ -3,7 +3,7 @@ import { isPresentation } from './presentations.js';
 import { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ArchiveRestore, ArrowUpRight, Columns2, Copy, Eye, EyeOff, FileDown, FolderOpen, FolderPlus, Maximize, MessageSquarePlus, PanelsTopLeft, Pencil, Trash2, Unlink2 } from 'lucide-react';
-import { canSaveChatTranscript } from './board.js';
+import { canRenameMarkdownFile, canSaveChatTranscript } from './board.js';
 import { CanvasColorPalette } from './CanvasColorPalette.jsx';
 import { canHideCard, planCardRemoval } from './canvas-removal.js';
 import { fileManager } from './platform.js';
@@ -17,19 +17,21 @@ export function isContextMenuKey(event) {
 
 export function CardRemovalActions({ nodes, onVisibility, onRemove, closeMenu }) {
   const single = nodes.length === 1 ? nodes[0] : null;
-  if (!nodes.length || !nodes.every(canHideCard) || (!single && nodes.some(node => node.hidden))) return null;
+  if (!nodes.length || (!single && nodes.some(node => node.hidden))) return null;
   const restore = single?.hidden;
+  const canChangeVisibility = nodes.every(canHideCard);
   const { deleting, label } = planCardRemoval(nodes);
+  if (!canChangeVisibility && !deleting) return null;
   const Icon = restore ? Eye : EyeOff;
   const button = closeMenu
     ? { className: 'canvas-context-menu-item', role: 'menuitem', tabIndex: -1 }
     : { className: 'button outline' };
   return (
     <div className={closeMenu ? 'canvas-context-menu-group' : 'inspect-removal'} role="group" aria-label="Действия с карточками">
-      <button type="button" {...button} onClick={() => { closeMenu?.(); onVisibility(nodes, !restore); }}>
+      {canChangeVisibility && <button type="button" {...button} onClick={() => { closeMenu?.(); onVisibility(nodes, !restore); }}>
         <Icon size={closeMenu ? 16 : 14} aria-hidden="true" />
         {restore ? 'Вернуть на канвас' : 'Скрыть с канваса…'}
-      </button>
+      </button>}
       {deleting && (
         <button type="button" {...button} data-trash onClick={() => { closeMenu?.(); onRemove(nodes); }}>
           <Trash2 size={closeMenu ? 16 : 14} aria-hidden="true" />
@@ -141,10 +143,11 @@ export default function CanvasContextMenu({ menu, nodes, edge, onColor, discuss,
               <Columns2 size={16} aria-hidden="true" /> Открыть рядом с канвасом
             </button>
           </>}
-          {!edge && !node.imported && (isPresentation(node) || isSpreadsheet(node) || ['markdown', 'image', 'chat', 'sticky', 'frame'].includes(node.kind)) && (
+          {!edge && (canRenameMarkdownFile(node) || (!node.imported &&
+            (isPresentation(node) || isSpreadsheet(node) || ['image', 'chat', 'sticky', 'frame'].includes(node.kind)))) && (
             <button type="button" className="canvas-context-menu-item" role="menuitem" tabIndex={-1}
               onClick={() => { close(); rename(node); }}>
-              <Pencil size={16} aria-hidden="true" /> Переименовать
+              <Pencil size={16} aria-hidden="true" /> {canRenameMarkdownFile(node) ? 'Переименовать файл' : 'Переименовать'}
             </button>
           )}
           {node.kind === 'chat' && node.archived && (

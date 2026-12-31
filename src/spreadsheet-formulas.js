@@ -1,5 +1,5 @@
 import { tokenize } from 'excel-formula-tokenizer';
-import { asText, indexCells, keyFor, maxCols, maxRows, parseAddress, pendingNumber } from './sheet-grid.js';
+import { asText, changesCellContent, indexCells, keyFor, maxCols, maxRows, parseAddress, pendingNumber } from './sheet-grid.js';
 
 const blank = null;
 const unavailable = Symbol('Uncalculated formula');
@@ -216,7 +216,9 @@ export function calculateSpreadsheet(sheets, changes = []) {
   const original = indexWorkbook(sheets);
   const names = new Map(sheets.map(({ name }, index) => [name.toUpperCase(), index]));
   const edited = sheets.map(() => new Map());
-  for (const change of changes) edited[change.sheet]?.set(keyFor(change.row, change.col), change);
+  for (const change of changes) {
+    if (changesCellContent(change)) edited[change.sheet]?.set(keyFor(change.row, change.col), change);
+  }
   if (!original.some(sheet => sheet.formulas.length)
     && !changes.some(formulaEdit)) return results;
 

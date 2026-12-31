@@ -43,9 +43,10 @@ test('Folder sync nests visible items without duplicating or moving existing car
     }
   }
   const note = state.nodes.find(node => node.path === 'Notes.md');
+  const file = state.nodes.find(node => node.path === 'file.csv');
   assert.equal(board.getMarkdown(note.id).markdown, '# Existing notes');
   assert.throws(() => board.update(note.id, { parentId: frame.id }), /рамку/u);
-  assert.throws(() => board.update(note.id, { title: 'Renamed' }), /Finder/u);
+  assert.throws(() => board.update(file.id, { title: 'Renamed' }), /Finder/u);
   const moved = board.update(note.id, { x: 2500, y: 600, width: 360 });
   assert.equal(moved.path, 'Notes.md');
   const folder = state.nodes.find(node => node.path === 'Folder');
@@ -55,7 +56,6 @@ test('Folder sync nests visible items without duplicating or moving existing car
   assert.ok(folder.width > nested.x + nested.width && folder.height > nested.y + nested.height);
   assert.deepEqual(board.syncFolder(options).nodes, board.get().nodes);
   assert.deepEqual(createBoard(root).syncFolder(options), board.get());
-  const file = state.nodes.find(node => node.path === 'file.csv');
   unlinkSync(join(root, 'file.csv'));
   if (supportsSymlinks) tryFileSymlink(t, join(root, 'Notes.md'), join(root, 'file.csv'));
   assert.throws(() => board.getReferencePath(file.id), /перемещены/u);

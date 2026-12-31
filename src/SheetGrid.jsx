@@ -1,10 +1,12 @@
-import { memo, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ImagePlus, Table2 } from 'lucide-react';
+import { memo, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Ban, Check, ImagePlus, PaintBucket, Table2 } from 'lucide-react';
+import { canvasColors } from './canvas-colors.js';
 import { calculateSpreadsheet } from './spreadsheet-formulas.js';
 import { readViewState, saveViewState } from './view-state.js';
 import { maxSpreadsheetImageBytes } from './spreadsheets.js';
 import {
-  address, asText, columnName, copyRange, keyFor, maxCellLength, maxChanges,
+  address, asText, cellFillStyle, changesCellContent, columnName, copyRange, keyFor, maxCellLength, maxChanges,
   indexCells, maxCols, maxRows, parseAddress, parseTSV, pendingNumber, selectionRange,
   sheetRowHeight, sheetRowLayout, tooManyCells,
 } from './sheet-grid.js';
@@ -48,9 +50,15 @@ function useViewport(scroll, layout) {
 function readValue({ values, edits, images, formulas }, key, formula = false) {
   if (images.has(key)) return undefined;
   if (!formula && formulas.has(key)) return formulas.get(key);
-  if (edits.has(key)) return edits.get(key).value;
+  const pending = edits.get(key)?.value;
+  if (pending !== undefined) return pending;
   const cell = values.get(key);
   return formula ? cell?.[3] ?? cell?.[2] : cell?.[2] ?? cell?.[3];
+}
+
+function readFill({ fills, edits }, key) {
+  const pending = edits.get(key)?.fill;
+  return pending === undefined ? fills?.get(key)?.[2] : pending;
 }
 
 function summary(data, range) {
@@ -63,7 +71,7 @@ function summary(data, range) {
     for (let col = range.left; col <= range.right; col++) {
       const key = keyFor(row, col);
       const value = readValue(data, key);
-      const number = typeof value === 'number' ? value : data.edits.has(key) ? pendingNumber(value) : undefined;
+      const number = typeof value === 'number' ? value : data.edits.get(key)?.value !== undefined ? pendingNumber(value) : undefined;
       if (!Number.isFinite(number)) continue;
       total += number;
       numbers++;
@@ -88,8 +96,8 @@ const Row = memo(function Row({ row, columns, data, top, height, gutter, left, r
           <div key={col} role="gridcell" data-cell={cell} aria-colindex={col + 1}
             data-current={current === col} data-pending={data.edits.has(key)} data-image={Boolean(image)}
             aria-selected={col >= left && col <= right}
-            data-number={typeof value === 'number' || (data.edits.has(key) && pendingNumber(text) !== undefined)}
-            style={{ left: gutter + col * colWidth }} title={image ? imageLabel(cell) : text}>
+            data-number={typeof value === 'number' || (data.edits.get(key)?.value !== undefined && pendingNumber(text) !== undefined)}
+            style={{ left: gutter + col * colWidth, ...cellFillStyle(readFill(data, key)) }} title={image ? imageLabel(cell) : text}>
             {image ? <img src={image} alt={imageLabel(cell)} draggable={false} /> : text}
           </div>
         );
@@ -102,7 +110,8 @@ const Row = memo(function Row({ row, columns, data, top, height, gutter, left, r
   return a.data === b.data || a.columns.every(col => {
     const key = keyFor(a.row, col);
     return a.data.edits.get(key) === b.data.edits.get(key) &&
-      a.data.images.get(key) === b.data.images.get(key) && a.data.formulas.get(key) === b.data.formulas.get(key);
+      a.data.images.get(key) === b.data.images.get(key) && a.data.formulas.get(key) === b.data.formulas.get(key) &&
+      readFill(a.data, key) === readFill(b.data, key);
   });
 });
 
@@ -149,7 +158,59 @@ function AddressBox({ range, jump, focusGrid }) {
   );
 }
 
-export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange, readOnly,
+function FillPalette({ fill, disabled, onApply }) {
+  const [hex, setHex] = useState(null);
+  const open = hex !== null;
+  const panelId = useId();
+  const box = useRef(null);
+  const trigger = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    function dismiss(event) {
+      if (!box.current?.contains(event.target)) setHex(null);
+    }
+    document.addEventListener('pointerdown', dismiss, true);
+    return () => document.removeEventListener('pointerdown', dismiss, true);
+  }, [open]);
+
+  function apply(color) {
+    setHex(null);
+    onApply(color);
+  }
+
+  return <div ref={box} onKeyDown={event => {
+    if (event.key !== 'Escape' || !open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setHex(null);
+    trigger.current?.focus();
+  }}>
+    <button ref={trigger} type="button" className="button outline sheet-fill-trigger" aria-label="Цвет заливки" title="Цвет заливки"
+      aria-expanded={open && !disabled} aria-controls={open && !disabled ? panelId : undefined} disabled={disabled}
+      onClick={() => setHex(open ? null : fill ?? '#F3D577')}>
+      <PaintBucket size={16} aria-hidden="true" />
+      <span>Заливка</span>
+    </button>
+    {open && !disabled && <div id={panelId} className="sheet-fill-palette" role="group" aria-label="Заливка ячеек">
+      <div className="sheet-fill-swatches">
+        {canvasColors.map(({ label, hex }) => <button key={hex} type="button" className="sheet-fill-swatch"
+          title={label} aria-label={label} aria-pressed={fill?.toUpperCase() === hex.toUpperCase()}
+          style={{ backgroundColor: hex }} onClick={() => apply(hex)} />)}
+      </div>
+      <div className="sheet-fill-actions">
+        <button type="button" className="icon-btn" title="Без заливки" aria-label="Без заливки" onClick={() => apply(null)}>
+          <Ban size={15} aria-hidden="true" />
+        </button>
+        <input type="color" aria-label="Свой цвет заливки" title="Свой цвет заливки" value={hex} onChange={event => setHex(event.target.value)} />
+        <button type="button" className="icon-btn" title="Применить цвет" aria-label="Применить цвет" onClick={() => apply(hex)}>
+          <Check size={16} aria-hidden="true" />
+        </button>
+      </div>
+    </div>}
+  </div>;
+}
+
+export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange, readOnly, fillToolbar,
   initialSheet = 0, initialCell, onSheetChange, onEditingChange, focused }) {
   const [index, setIndex] = useState(initialCell?.sheet ?? initialSheet);
   const sheet = clamp(index, sheets.length);
@@ -188,6 +249,7 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
   const [headerRange, setHeaderRange] = useState(null);
   const range = useMemo(() => headerRange ?? selectionRange(anchor, active), [anchor, active, headerRange]);
   const values = indexCells(current.cells);
+  const fills = current.fills && indexCells(current.fills);
   const calculation = useMemo(() => calculateSpreadsheet(sheets, changes), [sheets, changes]);
   const formulas = useMemo(() => {
     const result = new Map();
@@ -214,14 +276,16 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
       if (change.sheet !== sheet) continue;
       const key = keyFor(change.row, change.col);
       edits.set(key, change);
-      if (change.image && imageData.test(change.image)) images.set(key, change.image);
-      else images.delete(key);
+      if (changesCellContent(change)) {
+        if (change.image && imageData.test(change.image)) images.set(key, change.image);
+        else images.delete(key);
+      }
       usedRows = Math.max(usedRows, change.row + 1);
       usedCols = Math.max(usedCols, change.col + 1);
     }
     return { edits, images, usedRows, usedCols };
   }, [changes, sheet, current]);
-  const data = useMemo(() => ({ values, edits, images, formulas }), [values, edits, images, formulas]);
+  const data = useMemo(() => ({ values, fills, edits, images, formulas }), [values, fills, edits, images, formulas]);
   const layout = useMemo(() => sheetRowLayout(images), [images]);
   const view = useViewport(scroll, layout);
   const rows = Math.min(maxRows, Math.max(100, usedRows + 25, headerRange ? range.bottom + 1 : range.bottom + 16));
@@ -290,6 +354,7 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
   }
   useImperativeHandle(ref, () => ({
     commit: () => finish(),
+    hasPendingEdit: () => liveDraft.current !== null,
     hasPendingImages: () => imageReaders.current.size > 0,
     async waitForImages() {
       while (imageReaders.current.size) {
@@ -388,6 +453,18 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
       }
     }
     if (batch.length) changeCells(batch);
+  }
+  function fillSelection(fill) {
+    if (readOnly) return;
+    focusGrid();
+    if (range.size > maxChanges) return setError(tooManyCells);
+    finish();
+    setError('');
+    const batch = [];
+    for (let row = range.top; row <= range.bottom; row++) {
+      for (let col = range.left; col <= range.right; col++) batch.push({ sheet, row, col, fill });
+    }
+    onChange(batch);
   }
   function copy(event) {
     if (event.target === editor.current) return;
@@ -540,6 +617,10 @@ export default function SheetGrid({ ref, viewId, sheets, changes = [], onChange,
   return (
     <div className="sheet-grid" style={{ '--sheet-col': colWidth + 'px', '--sheet-row': sheetRowHeight + 'px' }}
       onPaste={paste}>
+      {fillToolbar && createPortal(
+        <FillPalette fill={readFill(data, activeKey)} disabled={readOnly} onApply={fillSelection} />,
+        fillToolbar,
+      )}
       <div className="sheet-formula">
         <AddressBox range={range} jump={jump} focusGrid={focusGrid} />
         <span aria-hidden="true">ƒx</span>

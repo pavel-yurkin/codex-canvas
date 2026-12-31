@@ -16,6 +16,7 @@ import path, { posix } from 'node:path';
 import { isCanvasColor } from '../src/canvas-colors.js';
 import { presentationSize } from '../src/presentations.js';
 import { spreadsheetContent } from './spreadsheets.js';
+import { webLink, webLinkSize } from '../src/web-links.js';
 import { workspacePageURL } from '../src/workspace-api.js';
 import { planCanvasLinks } from './canvas-links.js';
 import { readChatDefaults } from './chat-options.js';
@@ -37,6 +38,7 @@ const itemDefaults = new Map([
   ['image', { title: 'Изображение', width: 320, height: 220 }],
   ['file', { title: 'Презентация', ...presentationSize }],
   ['workspace', { title: 'Ссылка на доску', width: 300, height: 110 }],
+  ['link', webLinkSize],
 ]);
 const canvasFileKinds = new Set(['sticky', 'markdown', 'image']);
 const trashableFileKinds = new Set([...canvasFileKinds, 'file']);
@@ -98,6 +100,12 @@ function readTitle(value) {
     throw problem(400, 'Название должно содержать от 1 до 100 символов.');
   }
   return value.trim().replace(/\s+/gu, ' ').normalize('NFC');
+}
+
+function readLinkUrl(value) {
+  const url = webLink(value);
+  if (!url) throw problem(400, 'Укажи ссылку в формате HTTP или HTTPS.');
+  return url;
 }
 
 function fileName(title, fallback) {
@@ -397,7 +405,8 @@ export function createBoard(directory, { initialState, createDirectory = true, w
   function availablePath(folder, title, kind, currentPath, titleSuffix = '', fileExtension, reservedPaths) {
     const baseName = fileName(title, itemDefaults.get(kind).title);
     const name = titleSuffix ? Array.from(baseName).slice(0, 54).join('') + titleSuffix : baseName;
-    const extension = kind === 'frame' ? '' : kind === 'image' || kind === 'file' ? fileExtension : '.md';
+    const extension = kind === 'frame' ? '' : kind === 'image' || kind === 'file' ? fileExtension
+      : kind === 'markdown' && currentPath ? posix.extname(currentPath) : '.md';
     const currentInfo = currentPath ? statIfExists(absolute(currentPath)) : null;
     for (let suffix = 1; ; suffix += 1) {
       const candidateName = suffix === 1 ? name : `${name} ${suffix}`;
@@ -420,7 +429,8 @@ export function createBoard(directory, { initialState, createDirectory = true, w
     const defaults = itemDefaults.get(kind);
     if (!defaults) throw problem(400, 'Неизвестный тип карточки.');
     const runDefaults = readChatDefaults(input);
-    const title = readTitle(input.title ?? defaults.title);
+    const url = kind === 'link' ? readLinkUrl(input.url) : null;
+    const title = readTitle(input.title ?? (url ? new URL(url).hostname.slice(0, 100) : defaults.title));
     const geometry = readGeometry(input, { x: 0, y: 0, ...defaults });
     const node = { id: randomUUID(), kind, title, parentId, ...geometry };
     if (input.color !== undefined) applyColor(node, input.color);
@@ -431,6 +441,12 @@ export function createBoard(directory, { initialState, createDirectory = true, w
         throw problem(400, 'Неверный идентификатор доски.');
       }
       node.targetWorkspaceId = targetWorkspaceId;
+      commit({ ...state, nodes: [...state.nodes, node] });
+      return structuredClone(node);
+    }
+    if (kind === 'link') {
+      parentFolder(parentId);
+      node.url = url;
       commit({ ...state, nodes: [...state.nodes, node] });
       return structuredClone(node);
     }
@@ -523,7 +539,7 @@ export function createBoard(directory, { initialState, createDirectory = true, w
     for (const node of nodes.values()) {
       const location = node.kind === 'chat' && !node.path
         ? node.workingDirectory ?? nodes.get(node.parentId)?.path ?? '' : containingFolder(node);
-      const folder = folders.get(pathKey(root, location));
+      const folder = node.kind === 'link' ? undefined : folders.get(pathKey(root, location));
       const parentId = folder === undefined ? node.parentId ?? null : folder;
       if (node.parentId !== parentId) {
         nodes.set(node.id, { ...node, parentId });
@@ -968,9 +984,17 @@ export function createBoard(directory, { initialState, createDirectory = true, w
 
   function update(id, patch) {
     const node = requireNode(id);
+    if (patch.expectedPath !== undefined) {
+      if (node.kind !== 'markdown' || patch.title === undefined || typeof patch.expectedPath !== 'string' || !patch.expectedPath) {
+        throw problem(400, 'Укажи текущий путь Markdown-файла для переименования.');
+      }
+      if (patch.expectedPath !== node.path) throw problem(409, 'Путь к файлу изменился. Обнови канвас.');
+    }
     let changedMarkdown;
     let title = patch.title === undefined ? node.title : readTitle(patch.title);
-    if (node.kind === 'file' && !node.imported && title !== node.title) {
+    if (node.kind === 'markdown' && patch.title !== undefined) {
+      title = readTitle(title.replace(/\.(?:md|markdown)$/iu, ''));
+    } else if (node.kind === 'file' && !node.imported && title !== node.title) {
       const extension = posix.extname(node.path).toLowerCase();
       if (extension && title.toLowerCase().endsWith(extension)) title = readTitle(title.slice(0, -extension.length));
     }
@@ -994,15 +1018,26 @@ export function createBoard(directory, { initialState, createDirectory = true, w
     }
     if (patch.color !== undefined) applyColor(updated, patch.color);
 
+    if (patch.url !== undefined) {
+      if (node.kind !== 'link') throw problem(400, 'Адрес можно изменить только у веб-ссылки.');
+      updated.url = readLinkUrl(patch.url);
+    }
     let previousText;
     if (patch.text !== undefined) {
       if (node.kind !== 'sticky') throw problem(400, 'В карточке можно редактировать только текст стикера.');
       updated.text = readNoteText(patch.text);
       previousText = readFileSync(expectPath(node.path, false));
     }
-    // Workspace links and imported references only change the canvas layout.
-    if (node.kind === 'workspace' || node.imported) {
-      if (parentId !== node.parentId) throw problem(400, 'Эту карточку нельзя переместить в рамку.');
+    if (node.kind === 'link') {
+      if (parentId !== node.parentId) parentFolder(parentId, id);
+      commit({ ...state, nodes: state.nodes.map(item => item.id === id ? updated : item) });
+      return structuredClone(updated);
+    }
+    if ((node.kind === 'workspace' || node.imported) && parentId !== node.parentId) {
+      throw problem(400, 'Эту карточку нельзя переместить в рамку.');
+    }
+    // Imported Markdown notes can be renamed in their original folder.
+    if (node.kind === 'workspace' || (node.imported && node.kind !== 'markdown')) {
       if (node.imported && title !== node.title && node.kind !== 'chat') throw problem(400, 'Переименуй исходный файл или папку в Finder.');
       const next = { ...state, nodes: state.nodes.map(item => item.id === id ? updated : item) };
       if (title !== node.title && node.kind === 'chat') changedMarkdown = commitLinked(next);
@@ -1016,17 +1051,21 @@ export function createBoard(directory, { initialState, createDirectory = true, w
       const moves = [];
       if (title !== node.title || parentId !== node.parentId) {
         const moved = parentId !== node.parentId;
+        const markdownFile = node.kind === 'markdown' ? getEditableMarkdownFile(id) : null;
         if (moved) delete updated.workingDirectory;
-        const folder = !moved && node.kind === 'chat' ? chatFolder(node) : parentFolder(parentId, id);
+        const folder = !moved && node.kind === 'chat' ? chatFolder(node)
+          : !moved && markdownFile ? posix.dirname(markdownFile.relativePath) : parentFolder(parentId, id);
         const storedInArchive = node.kind === 'chat' && node.path
           && posix.dirname(node.path) === posix.join(chatFolder(node), archiveDirectory);
         const noteFolder = storedInArchive ? getArchiveFolder(folder, created) : folder;
         if (node.path && (node.kind !== 'chat' || moved)) {
-          const extension = node.kind === 'image' || node.kind === 'file' ? posix.extname(node.path) : undefined;
-          updated.path = availablePath(noteFolder, title, node.kind, node.path, '', extension);
+          const extension = posix.extname(node.path);
+          updated.path = markdownFile && patch.title !== undefined
+            ? posix.join(noteFolder, fileName(title, itemDefaults.get('markdown').title) + extension)
+            : availablePath(noteFolder, title, node.kind, node.path, '', extension);
           if (updated.path !== node.path) {
             moves.push({
-              source: expectPath(node.path, node.kind === 'frame'),
+              source: markdownFile?.absolutePath ?? expectPath(node.path, node.kind === 'frame'),
               destination: absolute(updated.path),
             });
           }
@@ -1170,6 +1209,14 @@ export function createBoard(directory, { initialState, createDirectory = true, w
     return get();
   }
 
+  function removeLink(id, expectedUrl) {
+    const node = requireNode(id);
+    if (node.kind !== 'link') throw problem(400, 'Выбери веб-ссылку.');
+    if (readLinkUrl(expectedUrl) !== node.url) throw problem(409, 'Ссылка изменилась. Обнови канвас.');
+    forgetNodes(new Set([id]));
+    return get();
+  }
+
   function exportCanvas(base = 'http://127.0.0.1:4322') {
     const byId = new Map(state.nodes.map((item) => [item.id, item]));
     const depth = ({ parentId }) => parentId ? 1 + depth(byId.get(parentId)) : 0;
@@ -1188,6 +1235,7 @@ export function createBoard(directory, { initialState, createDirectory = true, w
       };
       if (isCanvasColor(item.color)) shape.color = item.color;
       if (item.kind === 'sticky') return { ...shape, type: 'text', text: item.text };
+      if (item.kind === 'link') return { ...shape, type: 'link', url: item.url };
       if (item.kind === 'workspace') {
         return { ...shape, type: 'link', url: new URL(workspacePageURL(item.targetWorkspaceId), base).href };
       }
@@ -1211,7 +1259,7 @@ export function createBoard(directory, { initialState, createDirectory = true, w
 
   return {
     get, create, syncFolder, hydrateThread, checkChatFork, forkChat, update, setNodeColors, setNodeVisibility, setEdges, appendMessage, saveChatTranscript, archiveChat, getArtifact,
-    exportCanvas, getChatImageFolder, getCanvasFile, getReferencePath, getFolderPath, forgetFolder, getTrashFilePath, forgetFile, removeWorkspaceLink,
+    exportCanvas, getChatImageFolder, getCanvasFile, getReferencePath, getFolderPath, forgetFolder, getTrashFilePath, forgetFile, removeWorkspaceLink, removeLink,
     getTrashChat, forgetChatFiles,
     isThreadRemoved: threadId => state.removedThreadIds?.includes(threadId) ?? false,
     getMarkdown, saveMarkdown, getMarkdownFile: getEditableMarkdownFile,

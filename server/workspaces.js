@@ -4,9 +4,11 @@ import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { createBoard, stateFileName } from './board.js'
 import { isProjectSegment, workspaceIdPattern as workspaceId } from './canvas-items.js'
 import { analyticsDetail, populateAnalyticsExample } from './analytics-example.js'
+import { portablePath } from './folder-layout.js'
 
 const markerName = '.codex-canvas-workspace.json'
 const projectMarker = 'project.json'
+const unavailableDirectory = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP'])
 
 function problem(status, message) {
   return Object.assign(new Error(message), { status })
@@ -264,10 +266,31 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
     }
   }
 
-  function info({ id, root, parentWorkspaceId }) {
+  function registeredRoots() {
+    return new Map(Array.from(boards.values(), board => [board.root.normalize('NFC'), board]))
+  }
+
+  function info({ id, root, parentWorkspaceId }, roots = registeredRoots()) {
     const result = { id, title: basename(root), root, project: true }
-    if (parentWorkspaceId !== id && boards.has(parentWorkspaceId)) result.parentWorkspaceId = parentWorkspaceId
+    if (parentWorkspaceId !== id && boards.has(parentWorkspaceId)) {
+      result.parentWorkspaceId = parentWorkspaceId
+      return result
+    }
+    // Find the nearest registered ancestor even when a child was opened first.
+    for (let folder = root; dirname(folder) !== folder;) {
+      folder = dirname(folder)
+      const parent = roots.get(folder.normalize('NFC'))
+      if (!parent) continue
+      result.parentWorkspaceId = parent.id
+      result.pathFromParent = portablePath(relative(parent.root, root))
+      break
+    }
     return result
+  }
+
+  function list() {
+    const roots = registeredRoots()
+    return Array.from(boards.values(), board => info(board, roots))
   }
 
   function checkIdentity(path, expected) {
@@ -516,9 +539,52 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
     return folder !== container && within(folder, container) ? [container] : []
   }
 
+  function folders(id, path = '') {
+    const { root } = lookup(id, false)
+    if (typeof path !== 'string' || isAbsolute(path) || (path && !path.split('/').every(isProjectSegment))) {
+      throw problem(400, 'Укажи относительный путь к подпапке.')
+    }
+    const folder = join(root, path)
+    const excluded = privateRoots(root)
+    if (!within(root, folder) || excluded.some(directory => within(directory, folder))) {
+      throw problem(400, 'Укажи относительный путь к подпапке.')
+    }
+    function directoryInfo(directory) {
+      try { return identity(directory) } catch (error) {
+        if (error.status === 409 || unavailableDirectory.has(error.code)) return null
+        throw error
+      }
+    }
+    const parent = directoryInfo(folder)
+    const notFound = () => problem(404, 'Подпапка не найдена или недоступна.')
+    if (!parent) throw notFound()
+    let entries
+    try { entries = readdirSync(folder, { withFileTypes: true }) } catch (error) {
+      if (unavailableDirectory.has(error.code)) throw notFound()
+      throw error
+    }
+    const roots = registeredRoots()
+    const children = []
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!entry.isDirectory() || !isProjectSegment(entry.name)) continue
+      const directory = join(folder, entry.name)
+      if (excluded.some(path => within(path, directory))) continue
+      const current = directoryInfo(directory)
+      if (!current) continue
+      const record = roots.get(directory.normalize('NFC'))
+      const workspaceId = record?.info.dev === current.dev && record.info.ino === current.ino ? record.id : undefined
+      children.push({
+        title: entry.name, root: directory, path: portablePath(relative(root, directory)),
+        ...(workspaceId && { workspaceId }),
+      })
+    }
+    checkIdentity(folder, parent)
+    return children
+  }
+
   return {
     legacyRoot: root,
     rootFor: id => lookup(id, false).root,
-    list: () => Array.from(boards.values(), info), create, open, attach, trash, trashFile, trashChat, addWorkspaceLink, privateRoots,
+    list, create, open, attach, trash, trashFile, trashChat, addWorkspaceLink, privateRoots, folders,
   }
 }
