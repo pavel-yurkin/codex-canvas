@@ -366,9 +366,9 @@ Each browser profile and desktop app keeps its own session. Draft messages, unse
 
 Choose **Закрепить** immediately before **Граф** in the canvas toolbar or press `F`. If one card is selected, this pins or unpins it. Otherwise, click a card or folder frame to pin it, or press Escape to cancel. Tabs for documents on the canvas also have a pin button in their toolbar.
 
-Each new pin opens in the upper-left corner. One floating panel stays visible across tabs, folders and the folder picker. Drag its heading to move the panel. Orbiwise restores the preview and its saved position when you reopen the app. The original card keeps its position and folder.
+You can keep as many cards pinned as you need. The first panel opens in the upper-left corner. More panels open alongside it or slightly lower, depending on the window size. Drag a heading to move that panel. Click a panel to bring it forward, or open **Закреплённые карточки** from a panel header and choose one from the list. All pins stay open across tabs, folders and the folder picker. Orbiwise restores their saved positions when the app reopens. The original cards keep their positions and folders.
 
-The panel shows a read-only preview. For XLSX, choose a worksheet to see cells A1–H8. For presentations, use the arrows to change slides. Click **Показать на канвасе** to return to the original card or **Открепить панель** to dismiss the preview. Pin another card to replace the current one.
+Each panel shows a read-only preview. For XLSX, choose a worksheet to see cells A1–H8. For presentations, use the arrows to change slides. Click **Показать на канвасе** to return to the original card or **Открепить панель** to dismiss that preview. The front panel refreshes automatically. Any panel can be refreshed with **Обновить карточку**.
 
 ### Tab shortcuts
 
@@ -458,7 +458,7 @@ A workspace is a folder with its own canvas. A direct link such as `/?workspace=
 | `canvas-workspace-boards/` | Folders created by Orbiwise, each with a `.codex-canvas-workspace.json` identity marker |
 | `canvas-workspace-boards/.projects/` | Registrations for folders opened in place |
 | `chat_archive/` inside a chat's folder | Archived transcripts and attachments |
-| Browser or app storage | Last folder, canvas view, tab layouts, pinned tabs, floating panel and its position, recent closures, reading positions, graph layouts, quick chat bindings and drafts. XLSX edits use session storage for recovery within the same browser session. |
+| Browser or app storage | Last folder, canvas view, tab layouts, pinned tabs, floating panels and their positions, recent closures, reading positions, graph layouts, quick chat bindings and drafts. XLSX edits use session storage for recovery within the same browser session. |
 
 Subfolders appear as nested frames. Double-click the heading or an empty spot inside a frame to open the folder as its own workspace. Sync skips hidden entries, `node_modules`, symlinks, and internal chat data. Codex chats appear in their working folders. Opening a chat loads its history from Codex. Use **Сохранить переписку в .md** to write a Markdown copy on request.
 

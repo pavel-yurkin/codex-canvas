@@ -291,8 +291,8 @@ export default function App(props) {
 
 function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   const appearance = useAppearance();
-  const { pin, togglePin, locateSource } = usePinnedItem();
-  const floatingNodeId = pin?.workspaceId === workspaceId ? pin.nodeId : null;
+  const { pins, togglePin, locateSource } = usePinnedItem();
+  const floatingNodeIds = useMemo(() => new Set(pins.filter(pin => pin.workspaceId === workspaceId).map(pin => pin.nodeId)), [pins]);
   const [locateOnLoad] = useState(() => workspaceLocateId(location.search));
   const flow = useReactFlow();
   const flowStore = useStoreApi();
@@ -1330,7 +1330,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
   }
 
   function toggleFloatingItem(id) {
-    if (canvasNodeIds.has(id)) togglePin(workspaceId, id, workspaceTitle);
+    if (canvasNodeIds.has(id)) togglePin(workspaceId, id, workspaceTitle, nodesById.get(id)?.title);
   }
 
   function activatePinTool() {
@@ -2833,7 +2833,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace }) {
                   ) : editor.renderDocument(id),
                 }}
                 items={tabItems} running={running} onPick={pickTab} canvasSpreadsheetId={canvasSpreadsheet?.id}
-                floatingNodeId={floatingNodeId} onFloatingPin={toggleFloatingItem}
+                floatingNodeIds={floatingNodeIds} onFloatingPin={toggleFloatingItem}
                 canvas={<CanvasMarkdownEditorContext.Provider value={editor.renderDocument}>
                   {canvasView}
                 </CanvasMarkdownEditorContext.Provider>}

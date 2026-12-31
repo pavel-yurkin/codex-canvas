@@ -9,7 +9,7 @@ import { isWindows } from './platform.js';
 // commands use the same DOM events and therefore the same unsaved-file checks.
 export default function WorkspacePanes({ workspace, dispatch, title, items, editor, running, canvas,
   canvasSpreadsheetId, renderChat, renderPresentation, renderSpreadsheet, onSheetError, onPick, onChatShortcut,
-  floatingNodeId, onFloatingPin, disabled }) {
+  floatingNodeIds, onFloatingPin, disabled }) {
   const { focusedPane, panes, ratio, closed, pinned } = workspace;
   const { renderDocument, isDirty, isSaving } = editor;
   const byId = useMemo(() => new Map(items.map(item => [item.id, item])), [items]);
@@ -97,7 +97,7 @@ export default function WorkspacePanes({ workspace, dispatch, title, items, edit
       onSelect={(paneId, tabId) => dispatch({ type: 'select', paneId, tabId })}
       onClose={requestClose} onCloseMany={requestClose}
       onPin={tabId => dispatch({ type: 'pin', tabId })}
-      floatingNodeId={floatingNodeId} onFloatingPin={onFloatingPin}
+      floatingNodeIds={floatingNodeIds} onFloatingPin={onFloatingPin}
       canReopen={closed.length > 0} onReopen={() => dispatch({ type: 'reopen' })}
       onSplit={tabId => dispatch({ type: 'split', tabId })}
       onMerge={() => dispatch({ type: 'merge' })}

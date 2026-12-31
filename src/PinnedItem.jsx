@@ -1,5 +1,5 @@
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, LocateFixed, Pin, PinOff, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, Layers, LocateFixed, Pin, PinOff, RefreshCw, X } from 'lucide-react';
 import ChatImage, { chatImageUrl } from './ChatImage.jsx';
 import { isPresentation } from './presentations.js';
 import { isSpreadsheet } from './spreadsheets.js';
@@ -8,21 +8,39 @@ import './pinned-item.css';
 
 const storageKey = 'orbiwise-floating-pin';
 const PinnedItemContext = createContext(null);
+const pendingLegacyBoards = new Map();
 const BoardMarkdown = lazy(() => import('./BoardMarkdown.jsx'));
 const PinnedDocumentPreview = lazy(() => import('./PinnedDocumentPreview.jsx'));
 export const pinItemLabel = 'Закрепить поверх Orbiwise';
 export const unpinItemLabel = 'Открепить панель';
 
-function readPin() {
+const pinKey = ({ workspaceId, nodeId }) => `${workspaceId}:${nodeId}`;
+
+function freeSlot(slots) {
+  let slot = 0;
+  while (slots.has(slot)) slot++;
+  return slot;
+}
+
+function readPins() {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
-    if (typeof saved?.workspaceId !== 'string' || !/^[a-z\d-]+$/i.test(saved.workspaceId)
-      || typeof saved.nodeId !== 'string' || !/^[\w-]{1,128}$/.test(saved.nodeId)) return null;
-    const { left, top } = saved.position ?? {};
-    return { workspaceId: saved.workspaceId, nodeId: saved.nodeId,
-      workspaceTitle: typeof saved.workspaceTitle === 'string' ? saved.workspaceTitle : '',
-      position: Number.isFinite(left) && Number.isFinite(top) ? { left, top } : null };
-  } catch { return null; }
+    const pins = new Map();
+    const slots = new Set();
+    for (const entry of Array.isArray(saved) ? saved : [saved]) {
+      if (typeof entry?.workspaceId !== 'string' || !/^[a-z\d-]+$/i.test(entry.workspaceId)
+        || typeof entry.nodeId !== 'string' || !/^[\w-]{1,128}$/.test(entry.nodeId) || pins.has(pinKey(entry))) continue;
+      const { workspaceId, nodeId } = entry;
+      const { left, top } = entry.position ?? {};
+      const slot = Number.isSafeInteger(entry.slot) && entry.slot >= 0 && !slots.has(entry.slot) ? entry.slot : freeSlot(slots);
+      slots.add(slot);
+      pins.set(pinKey(entry), { workspaceId, nodeId, slot,
+        title: typeof entry.title === 'string' ? entry.title : '',
+        workspaceTitle: typeof entry.workspaceTitle === 'string' ? entry.workspaceTitle : '',
+        position: Number.isFinite(left) && Number.isFinite(top) ? { left, top } : null });
+    }
+    return [...pins.values()];
+  } catch { return []; }
 }
 
 export function usePinnedItem() {
@@ -30,63 +48,159 @@ export function usePinnedItem() {
 }
 
 export function PinnedItemProvider({ children, workspaces }) {
-  const [pin, setPin] = useState(readPin);
+  const [pins, setPins] = useState(readPins);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const locateSource = useRef(null);
-  const current = useRef(pin);
+  const current = useRef(pins);
+  const [viewport, setViewport] = useState(readViewport);
+  const layers = new Map(pins.map((pin, index) => [pinKey(pin), index]));
 
-  function updatePin(next) {
+  const updatePins = useCallback(next => {
     current.current = next;
     try {
-      if (next) localStorage.setItem(storageKey, JSON.stringify(next));
+      if (next.length) localStorage.setItem(storageKey, JSON.stringify(next));
       else localStorage.removeItem(storageKey);
     } catch { /* Pinning still works until the page leaves this folder. */ }
-    setPin(next);
+    setPins(next);
+  }, []);
+
+  useEffect(() => {
+    const resize = () => setViewport(readViewport());
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
+
+  const updatePin = useCallback((key, change) => {
+    const previous = current.current;
+    const entry = previous.find(pin => pinKey(pin) === key);
+    if (!entry) return;
+    const next = change(entry);
+    if (next !== entry) updatePins(previous.map(pin => pin === entry ? next : pin));
+  }, [updatePins]);
+
+  const updateTitle = useCallback((key, title) => {
+    updatePin(key, pin => typeof title === 'string' && pin.title !== title ? { ...pin, title } : pin);
+  }, [updatePin]);
+
+  function removePin(key) {
+    updatePins(current.current.filter(pin => pinKey(pin) !== key));
   }
 
-  const togglePin = (workspaceId, nodeId, workspaceTitle) => {
-    const existing = current.current;
-    updatePin(existing?.workspaceId === workspaceId && existing.nodeId === nodeId ? null
-      : { workspaceId, nodeId, workspaceTitle, position: null });
-  };
+  function raisePin(key) {
+    const previous = current.current;
+    if (!previous.length || pinKey(previous.at(-1)) === key) return;
+    const entry = previous.find(pin => pinKey(pin) === key);
+    if (entry) updatePins([...previous.filter(pin => pin !== entry), entry]);
+  }
 
-  return <PinnedItemContext.Provider value={{ pin, togglePin, locateSource }}>
+  function togglePin(workspaceId, nodeId, workspaceTitle, title) {
+    const entry = { workspaceId, nodeId, workspaceTitle, title, position: null };
+    const key = pinKey(entry);
+    const previous = current.current;
+    if (previous.some(pin => pinKey(pin) === key)) return removePin(key);
+    const slot = freeSlot(new Set(previous.map(pin => pin.slot)));
+    updatePins([...previous, { ...entry, slot }]);
+  }
+
+  const workspaceTitle = pin => workspaces?.find(item => item.id === pin.workspaceId)?.title || pin.workspaceTitle;
+  return <PinnedItemContext.Provider value={{ pins, togglePin, locateSource }}>
     {children}
-    {pin && <PinnedPanel key={`${pin.workspaceId}:${pin.nodeId}`} pin={pin}
-      workspaceTitle={workspaces?.find(item => item.id === pin.workspaceId)?.title || pin.workspaceTitle}
-      onUnpin={() => updatePin(null)} onPosition={position => updatePin({ ...current.current, position })}
-      onLocate={() => {
-        if (locateSource.current) locateSource.current(pin.workspaceId, pin.nodeId);
-        else location.replace(workspacePageURL(pin.workspaceId, pin.nodeId));
+    {pins.length > 0 && <div className="pinned-panel-layer">
+      {[...pins].sort((a, b) => a.slot - b.slot).map(pin => {
+        const key = pinKey(pin);
+        const layer = layers.get(key);
+        return <PinnedPanel key={key} pin={pin} workspaceTitle={workspaceTitle(pin)} layer={layer}
+          active={layer === pins.length - 1} placement={pinPlacement(pin.slot, viewport)}
+          onActivate={() => raisePin(key)} onTitle={updateTitle}
+          onShowPicker={pins.length > 1 ? () => setPickerOpen(true) : null}
+          onUnpin={() => removePin(key)} onPosition={position => updatePin(key, entry => ({ ...entry, position }))}
+          onLocate={() => {
+            if (locateSource.current) locateSource.current(pin.workspaceId, pin.nodeId);
+            else location.replace(workspacePageURL(pin.workspaceId, pin.nodeId));
+          }} />;
+      })}
+    </div>}
+    {pickerOpen && <PinnedPanelPicker pins={pins} workspaceTitle={workspaceTitle} onClose={() => setPickerOpen(false)}
+      onSelect={key => {
+        raisePin(key);
+        setPickerOpen(false);
+        requestAnimationFrame(() => document.getElementById('pinned-panel-' + key)
+          ?.querySelector('.pinned-panel-grip')?.focus({ preventScroll: true }));
       }} />}
   </PinnedItemContext.Provider>;
+}
+
+function readViewport() {
+  return { width: window.innerWidth, height: window.innerHeight };
+}
+
+function pinPlacement(slot, { width, height }) {
+  const left = width <= 580 ? 8 : 16;
+  const top = width <= 580 ? 76 : 96;
+  const columnWidth = Math.min(440, width - 16) + 12;
+  const columns = Math.max(1, Math.floor((width - left + 4) / columnWidth));
+  const rows = Math.max(1, Math.floor((height - top - 160) / 52) + 1);
+  const cell = slot % (columns * rows);
+  return { left: left + (cell % columns) * columnWidth, top: top + Math.floor(cell / columns) * 52 };
+}
+
+function PinnedPanelPicker({ pins, workspaceTitle, onClose, onSelect }) {
+  const dialog = useRef(null);
+  useEffect(() => { dialog.current.showModal(); }, []);
+  return <dialog ref={dialog} className="name-dialog pinned-panel-picker" aria-label="Закреплённые карточки"
+    onClose={onClose} onClick={event => { if (event.target === event.currentTarget) dialog.current.close(); }}>
+    <div className="dialog-head">
+      <h2>Закреплённые карточки</h2>
+      <button className="icon-btn" type="button" title="Закрыть список" aria-label="Закрыть список"
+        onClick={() => dialog.current.close()}><X size={16} aria-hidden="true" /></button>
+    </div>
+    <ul>
+      {[...pins].reverse().map(pin => <li key={pinKey(pin)}>
+        <button type="button" onClick={() => { dialog.current.close(); onSelect(pinKey(pin)); }}>
+          <strong>{pin.title || 'Закреплённая карточка'}</strong>
+          {workspaceTitle(pin) && <small>{workspaceTitle(pin)}</small>}
+        </button>
+      </li>)}
+    </ul>
+  </dialog>;
 }
 
 function clampPosition(left, top, rect) {
   return {
     left: Math.max(8, Math.min(left, window.innerWidth - rect.width - 8)),
-    top: Math.max(8, Math.min(top, window.innerHeight - rect.height - 8)),
+    top: Math.max(8, Math.min(top, window.innerHeight - Math.max(rect.height, 56) - 8)),
   };
 }
 
-async function loadPinnedNode(request, id, signal) {
+async function loadPinnedNode(request, workspaceId, id, signal) {
   try { return await request('/nodes/' + id, signal); }
   catch (error) {
     // The desktop launcher can keep an earlier API process running after a frontend update.
     if (error.status !== 404 || error.message !== 'Запрос не найден.') throw error;
-    const board = await request('/board', signal);
+    signal.throwIfAborted();
+    let pending = pendingLegacyBoards.get(workspaceId);
+    if (!pending) {
+      pending = request('/board').finally(() => pendingLegacyBoards.delete(workspaceId));
+      pendingLegacyBoards.set(workspaceId, pending);
+    }
+    const board = await pending;
+    signal.throwIfAborted();
     const node = board.nodes.find(item => encodeURIComponent(item.id) === id);
     if (!node) throw new Error('Исходная карточка недоступна.');
     return node;
   }
 }
 
-function PinnedPanel({ pin, workspaceTitle, onUnpin, onPosition, onLocate }) {
+function PinnedPanel({ pin, workspaceTitle, placement, layer, active, onActivate, onTitle, onShowPicker, onUnpin, onPosition, onLocate }) {
   const panel = useRef(null);
   const drag = useRef(null);
   const [position, setPosition] = useState(pin.position);
   const [revision, setRevision] = useState(0);
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState('');
+  const key = pinKey(pin);
+  const shownAt = position ?? placement;
+  const wasActive = useRef(active);
   const resource = useCallback(path => workspaceAPIPath(path, pin.workspaceId), [pin.workspaceId]);
   const request = useCallback(async (path, signal, method = 'GET') => {
     const body = method === 'POST' ? { headers: { 'Content-Type': 'application/json' }, body: '{}' } : {};
@@ -116,11 +230,15 @@ function PinnedPanel({ pin, workspaceTitle, onUnpin, onPosition, onLocate }) {
   }, []);
 
   useEffect(() => {
+    const becameActive = active && !wasActive.current;
+    wasActive.current = active;
+    if (!active) return;
     const refresh = () => { if (!document.hidden) setRevision(current => current + 1); };
+    if (becameActive) refresh();
     const timer = setInterval(refresh, 15000);
     window.addEventListener('focus', refresh);
     return () => { clearInterval(timer); window.removeEventListener('focus', refresh); };
-  }, []);
+  }, [active]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -128,7 +246,7 @@ function PinnedPanel({ pin, workspaceTitle, onUnpin, onPosition, onLocate }) {
     const id = encodeURIComponent(pin.nodeId);
     async function load() {
       try {
-        let node = await loadPinnedNode(request, id, signal);
+        let node = await loadPinnedNode(request, pin.workspaceId, id, signal);
         let content;
         if (node.kind === 'markdown' || (node.kind === 'chat' && node.archived && node.artifactPath)) {
           content = await request('/markdown/' + id, signal);
@@ -137,14 +255,18 @@ function PinnedPanel({ pin, workspaceTitle, onUnpin, onPosition, onLocate }) {
         } else if (node.kind === 'chat' && node.deferredHistory) {
           node = await request(`/chat/${id}/history`, signal, 'POST');
         }
-        if (!signal.aborted) { setPreview({ node, content }); setError(''); }
+        if (!signal.aborted) {
+          setPreview({ node, content });
+          setError('');
+          onTitle(key, node.title);
+        }
       } catch (failure) {
         if (!signal.aborted) setError(failure.message);
       }
     }
     load();
     return () => controller.abort();
-  }, [pin.nodeId, request, revision]);
+  }, [key, pin.workspaceId, pin.nodeId, request, revision, onTitle]);
 
   function startDrag(event) {
     if (event.button !== 0 || !event.isPrimary) return;
@@ -168,8 +290,9 @@ function PinnedPanel({ pin, workspaceTitle, onUnpin, onPosition, onLocate }) {
     if (position) onPosition(position);
   }
 
-  const title = preview?.node.title || 'Закреплённая карточка';
-  return <section ref={panel} className="pinned-panel" aria-label="Закреплённая карточка" style={position || undefined}>
+  const title = preview?.node.title || pin.title || 'Закреплённая карточка';
+  return <section ref={panel} id={'pinned-panel-' + key} className="pinned-panel" aria-label="Закреплённая карточка"
+    style={{ ...shownAt, zIndex: layer, '--pin-top': `${shownAt.top}px` }} onPointerDownCapture={onActivate} onFocusCapture={onActivate}>
     <header className="pinned-panel-header">
       <div className="pinned-panel-grip" tabIndex={-1} onPointerDown={startDrag} onPointerMove={moveDrag}
         onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
@@ -177,6 +300,8 @@ function PinnedPanel({ pin, workspaceTitle, onUnpin, onPosition, onLocate }) {
         <div className="pinned-panel-heading"><strong title={title}>{title}</strong>
           {workspaceTitle && <small title={workspaceTitle}>{workspaceTitle}</small>}</div>
       </div>
+      {onShowPicker && <button className="icon-btn" type="button" title="Закреплённые карточки" aria-label="Закреплённые карточки"
+        aria-haspopup="dialog" onClick={onShowPicker}><Layers size={15} aria-hidden="true" /></button>}
       <button className="icon-btn" type="button" title="Обновить карточку" aria-label="Обновить карточку"
         onClick={() => setRevision(current => current + 1)}><RefreshCw size={15} aria-hidden="true" /></button>
       <button className="icon-btn" type="button" title="Показать на канвасе" aria-label="Показать на канвасе"

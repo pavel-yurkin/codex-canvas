@@ -116,7 +116,7 @@ function TabPicker({ items, pick }) {
 }
 
 function WorkspaceHeader({ pane, prefix, focused, split, dropTarget, onFocus, onSelect, onClose, onCloseMany, onSplit,
-  onMerge, onMove, onDragStart, items, onPick, canReopen, onReopen, onPin, floatingNodeId, onFloatingPin }) {
+  onMerge, onMove, onDragStart, items, onPick, canReopen, onReopen, onPin, floatingNodeIds, onFloatingPin }) {
   const tabsRef = useRef(null);
   const addRef = useRef(null);
   const [popup, setPopup] = useState(null);
@@ -124,7 +124,7 @@ function WorkspaceHeader({ pane, prefix, focused, split, dropTarget, onFocus, on
   const menuTab = popup?.tabId && pane.tabs.find(tab => tab.id === popup.tabId);
   const activeIndex = pane.tabs.findIndex(tab => tab.id === pane.activeId);
   const active = pane.tabs[activeIndex];
-  const floating = active?.id === floatingNodeId;
+  const floating = floatingNodeIds?.has(active?.id) ?? false;
   const moveDirection = pane.id === 'left' ? 'вправо' : 'влево';
   const MoveIcon = pane.id === 'left' ? ArrowRight : ArrowLeft;
   const otherPane = pane.id === 'left' ? 'right' : 'left';
@@ -305,7 +305,7 @@ function WorkspaceHeader({ pane, prefix, focused, split, dropTarget, onFocus, on
 
 export default function WorkspaceView({ panes, focusedPane, onFocusPane, onSelect, onClose, onSplit, onMerge,
   onMove, canvas, renderDocument, onCloseMany, onReopen, canReopen, onPin, onPick, items = [], ratio = 50, onRatioChange,
-  floatingNodeId, onFloatingPin }) {
+  floatingNodeIds, onFloatingPin }) {
   const prefix = useId();
   const root = useRef(null);
   const dividerDrag = useRef(null);
@@ -461,7 +461,7 @@ export default function WorkspaceView({ panes, focusedPane, onFocusPane, onSelec
         <WorkspaceHeader key={pane.id} pane={pane} prefix={prefix} split={split}
           focused={pane.id === focusedPane} dropTarget={pane.id === dropTarget?.paneId ? dropTarget : null}
           items={items} onPick={onPick} onCloseMany={onCloseMany} canReopen={canReopen} onReopen={onReopen} onPin={onPin}
-          floatingNodeId={floatingNodeId} onFloatingPin={onFloatingPin}
+          floatingNodeIds={floatingNodeIds} onFloatingPin={onFloatingPin}
           onFocus={() => focusPane(pane.id)} onSelect={onSelect} onClose={onClose} onSplit={onSplit}
           onMerge={onMerge} onMove={onMove} onDragStart={startTabDrag} />
       ))}
