@@ -44,12 +44,12 @@ test('Folder sync nests visible items without duplicating or moving existing car
   }
   const note = state.nodes.find(node => node.path === 'Notes.md');
   const file = state.nodes.find(node => node.path === 'file.csv');
+  const folder = state.nodes.find(node => node.path === 'Folder');
   assert.equal(board.getMarkdown(note.id).markdown, '# Existing notes');
-  assert.throws(() => board.update(note.id, { parentId: frame.id }), /рамку/u);
+  assert.throws(() => board.update(folder.id, { parentId: frame.id }), /рамку/u);
   assert.throws(() => board.update(file.id, { title: 'Renamed' }), /Finder/u);
   const moved = board.update(note.id, { x: 2500, y: 600, width: 360 });
   assert.equal(moved.path, 'Notes.md');
-  const folder = state.nodes.find(node => node.path === 'Folder');
   const nested = state.nodes.find(node => node.path === 'Folder/nested.md');
   assert.equal(board.getFolderPath(folder.id), join(root, 'Folder'));
   assert.equal(nested.parentId, folder.id);
@@ -139,7 +139,7 @@ test('Trashing a folder removes its canvas subtree and registrations only after 
   board.setEdges([{ id: 'link', source: frame.id, target: sibling.id }]);
   const move = path => renameSync(path, moved);
   assert.throws(() => registry.trash('default', move), /нельзя удалить/u);
-  running.add('active');
+  running.set('active', null);
   assert.throws(() => registry.trash('default', move, frame.id), /Codex/u);
   running.clear();
   assert.throws(() => registry.trash('default', () => { throw Error('Trash unavailable'); }, frame.id), /Trash unavailable/u);

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium, webkit } from 'playwright-core'
 import { createBoard } from '../server/board.js'
+import { fitCanvas } from './browser-viewport.mjs'
 
 const dist = resolve(process.argv[2] ?? 'dist')
 const base = 'http://127.0.0.1'
@@ -196,7 +197,7 @@ try {
   assert.equal(pinnedReads.length, lastRead)
 
   await page.getByRole('tab', { name: origin.title, exact: true }).click()
-  await page.getByRole('button', { name: 'Показать всю доску', exact: true }).click()
+  await fitCanvas(page)
   const archivedCard = page.locator(`.react-flow__node-chat[data-id="${archived.id}"]`)
   await archivedCard.locator('[data-canvas-title]').click()
   await archivedCard.and(page.locator('.react-flow__node.selected')).waitFor()

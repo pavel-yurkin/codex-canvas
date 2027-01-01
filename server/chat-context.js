@@ -108,10 +108,11 @@ function recentTranscript(messages, limit) {
 
 // A frame contributes only cards on the board inside the frame. Never enumerate
 // arbitrary files or follow other links from a linked card.
-export async function collectLinkedContext(board, chatId, chatFolder, uploads, readDeferredChat, previous) {
+export async function collectLinkedContext(board, chatId, chatFolder, uploads, readDeferredChat, previous, onSources) {
   const snapshot = board.get({ includeMessages: false })
   const { root } = snapshot
   const { nodes: linked, truncated, byId, children } = linkedSources(snapshot, chatId)
+  onSources?.(linked)
   // Capture the selected transcripts before the first await so they refer to
   // the same board revision as the links, even during a deferred history load.
   const nodes = linked.map(node => node.kind === 'chat' && !node.messages && board.getNode

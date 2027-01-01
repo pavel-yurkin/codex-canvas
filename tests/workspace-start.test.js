@@ -189,13 +189,17 @@ test('Windows handoff opens Codex after only the selected thread closes', {
       if (method === 'thread/read') {
         result = { thread: { id: params.threadId, cwd: ${JSON.stringify(root)}, turns: [] } }
       }
+      if (method === 'thread/start' && params.ephemeral) {
+        result = { thread: { id: 'permission-probe-' + id, ephemeral: true },
+          approvalPolicy: 'on-request', sandbox: { type: 'readOnly', networkAccess: false } }
+      }
       if (method === 'thread/resume') {
         loaded.add(params.threadId)
         result = { thread: { id: params.threadId } }
       }
       if (method === 'turn/start') result = { turn: { id: 'turn-' + id } }
       if (method === 'thread/unsubscribe') {
-        record('unsubscribe ' + params.threadId)
+        if (!params.threadId.startsWith('permission-probe-')) record('unsubscribe ' + params.threadId)
         result = { status: loaded.delete(params.threadId) ? 'unsubscribed' : 'notLoaded' }
       }
       send({ id, result })

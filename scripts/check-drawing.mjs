@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium, webkit } from 'playwright-core'
 import { hasDrawing, patchDrawing, readDrawing } from '../server/drawing.js'
+import { readZoom, wheelZoom } from './browser-viewport.mjs'
 
 const dist = resolve(process.argv[2] ?? 'dist')
 const browser = process.env.BROWSER === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'chrome' })
@@ -101,8 +102,9 @@ try {
   await check(6)
   assert.equal(await hasPixel(600, 350), true)
   assert.equal(await hasPixel(510, 300), false)
-  await button('Увеличить').click()
-  await page.waitForFunction(() => parseInt(document.querySelector('.zoom-controls span').textContent) >= 120)
+  const zoomBefore = await readZoom(page)
+  await wheelZoom(page, -320)
+  assert.ok(await readZoom(page) >= zoomBefore * 1.2)
   await page.keyboard.press('b')
   await drag(920, 420, 1080, 420)
   await check(7)

@@ -45,7 +45,13 @@ for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params } = JSON.parse(line)
   if (id === undefined) continue
   let result = { data: [] }
-  if (method === 'thread/start' || method === 'thread/resume') result = { thread: { id: threadId } }
+  if (method === 'thread/start' && params.ephemeral) {
+    result = { thread: { id: 'permission-probe-' + id, ephemeral: true },
+      approvalPolicy: 'on-request', sandbox: { type: 'readOnly', networkAccess: false } }
+  } else if (method === 'thread/start' || method === 'thread/resume') {
+    result = { thread: { id: threadId } }
+  }
+  if (method === 'thread/unsubscribe') result = { status: 'unsubscribed' }
   if (method === 'turn/start' || method === 'turn/steer') {
     const text = params.input.filter(item => item.type === 'text').map(item => item.text)
     appendFileSync(join(process.env.CODEX_HOME, 'turns.jsonl'), JSON.stringify({

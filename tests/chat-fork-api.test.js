@@ -46,6 +46,11 @@ test('forking a deferred chat preserves the source and resumes only the new Code
           { type: 'agentMessage', text: 'Answer' },
         ] }] } }
       }
+      if (method === 'thread/start' && params.ephemeral) result = {
+        thread: { id: 'permission-probe-' + id, ephemeral: true },
+        approvalPolicy: 'on-request', sandbox: { type: 'readOnly', networkAccess: false },
+      }
+      if (method === 'thread/unsubscribe') result = { status: 'unsubscribed' }
       if (method === 'thread/fork') {
         const fork = { ...thread, id: 'fork-' + threads.size }
         threads.set(fork.id, fork)
@@ -146,7 +151,7 @@ test('forking a deferred chat preserves the source and resumes only the new Code
   const ids = method => calls.filter(call => call.method === method).map(call => call.params.threadId)
   assert.deepEqual(ids('thread/fork'), ['origin', 'origin', 'origin'])
   assert.deepEqual(ids('thread/archive'), ['fork-3'])
-  assert.deepEqual(ids('thread/start'), [])
+  assert.deepEqual(calls.filter(call => call.method === 'thread/start').map(call => call.params.ephemeral), [true])
   assert.deepEqual(ids('thread/resume'), ['fork-1'])
   assert.deepEqual(ids('turn/start'), ['fork-1'])
   assert.match(calls.find(call => call.method === 'turn/start').params.input[0].text, /Linked context/)

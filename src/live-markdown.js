@@ -9,11 +9,30 @@ import './live-markdown.css';
 const hidden = Decoration.replace({});
 const syntax = Decoration.mark({ class: 'cm-live-syntax' });
 const listNumber = Decoration.mark({ class: 'cm-live-list-mark' });
+const highlight = Decoration.mark({ tagName: 'mark' });
+const highlightDelimiter = { resolve: 'Highlight', mark: 'HighlightMark' };
+const highlightTag = /<(\/?)mark\s*>/iuy;
 const inlineMarkup = {
   StrongEmphasis: ['EmphasisMark', 'cm-live-bold'],
   Emphasis: ['EmphasisMark', 'cm-live-emphasis'],
   Strikethrough: ['StrikethroughMark', 'cm-live-strike'],
   InlineCode: ['CodeMark', 'cm-live-inline-code'],
+};
+
+export const highlightMarkdown = {
+  defineNodes: ['Highlight', 'HighlightMark'],
+  parseInline: [{
+    name: 'Highlight',
+    before: 'HTMLTag',
+    parse(context, next, start) {
+      if (next !== 60) return -1;
+      highlightTag.lastIndex = start - context.offset;
+      const tag = highlightTag.exec(context.text);
+      if (!tag) return -1;
+      const closing = Boolean(tag[1]);
+      return context.addDelimiter(highlightDelimiter, start, start + tag[0].length, !closing, closing);
+    },
+  }],
 };
 
 class MarkerWidget extends WidgetType {
@@ -211,6 +230,11 @@ function buildDecorations(view, { id, chat }) {
           }
         }
         marker(from, to);
+      } else if (name === 'Highlight') {
+        const [opening, closing] = node.getChildren('HighlightMark');
+        if (opening.to < closing.from) ranges.push(highlight.range(opening.to, closing.from));
+        marker(opening.from, opening.to);
+        marker(closing.from, closing.to);
       } else if (inlineMarkup[name]) {
         const [type, className] = inlineMarkup[name];
         const [opening, closing] = node.getChildren(type);

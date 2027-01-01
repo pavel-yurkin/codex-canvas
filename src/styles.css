@@ -323,20 +323,13 @@ kbd { padding: 2px 4px; color: var(--muted); background: var(--raised); border-r
   grid-template-columns: var(--canvas-foot-columns, minmax(0, 1fr) auto auto minmax(max-content, 1fr));
 }
 .canvas-foot > * { pointer-events: auto; }
-.canvas-controls { grid-area: controls; justify-self: end; display: flex; align-items: center; gap: 9px; }
+.canvas-controls { grid-area: controls; justify-self: end; display: flex; }
 .canvas-status {
   grid-area: status; justify-self: start; margin-bottom: 5px;
   color: var(--muted); font-size: 11px; font-weight: 580; display: flex; align-items: center; gap: 6px;
   background: color-mix(in srgb, var(--panel) 90%, transparent); padding: 6px 7px; border-radius: 5px; font-family: var(--mono);
 }
 .canvas-status > span { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent-glow); }
-.zoom-controls {
-  display: flex; align-items: center; padding: 3px; gap: 1px; background: var(--panel); border: 1px solid var(--line-strong);
-  border-radius: 10px; box-shadow: var(--shadow-sm);
-}
-.zoom-controls span { min-width: 35px; text-align: center; font: 650 11px var(--mono); color: var(--muted); }
-.zoom-controls i { width: 1px; height: 16px; background: var(--line-soft); margin: 0 2px; }
-.zoom-controls .icon-btn[aria-pressed='true'] { background: var(--accent-wash); color: var(--accent-text); }
 .board-flow .react-flow__minimap { width: 174px; height: 116px; margin: 12px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 9px; overflow: hidden; }
 
 .inspector { min-height: 0; min-width: 0; border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; }
@@ -442,7 +435,13 @@ kbd { padding: 2px 4px; color: var(--muted); background: var(--raised); border-r
 .message-body pre, .message-body code { background: var(--raised); border-radius: 4px; }
 .message-body code { padding: 1px 3px; }
 .message-body pre { white-space: pre-wrap; padding: 7px; }
-.message-body mark { color: inherit; background: var(--accent-wash); border-radius: 2px; padding-inline: 1px; }
+.message-body mark, .cm-editor mark {
+  color: inherit;
+  background: color-mix(in oklch, #e0de71 30%, transparent);
+  border-radius: 2px;
+}
+.message-body mark { padding-inline: 1px; }
+.message-body mark code, .cm-editor mark .cm-live-inline-code { background: transparent; }
 .message-body { overflow: auto; }
 .message-body p + p { margin-top: 7px; }
 .message-body ul, .message-body ol { padding-left: 19px; }
@@ -519,7 +518,7 @@ kbd { padding: 2px 4px; color: var(--muted); background: var(--raised); border-r
 @container canvas (max-width: 1100px) {
   .canvas-foot {
     --canvas-foot-areas: "tools tools tools" "status shortcuts controls";
-    --canvas-foot-columns: minmax(0, 1fr) 414px minmax(206px, 1fr);
+    --canvas-foot-columns: minmax(0, 1fr) 414px minmax(0, 1fr);
   }
   .canvas-foot-edge {
     --canvas-foot-areas: "tools tools" "shortcuts shortcuts" "status controls";
@@ -542,9 +541,7 @@ kbd { padding: 2px 4px; color: var(--muted); background: var(--raised); border-r
 @container canvas (max-width: 420px) {
   .tool-dock { gap: 2px; padding: 4px; }
   .tool-dock button { font-size: 9.5px; padding-inline: 1px; }
-  .canvas-foot-edge .canvas-controls { gap: 5px; }
   .canvas-foot-edge .canvas-controls > button { padding-inline: 7px; font-size: 11px; }
-  .canvas-foot-edge .zoom-controls .icon-btn { width: 27px; }
 }
 @container canvas (max-width: 315px) {
   .tool-dock button { min-height: 44px; gap: 3px; font-size: 9px; }

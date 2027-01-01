@@ -78,7 +78,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     const newThread = { id: 'thread-' + threads.size, cwd: params.cwd, name: null, turns: [], ephemeral: !!params.ephemeral }
     threads.set(newThread.id, newThread)
     persist()
-    result = { thread: newThread }
+    result = { thread: newThread, approvalPolicy: 'on-request', sandbox: { type: 'readOnly', networkAccess: false } }
+  }
+  if (method === 'thread/unsubscribe' && thread?.ephemeral) {
+    threads.delete(thread.id)
+    result = { status: 'unsubscribed' }
   }
   if (method === 'thread/name/set') {
     thread.name = params.name

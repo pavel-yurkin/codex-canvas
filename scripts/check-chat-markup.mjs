@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { fitCanvas } from './browser-viewport.mjs'
 
 const { chromium, webkit } = createRequire(import.meta.url)('playwright-core')
 const dist = resolve(process.argv[2] ?? 'dist')
@@ -124,7 +125,7 @@ try {
   assert.equal(await log.evaluate(el => el.scrollTop), 0)
   await page.setViewportSize({ width: 1120, height: 900 })
   await page.getByRole('tab', { name: 'Example', exact: true }).click()
-  await page.getByRole('button', { name: 'Показать всю доску', exact: true }).click()
+  await fitCanvas(page)
   const card = page.locator('.react-flow__node-chat[data-id="c"]')
   const compactAnswer = card.locator('.chat-preview .example-answer p')
   await compactAnswer.waitFor()

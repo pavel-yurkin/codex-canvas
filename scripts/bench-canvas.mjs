@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { fitCanvas, wheelZoom } from './browser-viewport.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright-core')
 const dist = resolve(process.argv[2] ?? 'dist')
@@ -58,8 +59,11 @@ try {
   for (let trial = 0; trial < 5; trial++) {
     await page.goto('http://127.0.0.1/?workspace=default')
     await page.waitForSelector('.chat-tab textarea')
-    await page.waitForFunction(() => document.querySelectorAll('.board-flow .react-flow__node').length === 601
-      && parseInt(document.querySelector('.zoom-controls span').textContent) < 55)
+    await page.waitForFunction(() => {
+      const viewport = document.querySelector('.board-flow .react-flow__viewport')
+      return viewport && document.querySelectorAll('.board-flow .react-flow__node').length === 601
+        && new DOMMatrixReadOnly(getComputedStyle(viewport).transform).a < 0.55
+    })
     await settle()
     const startup = await scriptTime()
     assert.equal(await page.locator('.chat-log .message').count(), messages.length)
@@ -84,10 +88,7 @@ try {
   await page.mouse.wheel(0, 100)
   await settle()
   assert.notEqual(await flow.getAttribute('style'), transform)
-  const percent = page.locator('.zoom-controls span')
-  const initial = await percent.innerText()
-  await page.getByRole('button', { name: 'Увеличить', exact: true }).click()
-  await page.waitForFunction(value => document.querySelector('.zoom-controls span').innerText !== value, initial)
+  await wheelZoom(page, -100)
 
   // An image may appear on disk while the unchanged note and chat are open.
   const thread = { ...chat, threadId: 'test', messages: [{ role: 'assistant', text: '[файл](a.png)' }] }
@@ -103,7 +104,8 @@ try {
   await page.goto('http://127.0.0.1/?workspace=default')
   // The replacement fixture shares the 601-card board's saved camera.
   // Fit these two cards before checking their full image previews.
-  await page.getByRole('button', { name: 'Показать всю доску', exact: true }).click()
+  await page.getByRole('tab', { name: 'Example', exact: true }).click()
+  await fitCanvas(page)
   await page.waitForFunction(() => document.querySelectorAll('.image-unavailable').length === 2)
   available = true
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))

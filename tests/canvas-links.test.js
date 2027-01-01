@@ -133,7 +133,7 @@ test('Source and target moves, frame renames, and hiding maintain the correct fi
   assert.equal(read(source), 'Text')
 })
 
-test('Markdown rename preserves synced identity, extension, body, and links, and rejects collisions', t => {
+test('Markdown rename and move preserve synced identity, extension, body, and links and reject collisions', t => {
   const { root, board, note, read } = fixture(t)
   const folder = board.create({ kind: 'frame', title: 'Docs' })
   const directory = join(root, folder.path)
@@ -170,7 +170,16 @@ test('Markdown rename preserves synced identity, extension, body, and links, and
   renameSync(join(root, caseOnly.path), join(directory, 'Moved outside.MaRkDoWn'))
   assert.throws(() => board.update(target.id, { title: 'Stale' }), { status: 409 })
   assert.equal(board.getNode(target.id).path, caseOnly.path)
-  assert.equal(readFileSync(join(directory, 'Moved outside.MaRkDoWn'), 'utf8'), body)
+  const movedOutside = join(directory, 'Moved outside.MaRkDoWn')
+  assert.equal(readFileSync(movedOutside, 'utf8'), body)
+  renameSync(movedOutside, join(root, caseOnly.path))
+
+  const moved = board.update(target.id, { parentId: null, x: -180, y: 40 })
+  assert.equal(moved.path, 'RENAMED.MaRkDoWn')
+  assert.equal(moved.parentId, null)
+  assert.equal(moved.id, target.id)
+  assert.equal(read(moved), body)
+  assert.equal(read(source), 'Reference\n\n[RENAMED](RENAMED.MaRkDoWn)')
 
   const native = note('Native', '# Existing heading')
   const nativeRenamed = board.update(native.id, { title: 'New name.md' })
@@ -218,6 +227,37 @@ test('Local files and images get normal relative links without embedding their c
   assert.equal(read(image), 'binary')
   board.setEdges([])
   assert.equal(read(source), '# Notes')
+})
+
+test('Moving discovered files preserves their original names and links and rejects collisions', t => {
+  const { root, board, note, read } = fixture(t)
+  const folder = board.create({ kind: 'frame', title: 'Context' })
+  const source = note('Source', 'Reference')
+  const imageName = 'Photo [2].PNG'
+  const fileName = 'Data table.csv'
+  writeFileSync(join(root, folder.path, imageName), 'image bytes')
+  writeFileSync(join(root, folder.path, fileName), 'a,b,c')
+  writeFileSync(join(root, imageName), 'different image')
+  const { nodes } = board.syncFolder()
+  const image = nodes.find(node => node.kind === 'image' && node.parentId === folder.id)
+  const file = nodes.find(node => node.kind === 'file')
+  const edges = [arrow(source, image), arrow(source, file, 'b')]
+  board.setEdges(edges)
+
+  assert.throws(() => board.update(image.id, { parentId: null }), { status: 409 })
+  assert.deepEqual(board.getNode(image.id), image)
+  assert.equal(read(image), 'image bytes')
+  assert.equal(readFileSync(join(root, imageName), 'utf8'), 'different image')
+
+  const movedFile = board.update(file.id, { parentId: null })
+  assert.deepEqual(movedFile, { ...file, path: fileName, parentId: null, changedMarkdown: [source.id] })
+  assert.equal(read(movedFile), 'a,b,c')
+  assert.throws(() => read(file), { code: 'ENOENT' })
+  assert.equal(read(source), 'Reference\n\n[Photo \\[2\\]](Context/Photo%20%5B2%5D.PNG)\n\n[Data table.csv](Data%20table.csv)')
+  const reopened = createBoard(root).syncFolder()
+  assert.deepEqual(reopened.edges, edges)
+  assert.equal(reopened.nodes.filter(node => node.path === fileName).length, 1)
+  assert.equal(reopened.nodes.find(node => node.path === fileName).id, file.id)
 })
 
 test('Unclosed code, unsafe paths and oversized notes cannot cause partial changes', t => {

@@ -203,7 +203,7 @@ export default function RunOptions({ options = {}, onChange, catalog, disabled =
             <span>Подтверждения</span>
             <select aria-label="Подтверждения" value={options.approvalPolicy ?? ''} disabled={disabled}
               onChange={event => changeOption('approvalPolicy', event.target.value)}>
-              <option value="">В песочнице</option>
+              <option value="">По умолчанию Codex</option>
               <option value="on-request">Спрашивать при запросе</option>
             </select>
           </label>

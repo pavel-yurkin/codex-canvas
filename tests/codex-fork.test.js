@@ -22,6 +22,11 @@ async function fixture(t) {
       if (method === 'thread/read' || method === 'thread/resume') {
         result.thread = { id: source }
         if (source === 'busy') result.thread.status = { type: 'active' }
+      } else if (method === 'thread/start' && params.ephemeral) {
+        result = { thread: { id: 'permission-probe-' + id, ephemeral: true },
+          approvalPolicy: 'on-request', sandbox: { type: 'readOnly', networkAccess: false } }
+      } else if (method === 'thread/unsubscribe') {
+        result = { status: 'unsubscribed' }
       } else if (method === 'thread/fork') {
         if (source === 'error') {
           send({ id, error: { message: 'fork failed' } })

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { chromium, webkit } from 'playwright-core'
+import { fitCanvas } from './browser-viewport.mjs'
 
 const tmp = await realpath(await mkdtemp(join(tmpdir(), 'orbiwise-web-links-')))
 const server = spawn(process.execPath, ['server/index.js'], {
@@ -167,7 +168,7 @@ try {
   const googlePreview = page.waitForResponse(response =>
     new URL(response.url()).pathname === `${scope}/nodes/${googleDoc.id}/link-preview`)
   await page.reload()
-  await page.getByRole('button', { name: 'Показать всю доску', exact: true }).click()
+  await fitCanvas(page)
   const videoCard = card(video.id)
   await videoCard.locator('[data-canvas-title]').filter({ hasText: videoPreview.title }).waitFor()
   await videoCard.getByText('YouTube', { exact: true }).waitFor()

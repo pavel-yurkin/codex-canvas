@@ -70,19 +70,19 @@ test('Visibility changes reject invalid selections atomically', t => {
   assert.deepEqual(createBoard(root).get(), before);
 });
 
-test('Sending a file to Trash removes it and its edges from overlapping boards, with rollback on failure', t => {
+test('Sending an unrelated file to Trash during a Codex request updates overlapping boards and rolls back on failure', t => {
   const { board, registry, root, trash, move } = fixture(t);
   const frame = board.create({ kind: 'frame', title: 'Child' });
   const child = registry.open(registry.attach(join(root, frame.path)).id);
   const note = child.board.create({ kind: 'markdown', title: 'Report', text: '# Recoverable' });
   const keep = child.board.create({ kind: 'sticky', title: 'Keep', text: 'Unchanged' });
+  const chat = child.board.create({ kind: 'chat' });
   const file = board.syncFolder().nodes.find(node => node.title === note.title);
   const parentBefore = board.setEdges([{ id: 'parent', source: file.id, target: frame.id }]);
-  const childBefore = child.board.setEdges([{ id: 'child', source: keep.id, target: note.id }]);
+  const source = { id: 'source', source: keep.id, target: chat.id };
+  const childBefore = child.board.setEdges([source, { id: 'child', source: keep.id, target: note.id }]);
   const send = callback => registry.trashFile('default', callback, file.id, file.path);
-  child.running.add('pending');
-  assert.throws(() => send(move), /Codex/u);
-  child.running.clear();
+  child.running.set(chat.id, { sources: [keep] });
   assert.throws(() => send(() => { throw Error('Trash unavailable'); }), /Trash unavailable/u);
   assert.deepEqual(board.get(), parentBefore);
   assert.deepEqual(createBoard(child.root).get(), childBefore);
@@ -92,8 +92,39 @@ test('Sending a file to Trash removes it and its edges from overlapping boards, 
   assert.deepEqual(createBoard(root).syncFolder(), {
     root, nodes: parentBefore.nodes.filter(node => node.id !== file.id), edges: [],
   });
-  assert.deepEqual(registry.open(child.id).board.syncFolder(), { root: child.root, nodes: [keep], edges: [] });
+  assert.deepEqual(registry.open(child.id).board.syncFolder(), { root: child.root, nodes: [keep, chat], edges: [source] });
+  assert.equal(child.running.has(chat.id), true);
   assert.throws(() => send(move), { status: 404 });
+});
+
+test('A file included through a linked frame remains protected after disconnect until the Codex request ends', t => {
+  const { board, registry, root, trash, move } = fixture(t);
+  const frame = board.create({ kind: 'frame', title: 'Child' });
+  const child = registry.open(registry.attach(join(root, frame.path)).id);
+  const inputs = child.board.create({ kind: 'frame', title: 'Inputs' });
+  const note = child.board.create({ kind: 'markdown', parentId: inputs.id, title: 'Source', text: 'Context' });
+  const chat = child.board.create({ kind: 'chat' });
+  child.board.setEdges([{ id: 'inputs', source: inputs.id, target: chat.id }]);
+  const file = board.syncFolder().nodes.find(node => node.path === `${frame.path}/${note.path}`);
+  assert.notEqual(file.id, note.id);
+  const send = () => registry.trashFile('default', move, file.id, file.path);
+  const turn = { sources: null };
+  child.running.set(chat.id, turn);
+  const blocked = { status: 409, message: /активного запроса Codex/u };
+  assert.throws(send, blocked);
+  assert.throws(() => registry.trash('default', move, frame.id), { status: 409 });
+  const idleChat = child.board.create({ kind: 'chat' });
+  assert.throws(() => registry.trashChat(child.id, move, idleChat.id, {
+    path: null, artifactPath: null, threadId: null,
+  }), { status: 409 });
+  turn.sources = [inputs, note];
+  child.board.setEdges([]);
+  assert.throws(send, blocked);
+  assert.equal(existsSync(trash), false);
+  assert.equal(readFileSync(join(child.root, note.path), 'utf8'), 'Context');
+  child.running.delete(chat.id);
+  send();
+  assert.equal(readFileSync(trash, 'utf8'), 'Context');
 });
 
 test('Only the requested local file moves, including for sticky notes, images and imported files', t => {

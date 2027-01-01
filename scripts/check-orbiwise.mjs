@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { chromium, webkit } from 'playwright-core'
 import { themes } from '../src/appearance.js'
+import { fitCanvas } from './browser-viewport.mjs'
 
 const tmp = await realpath(await mkdtemp(join(tmpdir(), 'orbiwise-ui-')))
 const cli = join(tmp, 'mock.mjs')
@@ -28,7 +29,11 @@ for await (const line of createInterface({input:process.stdin})) {
     const thread = { id: 'temporary-thread-' + (threads.size + 1), cwd: params.cwd, name: null,
       ephemeral: params.ephemeral, turns: [] }
     threads.set(thread.id, thread)
-    result = { thread }
+    result = { thread, approvalPolicy: 'on-request', sandbox: { type: 'readOnly', networkAccess: false } }
+  }
+  if (method === 'thread/unsubscribe' && threads.get(params.threadId)?.ephemeral) {
+    threads.delete(params.threadId)
+    result = { status: 'unsubscribed' }
   }
   if (method === 'thread/read' || method === 'thread/resume') result = { thread: threads.get(params.threadId) }
   if (method === 'thread/name/set') {
@@ -242,7 +247,7 @@ try {
   await shot('document')
   await button('Объединить панели').click()
   await toBoard()
-  await button('Показать всю доску').click()
+  await fitCanvas(page)
   await page.waitForTimeout(330)
   await shot('links')
   await tool('Рисовать').click()
@@ -292,7 +297,7 @@ try {
   await page.locator('.chat-tab').getByText('Контекст · 1').waitFor()
   await button('Объединить панели').click()
   await toBoard()
-  await button('Показать всю доску').click()
+  await fitCanvas(page)
   await page.waitForTimeout(330)
   await card(b).locator('.media-node-heading').click({button:'right'})
   await page.getByRole('menuitem',{name:'Переименовать'}).click()
@@ -317,7 +322,7 @@ try {
   }
   const viewport = page.locator('.board-flow .react-flow__viewport')
   await page.reload()
-  await button('Показать всю доску').click()
+  await fitCanvas(page)
   await page.waitForTimeout(330)
   const camera = await viewport.evaluate(el => el.style.transform)
   const blankPoint = await page.locator('.board-flow .react-flow__pane').evaluate(pane => {

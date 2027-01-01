@@ -7,6 +7,7 @@ import { join, posix, resolve } from 'node:path'
 import { createBoard } from '../server/board.js'
 import { parseCanvasImport } from '../server/canvas-items.js'
 import { collectMarkdownLinks } from '../server/markdown-links.js'
+import { fitCanvas, readZoom } from './browser-viewport.mjs'
 
 const { chromium, webkit } = createRequire(import.meta.url)('playwright-core')
 const dist = resolve(process.argv[2] ?? 'dist')
@@ -256,9 +257,10 @@ try {
   const inner = board.create({ kind: 'frame', title: 'Задачи', parentId: outer.id, x: 55, y: 70, width: 760, height: 510 })
   await page.reload()
   const frame = page.locator('.react-flow__node[data-id="' + inner.id + '"]')
-  await page.getByRole('button', { name: 'Показать всю доску' }).click()
+  await frame.waitFor()
+  await fitCanvas(page)
   await page.waitForTimeout(300)
-  await page.waitForFunction(() => parseInt(document.querySelector('.zoom-controls span')?.textContent) < 100)
+  assert.ok(await readZoom(page) < 1)
   const box = await frame.boundingBox()
   await place(Math.round(box.x + box.width / 4), Math.round(box.y + box.height / 3), 'Планы/Задачи/Сводка.md', { name: 'Сводка' })
   assert.equal(created[2].parentId, inner.id)
@@ -348,6 +350,8 @@ try {
   await targetCard.getByRole('button', { name: 'Редактировать Markdown на канвасе' }).click()
   const targetEditor = targetCard.locator('.canvas-markdown-editor').getByLabel('Текст Markdown')
   await targetEditor.waitFor()
+  assert.deepEqual(await targetEditor.locator('mark').allTextContents(), ['Текст в исходном файле.', 'Высокая'])
+  assert.equal(await targetEditor.locator('.cm-live-inline-code').textContent(), '<mark>пример</mark>')
   await renameFile(target, 'Файл после переименования', 'Файл после переименования.md')
   await targetEditor.waitFor()
   await targetCard.getByRole('button', { name: 'Свернуть редактор' }).click()

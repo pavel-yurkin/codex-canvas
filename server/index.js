@@ -40,7 +40,6 @@ const codex = createCodexBridge()
 const presentations = createPresentationRenderer()
 const hydratingChats = new WeakMap()
 const catalogWrites = new WeakMap()
-const activeChatTurns = new WeakMap()
 const codexHome = resolve(process.env.CODEX_HOME ?? resolve(homedir(), '.codex'))
 const generatedCache = createGeneratedImageCache(codex)
 const openFinder = promisify(execFile)
@@ -205,7 +204,7 @@ function chatUploads(text, images) {
 
 async function sendChat(req, res, id, workspace) {
   const { board, running, id: workspaceId } = workspace
-  const { text = '', images = [], model, effort, serviceTier, approvalPolicy = 'never', mode = 'default' } = await readJson(
+  const { text = '', images = [], model, effort, serviceTier, approvalPolicy, mode = 'default' } = await readJson(
     req, maxBodySize + imageRequestAllowance,
   )
   const uploads = chatUploads(text, images)
@@ -213,7 +212,7 @@ async function sendChat(req, res, id, workspace) {
   if (serviceTier !== undefined && !['default', 'fast', 'ultrafast'].includes(serviceTier)) {
     throw new HttpError(400, 'Некорректный режим ускорения Codex.')
   }
-  if (!['never', 'on-request'].includes(approvalPolicy)) {
+  if (approvalPolicy !== undefined && !['never', 'on-request'].includes(approvalPolicy)) {
     throw new HttpError(400, 'Некорректный режим подтверждений Codex.')
   }
   if (!['default', 'plan'].includes(mode)) {
@@ -226,13 +225,7 @@ async function sendChat(req, res, id, workspace) {
       res.write(`${JSON.stringify(event)}\n`)
     }
   }
-  let turns = activeChatTurns.get(board)
-  if (!turns) {
-    turns = new Map()
-    activeChatTurns.set(board, turns)
-  }
-  const turn = { publish, turnId: null, inputIndex: 0 }
-  turns.set(id, turn)
+  const turn = { publish, turnId: null, inputIndex: 0, sources: null }
   function closeSteering() {
     if (!turn.turnId) return
     turn.turnId = null
@@ -249,7 +242,7 @@ async function sendChat(req, res, id, workspace) {
   let accepted = false
   let submitted
   let threadId = chat.threadId
-  running.add(id)
+  running.set(id, turn)
   try {
     let turnModel = model
     let serviceTierForTurn = serviceTier
@@ -268,7 +261,7 @@ async function sendChat(req, res, id, workspace) {
     const folder = board.getChatFolder(id)
     const getContext = previous => collectLinkedContext(board, id, folder, uploads, async node => {
       return codex.readThreadMessages(await readBoardThread(workspace, node))
-    }, previous)
+    }, previous, sources => { turn.sources = sources })
     if (uploads.length) {
       attachments = await saveImageUploads(uploads, board.getChatImageFolder(id), board.getChatTranscriptFolder(id))
     }
@@ -339,7 +332,6 @@ async function sendChat(req, res, id, workspace) {
   } finally {
     if (!accepted) await removeImageUploads(attachments)
     if (threadId) generatedCache.delete(workspaceId, threadId)
-    turns.delete(id)
     running.delete(id)
     if (res.headersSent && !res.destroyed) {
       res.end()
@@ -355,9 +347,9 @@ async function steerChat(req, res, id, workspace) {
   }
   const uploads = chatUploads(text, images)
   const chat = getChat(board, id)
-  const turn = activeChatTurns.get(board)?.get(id)
+  const turn = running.get(id)
   const ended = () => new HttpError(409, 'Этот ответ Codex больше не принимает уточнения.')
-  if (chat.archived || !running.has(id) || !turn || turn.turnId !== turnId || turn.threadId !== chat.threadId) throw ended()
+  if (chat.archived || !turn || turn.turnId !== turnId || turn.threadId !== chat.threadId) throw ended()
   if (turn.pending) throw new HttpError(409, 'Дождись отправки предыдущего уточнения.')
 
   async function submit() {
@@ -460,7 +452,7 @@ async function forkChat(req, res, id, workspace) {
   const original = getChat(board, id)
   if (original.archived) throw new HttpError(409, 'Сначала верни чат в работу.')
   requireIdleChat(running, id)
-  running.add(id)
+  running.set(id, null)
   try {
     const result = await withThreadCatalog(board, async () => {
       const source = await hydrateProjectChat(workspace, id)
@@ -490,7 +482,7 @@ async function convertChat(req, res, id, workspace) {
   await readJson(req)
   getChat(board, id)
   requireIdleChat(running, id)
-  running.add(id)
+  running.set(id, null)
   try {
     const chat = await hydrateProjectChat(workspace, id)
     if (chat.messages.length === 0) {
@@ -527,7 +519,7 @@ async function exportChat(req, res, id, workspace) {
   await readJson(req)
   getChat(board, id)
   requireIdleChat(running, id)
-  running.add(id)
+  running.set(id, null)
   try {
     await hydrateProjectChat(workspace, id, { refresh: true })
     if (!res.destroyed) sendJson(res, 201, board.saveChatTranscript(id))
@@ -580,7 +572,7 @@ async function openCodexThread({ id, threadId }, running) {
   if (!windows) return open()
 
   requireIdleChat(running, id)
-  running.add(id)
+  running.set(id, null)
   try {
     return await codex.handoffThread(threadId, open)
   } finally {

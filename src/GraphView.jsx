@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Background, NodeToolbar, ReactFlow, useReactFlow, useStore, useStoreApi, ViewportPortal } from '@xyflow/react';
 import { Folder, FolderTree, RotateCcw } from 'lucide-react';
 import { canvasTint } from './canvas-colors.js';
@@ -30,7 +30,7 @@ const panButtons = [0, 1, 2];
 const zoomKeys = ['Meta', 'Control'];
 const ariaLabels = { 'node.a11yDescription.default': 'Пробел подсвечивает связи. Enter открывает карточку на канвасе.' };
 
-export const GRAPH_FIT_OPTIONS = {
+const GRAPH_FIT_OPTIONS = {
   padding: { top: '62px', right: '22px', bottom: '138px', left: '22px' },
   maxZoom: 1.15,
 };
@@ -170,8 +170,11 @@ function customPosition(layout, id, parentId, fallback) {
     : fallback;
 }
 
-export default memo(function GraphView({ boardKey, nodes, edges, loading, onOpen }) {
+export default memo(function GraphView({ ref, boardKey, nodes, edges, loading, onOpen }) {
   const { fitView, setViewport } = useReactFlow();
+  useImperativeHandle(ref, () => ({
+    fit: () => fitView({ ...GRAPH_FIT_OPTIONS, duration: 260 }),
+  }), [fitView]);
   const graphStore = useStoreApi();
   const storageKey = 'codex-canvas-graph-layout:' + boardKey;
   const [arrangement, setArrangement] = useState(() => readArrangement(storageKey));

@@ -35,15 +35,31 @@ test('A steer appends to the active Codex turn and stays ordered across completi
 import assert from 'node:assert/strict'
 import { createInterface } from 'node:readline'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 const file = process.env.TEST_NATIVE_HISTORY
 let thread = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null
 const send = value => console.log(JSON.stringify(value))
 const persist = () => writeFileSync(file, JSON.stringify(thread))
 const user = (input, index) => ({ type: 'userMessage', id: 'user-' + index, content: input })
+const wanted = () => ({ network: { enabled: true }, fileSystem: { write: [join(thread.cwd, 'Cache')] } })
+const reviewed = new Set()
 for await (const line of createInterface({ input: process.stdin })) {
-  const { id, method, params } = JSON.parse(line)
+  const { id, method, params, result: reply } = JSON.parse(line)
   if (id === undefined) continue
+  if (!method) {
+    if (id === 'permissions-accepted') {
+      assert.deepEqual(reply, { permissions: wanted(), scope: 'turn' })
+      reviewed.add(id)
+    } else if (id === 'unsupported-permissions') {
+      assert.deepEqual(reply, { permissions: {}, scope: 'turn' })
+      reviewed.add(id)
+    } else if (id === 'command-with-permissions') {
+      assert.deepEqual(reply, { decision: 'accept' })
+      reviewed.add(id)
+    }
+    continue
+  }
   let result = {}
   if (method === 'thread/start') {
     assert.equal(thread, null, 'Steering must never start another thread')
@@ -72,6 +88,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     const index = turn.items.length
     turn.items.push(user(params.input, index))
     if (prompt === 'final steer') {
+      assert.deepEqual([...reviewed].sort(), ['command-with-permissions', 'permissions-accepted', 'unsupported-permissions'])
       turn.items.push({ type: 'agentMessage', id: 'answer', phase: 'final_answer', text: 'Finished.' })
       turn.status = 'completed'
       persist()
@@ -84,6 +101,20 @@ for await (const line of createInterface({ input: process.stdin })) {
     result = { turnId: turn.id }
   }
   send({ id, result })
+  if (method === 'turn/start') {
+    const request = { method: 'item/permissions/requestApproval', params: {
+      threadId: thread.id, turnId: result.turn.id, itemId: 'cache-access', cwd: thread.cwd,
+    } }
+    send({ ...request, id: 'permissions-accepted', params: { ...request.params, permissions: wanted() } })
+    send({ ...request, id: 'unsupported-permissions', params: { ...request.params,
+      permissions: { fileSystem: { write: ['relative-cache'] } },
+    } })
+    send({ ...request, id: 'command-with-permissions', method: 'item/commandExecution/requestApproval', params: {
+      ...request.params, command: 'mock editor command', additionalPermissions: {
+        fileSystem: { entries: [{ path: { type: 'path', path: join(thread.cwd, 'Assets') }, access: 'read' }] },
+      },
+    } })
+  }
 }
 `, { mode: 0o700 })
 
@@ -136,6 +167,26 @@ for await (const line of createInterface({ input: process.stdin })) {
   assert.equal(turnId, 'actual-turn')
   const initialNode = events.find(event => event.type === 'node').node
   assert.deepEqual(initialNode.messages.map(item => item.text), ['original'])
+
+  const { approval } = await waitFor(event => event.type === 'approval' && !event.approval.resolved)
+  assert.equal(approval.kind, 'permissions')
+  assert.equal(approval.permissionNetwork, true)
+  assert.deepEqual(approval.permissionPaths, [{ path: join(project, 'Cache'), access: 'write' }])
+  assert.deepEqual(await json(path + '/approval', 'POST', { id: approval.id, decision: 'accept' }), { resolved: true })
+  await json(path + '/approval', 'POST', { id: approval.id, decision: 'accept' }, 409)
+  const commandApproval = (await waitFor(event => event.type === 'approval' && event.approval.kind === 'command')).approval
+  assert.deepEqual(commandApproval.permissionPaths, [{ path: join(project, 'Assets'), access: 'read' }])
+  assert.deepEqual(await json(path + '/approval', 'POST', { id: commandApproval.id, decision: 'accept' }), { resolved: true })
+
+  async function checkSourceRemovalBlocked() {
+    const error = await json(scope + '/nodes/' + note.id + '/file', 'DELETE', { path: note.path }, 409)
+    assert.match(error.message, /активного запроса Codex/u)
+  }
+  await checkSourceRemovalBlocked()
+  const { edges } = await json(scope + '/edges', 'PUT', { edges: [] })
+  assert.deepEqual(edges, [])
+  await checkSourceRemovalBlocked()
+
   const attachmentDirectory = join(project, dirname(initialNode.messages[0].images[0].path))
   const steer = (text, images, id = turnId, status = 200) => json(path + '/steer', 'POST', { turnId: id, text, images }, status)
 

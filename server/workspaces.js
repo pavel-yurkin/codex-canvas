@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { linkedSources } from '../src/chat-sources.js'
 import { createBoard, stateFileName } from './board.js'
 import { isProjectSegment, workspaceIdPattern as workspaceId } from './canvas-items.js'
 import { analyticsDetail, populateAnalyticsExample } from './analytics-example.js'
-import { portablePath } from './folder-layout.js'
+import { pathKey, portablePath } from './folder-layout.js'
 
 const markerName = '.codex-canvas-workspace.json'
 const projectMarker = 'project.json'
@@ -17,6 +18,32 @@ function problem(status, message) {
 function within(parent, child) {
   const path = relative(parent, child)
   return !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`)
+}
+
+function usesFile({ board, running }, destination) {
+  if (![...running.values()].some(Boolean)) return false
+  const snapshot = board.get({ includeMessages: false })
+  const byId = new Map(snapshot.nodes.map(node => [node.id, node]))
+  const file = destination.normalize('NFC')
+  function matches(node) {
+    if (!node || node.kind === 'frame' || node.kind === 'folder') return false
+    const sourcePath = node.kind === 'chat' ? node.artifactPath : node.path
+    return typeof sourcePath === 'string' && relative(file, pathKey(snapshot.root, sourcePath)) === ''
+  }
+  for (const [id, turn] of running) {
+    if (!turn) continue
+    // Until collection starts the turn will use the current links. Afterwards
+    // keep the selected cards and paths even if an arrow or a name changes.
+    const sources = turn.sources ?? linkedSources(snapshot, id).nodes
+    if (sources.some(node => matches(node) || matches(byId.get(node.id)))) return true
+  }
+  return false
+}
+
+function requireIdleFolders(folders) {
+  if (folders.some(folder => folder.running.size)) {
+    throw problem(409, 'Дождись завершения запросов Codex в затронутых папках.')
+  }
 }
 
 // Other layouts can be opened or migrated between confirming a path and moving it.
@@ -116,7 +143,7 @@ function readWorkspace(path) {
   if (!stored.isFile() || stored.size > 4096) return null
   const { id, version, parentWorkspaceId } = JSON.parse(readFileSync(marker, 'utf8')) ?? {}
   if (version !== 1 || typeof id !== 'string' || !workspaceId.test(id)) return null
-  return { id, root: path, info, running: new Set(), parentWorkspaceId }
+  return { id, root: path, info, running: new Map(), parentWorkspaceId }
 }
 
 function readLayout(path) {
@@ -171,7 +198,7 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
   const boards = new Map()
   // Keep old links and parent IDs resolvable without initializing a board
   // or reading its contents when the launcher only needs the folder list.
-  const legacy = { id: 'default', root, running: new Set() }
+  const legacy = { id: 'default', root, running: new Map() }
   try {
     legacy.info = lstatSync(root, { throwIfNoEntry: false })
     if (legacy.info?.isDirectory() && lstatSync(join(root, stateFileName), { throwIfNoEntry: false })?.isFile()) {
@@ -258,7 +285,7 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
         if (saved.root === root || [...boards.values()].some(folder => folder.root === saved.root)) continue
         boards.set(entry.name, {
           id: entry.name, root: saved.root, info: current,
-          registration: metadata, registrationInfo: metadataInfo, registrationVersion: saved.version, running: new Set(),
+          registration: metadata, registrationInfo: metadataInfo, registrationVersion: saved.version, running: new Map(),
         })
       } catch (error) {
         if (error.code !== 'ENOENT') console.warn('Не удалось открыть сохранённую папку:', error.message)
@@ -371,7 +398,7 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
     const registration = join(projectStorage(true), id)
     mkdirSync(registration, { mode: 0o700 })
     const workspace = { id, root: path, info: directory, registration,
-      registrationInfo: identity(registration), registrationVersion: 2, running: new Set() }
+      registrationInfo: identity(registration), registrationVersion: 2, running: new Map() }
     try {
       writeFileSync(join(registration, projectMarker), registrationContents(workspace), { flag: 'wx', mode: 0o600 })
       workspace.board = createBoard(path, { createDirectory: false, workspaceId: id })
@@ -433,7 +460,7 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
         const board = createBoard(root, { createDirectory: false, workspaceId: id })
         if (board.get().nodes.length) throw problem(409, 'Папка уже содержит карточки.')
         newBoard = board
-        const workspace = { id, root, info: identity(root), board, running: new Set(), parentWorkspaceId }
+        const workspace = { id, root, info: identity(root), board, running: new Map(), parentWorkspaceId }
         writeFileSync(marker, JSON.stringify({ version: 1, id, title, parentWorkspaceId }) + '\n', { flag: 'wx', mode: 0o600 })
         registered = true
         boards.set(id, workspace)
@@ -495,6 +522,7 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
       if (parent !== workspace) parents.push(parent)
     }
     const checked = sources.map(checkedFile)
+    requireIdleFolders(parents)
     changeLayouts(parents, parent => parent.board.forgetChatFiles(files, parent === workspace ? nodeId : null),
       () => moveChatFiles(base, checked, moveToTrash))
     if (attachments) {
@@ -513,9 +541,13 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
       if (within(destination, folder.root)) removed.push(folder)
       else if (within(folder.root, destination)) ancestors.push(folder)
     }
-    if (isFile && removed.length) throw problem(409, 'Файл заменил рабочую папку. Обнови канвас.')
-    if (removed.some(folder => folder.running.size)) {
-      throw problem(409, 'Дождись завершения запросов Codex в затронутых папках.')
+    if (isFile) {
+      if (removed.length) throw problem(409, 'Файл заменил рабочую папку. Обнови канвас.')
+      if (ancestors.some(folder => usesFile(folder, destination))) {
+        throw problem(409, 'Файл входит в контекст активного запроса Codex. Дождись его завершения.')
+      }
+    } else {
+      requireIdleFolders([...removed, ...ancestors])
     }
     changeLayouts(ancestors, parent => isFile ? parent.board.forgetFile(destination) : parent.board.forgetFolder(destination),
       () => moveToTrash(destination))
@@ -523,9 +555,6 @@ export function createWorkspaceRegistry(vaultDirectory, workspaceDirectory) {
   }
 
   function changeLayouts(ancestors, change, move) {
-    if (ancestors.some(folder => folder.running.size)) {
-      throw problem(409, 'Дождись завершения запросов Codex в затронутых папках.')
-    }
     const parents = ancestors.map(folder => open(folder.id))
     const restore = []
     try {

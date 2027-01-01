@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { Background, ConnectionMode, MarkerType, MiniMap, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStore, useStoreApi } from '@xyflow/react';
+import { Background, ConnectionMode, MarkerType, MiniMap, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useStoreApi } from '@xyflow/react';
 import { ArrowDownToLine, ArrowUpRight, Check, File as FileIcon, FileText, Folder, FolderOpen, Globe,
-  Hand, Image, LayoutDashboard, Link2, Map as MapIcon, Maximize, MessageSquare, Minus, Mouse, MousePointer2, Network, PanelLeft, Pencil, Pin, Plus, StickyNote, Table2, Touchpad, X } from 'lucide-react';
+  Hand, Image, LayoutDashboard, Link2, MessageSquare, MousePointer2, Network, PanelLeft, Pencil, Pin, Plus, StickyNote, Table2, X } from 'lucide-react';
 import { api, absolutePosition, byDepth, canRenameMarkdownFile, canvasFileKind, dimensions, frameAt, frameTargets,
   importCanvasFile, nextMarkdownName, placeAtRoot, placeInFrame, steerChat, streamChat } from './board.js';
 import { boardConnection, changedSources, chatReference, handleSide, linkedFile } from './connections.js';
@@ -25,8 +25,9 @@ import { canDeleteCard, canHideCard, isRemovalKey, planCardRemoval, removalPaths
 import { fileManager, isWindows, recycleBin } from './platform.js';
 import { SelectionColors } from './CanvasColorPalette.jsx';
 import { canvasStroke, canvasTint } from './canvas-colors.js';
+import { canMoveCanvasCard } from './canvas-placement.js';
 import Inspector from './Inspector.jsx';
-import GraphView, { GRAPH_FIT_OPTIONS } from './GraphView.jsx';
+import GraphView from './GraphView.jsx';
 import MarkdownEditor from './MarkdownEditor.jsx';
 import Brand from './Brand.jsx';
 import WorkspaceSwitcher from './WorkspaceSwitcher.jsx';
@@ -79,7 +80,11 @@ const toolHints = {
 };
 
 const placementModes = new Set(['frame', 'chat', 'sticky', 'workspace', 'markdown']);
-const mediaKinds = new Set(['sticky', 'markdown', 'image', 'folder', 'file', 'workspace', 'link']);
+const mediaKinds = new Set(['sticky', 'markdown', 'folder', 'file', 'workspace', 'link']);
+const cardDragHandles = {
+  frame: '.frame-heading, .canvas-title-badge',
+  image: '.media-node-heading, .media-node-picture, .canvas-title-badge',
+};
 const icons = { frame: Folder, folder: Folder, file: FileIcon, chat: MessageSquare, sticky: StickyNote, markdown: FileText, image: Image, link: Globe };
 const workspaceSuffix = workspaceId === 'default' ? '' : ':' + workspaceId;
 const draftStorageKey = 'codex-canvas-chat-drafts' + workspaceSuffix;
@@ -196,30 +201,6 @@ function useStableActions(actions) {
   return handlers;
 }
 
-function ZoomControls({ graph, drawingRef, canvasFoot, navigation, changeNavigation, minimap, toggleMinimap }) {
-  const { zoomIn, zoomOut, fitView } = useReactFlow();
-  const percent = useStore(state => Math.round(state.transform[2] * 100));
-  const fitLabel = graph ? 'Показать весь граф' : 'Показать всю доску';
-  return (
-    <div className="zoom-controls" aria-label="Масштаб">
-      <button type="button" className="icon-btn" title="Уменьшить" aria-label="Уменьшить" onClick={() => zoomOut({ duration: 180 })}><Minus size={16} /></button>
-      <span>{percent}%</span>
-      <button type="button" className="icon-btn" title="Увеличить" aria-label="Увеличить" onClick={() => zoomIn({ duration: 180 })}><Plus size={16} /></button>
-      <i />
-      {!graph && <>
-        <button type="button" className="icon-btn" title={navigation === 'trackpad' ? 'Трекпад: прокрутка перемещает доску. Переключить на мышь' : 'Мышь: колесо меняет масштаб. Переключить на трекпад'}
-          aria-label={navigation === 'trackpad' ? 'Режим трекпада. Переключить на мышь' : 'Режим мыши. Переключить на трекпад'}
-          onClick={() => changeNavigation(navigation === 'trackpad' ? 'mouse' : 'trackpad')}>
-          {navigation === 'trackpad' ? <Touchpad size={16} /> : <Mouse size={16} />}
-        </button>
-        <button type="button" className="icon-btn" title="Мини-карта (M)" aria-label="Мини-карта" aria-pressed={minimap} onClick={toggleMinimap}><MapIcon size={16} /></button>
-      </>}
-      <button type="button" className="icon-btn" title={fitLabel} aria-label={fitLabel}
-        onClick={() => (!graph && drawingRef.current?.fit()) || fitView({ ...(graph ? GRAPH_FIT_OPTIONS : boardFitOptions(canvasFoot.current)), duration: 260 })}><Maximize size={15} /></button>
-    </div>
-  );
-}
-
 function NameDialog({ dialog, pending, submit, close }) {
   const inputRef = useRef(null);
   const cancelRef = useRef(null);
@@ -320,7 +301,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace, writerS
   const edgePoint = useRef(null);
   const [mode, setMode] = useState(previous.toolId);
   const [spaceHeld, setSpaceHeld] = useState(false);
-  const [navigation, setNavigation] = useState(readNavigationMode);
+  const [navigation] = useState(readNavigationMode);
   const [minimap, setMinimap] = useState(previous.minimap);
   const panning = mode === 'hand' || spaceHeld;
   const [workspace, dispatchWorkspace] = useReducer(updateWorkspace, savedWorkspace?.tabs, tabs => {
@@ -548,6 +529,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace, writerS
   const canvas = useRef(null);
   const canvasFoot = useRef(null);
   const drawingRef = useRef(null);
+  const graphRef = useRef(null);
   const reconnecting = useRef(null);
   const persistedEdges = useRef(initialBoard.edges);
   const canvasPointer = useRef(null);
@@ -1082,6 +1064,14 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace, writerS
         setMinimap(value => !value);
         return;
       }
+      if (event.code === 'Digit0' && !event.shiftKey && !event.repeat) {
+        event.preventDefault();
+        if (showGraph) graphRef.current?.fit();
+        else if (!drawingRef.current?.fit()) {
+          flow.fitView({ ...boardFitOptions(canvasFoot.current), duration: 260 });
+        }
+        return;
+      }
       const tool = tools.find(item => item.key?.toLowerCase() === key);
       if (tool && !seeding && !event.repeat && !event.shiftKey) {
         event.preventDefault();
@@ -1115,11 +1105,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace, writerS
       window.removeEventListener('blur', releaseSpace);
     };
   }, [dialog, savingDialog, edgeId, selectedIds, seeding, mode, detailsOpen, navigatorOpen, showGraph, canvasFocused,
-    presentationId, canvasMarkdown, canvasSpreadsheet, selected, workspaceTitle]);
-
-  useEffect(() => {
-    try { localStorage.setItem('codex-canvas-navigation', navigation); } catch { /* The preference remains in memory. */ }
-  }, [navigation]);
+    presentationId, canvasMarkdown, canvasSpreadsheet, selected, workspaceTitle, flow.fitView]);
 
   function changeMode(next, slot = null) {
     setMode(next);
@@ -1816,11 +1802,18 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace, writerS
     }
   }
 
-  function applyTrashBoard(updated, affects, deletedChats = []) {
+  function applyTrashBoard(updated, affects, deletedChats = [], beforeRemoval) {
     folderRevision.current++;
     persistedEdges.current = updated.edges;
     const present = new Set(updated.nodes.map(item => item.id));
-    setBoard(updated);
+    setBoard(current => {
+      if (!beforeRemoval) return updated;
+      // The chat stream may have delivered a newer node while DELETE was in flight.
+      const changedChats = new Map(current.nodes
+        .filter(node => node.kind === 'chat' && beforeRemoval.get(node.id) !== node)
+        .map(node => [node.id, node]));
+      return { ...updated, nodes: updated.nodes.map(node => changedChats.get(node.id) ?? node) };
+    });
     setSelectedIds(current => current.filter(id => present.has(id)));
     setEdgeId(current => updated.edges.some(edge => edge.id === current) ? current : null);
     setLinkStart(current => present.has(current) ? current : null);
@@ -1917,7 +1910,8 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace, writerS
         } finally {
           if (updated) {
             const moved = new Set(removed.flatMap(removalPaths).map(path => path.normalize('NFC')));
-            applyTrashBoard(updated, path => moved.has(path?.normalize('NFC')), removed.filter(item => item.kind === 'chat'));
+            applyTrashBoard(updated, path => moved.has(path?.normalize('NFC')),
+              removed.filter(item => item.kind === 'chat'), current);
           }
         }
         if (items.every(item => item.kind === 'link')) notify(items.length === 1 ? 'Ссылка удалена' : 'Ссылки удалены');
@@ -2202,16 +2196,14 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace, writerS
 
   function dropTarget(item) {
     const node = boardRef.current.nodes.find(entry => entry.id === item.id);
-    if (!node) return {};
+    if (!canMoveCanvasCard(node)) return {};
     const parent = item.parentId && flow.getInternalNode(item.parentId)?.internals.positionAbsolute;
     const origin = { x: (parent?.x ?? 0) + item.position.x, y: (parent?.y ?? 0) + item.position.y };
     const point = { x: origin.x + node.width / 2, y: origin.y + Math.min(node.height / 2, 45) };
-    return { origin, frame: node.imported || node.kind === 'workspace' ? null : frameAt(point, targetsRef.current, item.id) };
+    return { origin, frame: frameAt(point, targetsRef.current, item.id) };
   }
 
   function moveSelection(items) {
-    dragItem.current = null;
-    highlightFrame(null);
     for (const item of items) {
       drawLayout(item.id, { position: item.position, dragging: false });
       saveLayout(item.id, { x: item.position.x, y: item.position.y });
@@ -2219,19 +2211,20 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace, writerS
   }
 
   function dragStop(_, item, items = []) {
-    if (items.length > 1 || selectedIds.length > 1) {
-      moveSelection(items);
-      return;
-    }
     dragItem.current = null;
     highlightFrame(null);
+    const movedItems = (items.length ? items : [item]).filter(node => node && layoutDrafts.current.get(node.id)?.dragging);
+    if (!movedItems.length) return;
+    if (items.length > 1 || selectedIds.length > 1) {
+      moveSelection(movedItems);
+      return;
+    }
     if (!item) return;
-    if (boardRef.current.nodes.find(node => node.id === item.id)?.imported) {
+    const { origin, frame } = dropTarget(item);
+    if (!origin) {
       moveSelection([item]);
       return;
     }
-    const { origin, frame } = dropTarget(item);
-    if (!origin) return;
     const parentId = frame?.id ?? null;
     const frameOrigin = frame && flow.getInternalNode(frame.id)?.internals.positionAbsolute;
     const x = origin.x - (frameOrigin?.x ?? 0);
@@ -2752,8 +2745,8 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace, writerS
       selected: selection.has(node.id),
       deletable: false,
       draggable: mode === 'select' && !panning,
-      dragHandle: node.kind === 'frame' ? '.frame-heading, .canvas-title-badge' : mediaKinds.has(node.kind)
-        ? '.media-node-heading, .canvas-title-badge' : expanded ? '.chat-card-heading, .canvas-title-badge' : undefined,
+      dragHandle: cardDragHandles[node.kind] ?? (mediaKinds.has(node.kind)
+        ? '.media-node-heading, .canvas-title-badge' : expanded ? '.chat-card-heading, .canvas-title-badge' : undefined),
       zIndex: node.kind === 'frame' ? Math.min(node.depth, 9) : expanded ? 26 : 20,
       className: tint ? 'canvas-colored' : undefined,
       style: { width, height, '--node-tint': tint },
@@ -2847,14 +2840,14 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace, writerS
       </nav>
       <ChatShortcuts slots={chatSlots} nodes={nodesById} onLaunch={onChatShortcut} active={placementSlot}
         busy={launchingSlot} disabled={seeding} />
-      <div className="canvas-controls">
-        {edgeId && <button className="button outline" type="button" onClick={() => {
-          saveEdges(board.edges.filter(edge => edge.id !== edgeId));
-          setEdgeId(null);
-        }}>Удалить связь</button>}
-        <ZoomControls drawingRef={drawingRef} graph={showGraph} canvasFoot={canvasFoot} navigation={navigation} changeNavigation={setNavigation}
-          minimap={minimap} toggleMinimap={() => setMinimap(value => !value)} />
-      </div>
+      {edgeId && (
+        <div className="canvas-controls">
+          <button className="button outline" type="button" onClick={() => {
+            saveEdges(board.edges.filter(edge => edge.id !== edgeId));
+            setEdgeId(null);
+          }}>Удалить связь</button>
+        </div>
+      )}
     </div>
   );
 
@@ -2905,6 +2898,7 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace, writerS
             connectionMode={ConnectionMode.Loose} connectionRadius={26} connectOnClick={false}
             connectionLineStyle={{ stroke: 'var(--accent)', strokeWidth: 2, strokeDasharray: '6 4' }}
             minZoom={0.05} maxZoom={2.25} panOnDrag={panning ? true : [1, 2]}
+            nodeDragThreshold={0}
             selectionOnDrag={mode === 'select' && !panning} selectionMode={SelectionMode.Full}
             selectionKeyCode={null} multiSelectionKeyCode="Shift" panActivationKeyCode={null}
             elementsSelectable={mode === 'select' && !panning} nodesConnectable={!panning && (mode === 'select' || mode === 'link')}
@@ -2962,13 +2956,13 @@ function WorkspaceApp({ initialBoard, initialWorkspaces, savedWorkspace, writerS
             <kbd>Esc</kbd>
           </div>
         )}
-        {showGraph ? (
+        {showGraph && (
           <ReactFlowProvider>
-            <GraphView boardKey={board.root} nodes={noteGraph.nodes} edges={noteGraph.edges}
+            <GraphView ref={graphRef} boardKey={board.root} nodes={noteGraph.nodes} edges={noteGraph.edges}
               loading={linkedNotes.status === 'loading'} onOpen={inspectorActions.openFromGraph} />
-            {canvasFooter}
           </ReactFlowProvider>
-        ) : canvasFooter}
+        )}
+        {canvasFooter}
       </section>
 
     </main>

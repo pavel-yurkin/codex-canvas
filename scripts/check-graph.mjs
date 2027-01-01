@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { readZoom, wheelZoom } from './browser-viewport.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright-core')
 const dist = resolve(process.argv[2] ?? 'dist')
@@ -138,6 +139,16 @@ try {
   await reset.click()
   const restored = await checkEndpoint()
   assert.ok(Math.hypot(restored.x - start.x, restored.y - start.y) < 1)
+  assert.equal(await page.locator('.zoom-controls').count(), 0)
+  const graphFlow = '#relationship-flow'
+  const fittedZoom = await readZoom(page, graphFlow)
+  await wheelZoom(page, 180, graphFlow)
+  assert.ok(await readZoom(page, graphFlow) < fittedZoom)
+  await page.keyboard.press('0')
+  await page.waitForFunction(zoom => {
+    const viewport = document.querySelector('#relationship-flow .react-flow__viewport')
+    return Math.abs(new DOMMatrixReadOnly(getComputedStyle(viewport).transform).a - zoom) < 0.001
+  }, fittedZoom)
   await node.press('Enter')
   await page.locator('.md-editor .cm-content').getByText('План 0', { exact: true }).waitFor()
   assert.deepEqual(errors, [])

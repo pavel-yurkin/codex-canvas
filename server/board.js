@@ -14,6 +14,7 @@ import {
 } from 'node:fs';
 import path, { posix } from 'node:path';
 import { isCanvasColor } from '../src/canvas-colors.js';
+import { canMoveCanvasCard } from '../src/canvas-placement.js';
 import { presentationSize } from '../src/presentations.js';
 import { spreadsheetContent } from './spreadsheets.js';
 import { webLink, webLinkSize } from '../src/web-links.js';
@@ -893,7 +894,7 @@ export function createBoard(directory, { initialState, createDirectory = true, c
       if (target) {
         const source = statIfExists(move.source);
         const sameFile = source && source.dev === target.dev && source.ino === target.ino;
-        if (!sameFile || move.source.toLowerCase() !== move.destination.toLowerCase()) {
+        if (move.rejectExisting || !sameFile || move.source.toLowerCase() !== move.destination.toLowerCase()) {
           throw problem(409, 'Файл или папка с таким именем уже существуют.');
         }
       }
@@ -1002,6 +1003,7 @@ export function createBoard(directory, { initialState, createDirectory = true, c
       if (extension && title.toLowerCase().endsWith(extension)) title = readTitle(title.slice(0, -extension.length));
     }
     const parentId = patch.parentId === undefined ? node.parentId : patch.parentId;
+    const moved = parentId !== node.parentId;
     const updated = { ...node, title, parentId, ...readGeometry(patch, node) };
     if (node.kind === 'chat' && patch.title !== undefined) updated.autoTitle = false;
     if (patch.archived !== undefined) {
@@ -1032,15 +1034,15 @@ export function createBoard(directory, { initialState, createDirectory = true, c
       previousText = readFileSync(expectPath(node.path, false));
     }
     if (node.kind === 'link') {
-      if (parentId !== node.parentId) parentFolder(parentId, id);
+      if (moved) parentFolder(parentId, id);
       commit({ ...state, nodes: state.nodes.map(item => item.id === id ? updated : item) });
       return structuredClone(updated);
     }
-    if ((node.kind === 'workspace' || node.imported) && parentId !== node.parentId) {
+    if (moved && (!canMoveCanvasCard(node) || (node.imported && title !== node.title))) {
       throw problem(400, 'Эту карточку нельзя переместить в рамку.');
     }
     // Imported Markdown notes can be renamed in their original folder.
-    if (node.kind === 'workspace' || (node.imported && node.kind !== 'markdown')) {
+    if (node.kind === 'workspace' || (node.imported && node.kind !== 'markdown' && !moved)) {
       if (node.imported && title !== node.title && node.kind !== 'chat') throw problem(400, 'Переименуй исходный файл или папку в Finder.');
       const next = { ...state, nodes: state.nodes.map(item => item.id === id ? updated : item) };
       if (title !== node.title && node.kind === 'chat') changedMarkdown = commitLinked(next);
@@ -1052,8 +1054,7 @@ export function createBoard(directory, { initialState, createDirectory = true, c
     let textFile;
     try {
       const moves = [];
-      if (title !== node.title || parentId !== node.parentId) {
-        const moved = parentId !== node.parentId;
+      if (title !== node.title || moved) {
         const markdownFile = node.kind === 'markdown' ? getEditableMarkdownFile(id) : null;
         if (moved) delete updated.workingDirectory;
         const folder = !moved && node.kind === 'chat' ? chatFolder(node)
@@ -1063,13 +1064,18 @@ export function createBoard(directory, { initialState, createDirectory = true, c
         const noteFolder = storedInArchive ? getArchiveFolder(folder, created) : folder;
         if (node.path && (node.kind !== 'chat' || moved)) {
           const extension = posix.extname(node.path);
-          updated.path = markdownFile && patch.title !== undefined
-            ? posix.join(noteFolder, fileName(title, itemDefaults.get('markdown').title) + extension)
-            : availablePath(noteFolder, title, node.kind, node.path, '', extension);
+          if (moved && node.imported) {
+            updated.path = posix.join(noteFolder, posix.basename(node.path));
+          } else if (markdownFile && patch.title !== undefined) {
+            updated.path = posix.join(noteFolder, fileName(title, itemDefaults.get('markdown').title) + extension);
+          } else {
+            updated.path = availablePath(noteFolder, title, node.kind, node.path, '', extension);
+          }
           if (updated.path !== node.path) {
             moves.push({
               source: markdownFile?.absolutePath ?? expectPath(node.path, node.kind === 'frame'),
               destination: absolute(updated.path),
+              rejectExisting: moved && node.imported,
             });
           }
         }

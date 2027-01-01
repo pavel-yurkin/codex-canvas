@@ -10,10 +10,8 @@
   width: max-content;
   max-width: 192px;
   padding: 2px 6px;
-  border: 1px solid var(--line-active);
-  border-inline-start-color: var(--tint-ink, var(--accent));
+  border: 1px solid;
   border-radius: 5px;
-  background: var(--panel);
   color: var(--ink);
   box-shadow: var(--shadow-sm);
   font-size: var(--canvas-title-size, 13px);
@@ -35,4 +33,12 @@
 .board-flow[data-title-overview] .canvas-title-badge { display: block; }
 .board-flow[data-title-overview] .react-flow__node:has(.sticky-title-editor) .canvas-title-badge { display: none; }
 .mode-select:not(.canvas-panning) .board-flow[data-title-overview] .canvas-title-badge { pointer-events: auto; }
-.canvas-title-badge:hover { border-color: var(--accent); }
+
+.board-flow .canvas-title-badge {
+  background: var(--tint-fill, var(--card));
+  border-color: var(--tint-line, var(--line-strong));
+  border-inline-start-color: var(--tint-ink, var(--accent));
+}
+.board-flow .canvas-title-badge:hover:where(:not(.chat-card[data-writer-locked] + .canvas-title-badge)) {
+  border-color: var(--tint-ink, var(--accent));
+}

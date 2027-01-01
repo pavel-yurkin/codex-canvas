@@ -93,7 +93,7 @@ test('Chat deletion rejects stale confirmations, active runs, non-chats and syml
     assert.throws(() => remove({ ...expected, ...change }));
   }
   assert.throws(() => registry.trashChat('default', move, note.id, confirmed(note)));
-  running.add(chat.id);
+  running.set(chat.id, null);
   assert.throws(() => remove(expected), { status: 409 });
   running.clear();
   const file = join(root, chat.path);

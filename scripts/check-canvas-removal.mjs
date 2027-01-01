@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { chromium, webkit } from 'playwright-core'
 import { createWorkspaceRegistry } from '../server/workspaces.js'
 import { seedLegacyChat } from '../tests/fs-fixtures.js'
+import { fitCanvas } from './browser-viewport.mjs'
 
 const dist = resolve(process.argv[2] ?? 'dist')
 const browser = process.env.BROWSER === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'chrome' })
@@ -14,10 +15,11 @@ try {
   const registry = createWorkspaceRegistry(join(tmp, 'legacy'), join(tmp, 'boards'))
   const root = join(tmp, 'Проверка')
   const legacyMessages = [{ role: 'user', text: 'Поясни ЦПТ на примере.' }]
-  const chat = seedLegacyChat(root, { title: 'цпт', x: 390, y: 300, threadId: 'thread-cpt', path: 'цпт.md', messages: legacyMessages })
+  const chat = seedLegacyChat(root, { title: 'цпт', x: 390, y: 300, width: 340, height: 245,
+    threadId: 'thread-cpt', path: 'цпт.md', messages: legacyMessages })
   const transcript = readFileSync(join(root, chat.path), 'utf8')
   const { id } = registry.attach(root)
-  const { board } = registry.open(id)
+  const { board, running } = registry.open(id)
   const note = (title, x, y) => board.create({ kind: 'markdown', title, x, y, width: 300, height: 190, text: title })
   const one = note('Черновик', 0, 0)
   const two = note('Отчёт', 390, 0)
@@ -28,10 +30,14 @@ try {
   const removedChats = []
   const errors = []
   const scope = '/api/workspaces/' + id
+  const sendPath = '/chat/' + chat.id + '/send'
+  const reply = 'Ответ завершился во время удаления.'
+  const { promise: chatCanFinish, resolve: finishChat } = Promise.withResolvers()
+  const { promise: deleteCanRespond, resolve: respondToDelete } = Promise.withResolvers()
   const page = await browser.newPage({ viewport: { width: 1420, height: 920 }, serviceWorkers: 'block' })
   page.setDefaultTimeout(4500)
   page.on('pageerror', error => errors.push(error.message))
-  await page.route('**/*', route => {
+  await page.route('**/*', async route => {
     const request = route.request()
     const { pathname } = new URL(request.url())
     const method = request.method()
@@ -64,7 +70,12 @@ try {
           if (file === three && removed.length === 3) throw Error('Корзина недоступна')
           renameSync(source, join(tmp, file.id))
         }, file.id, path)
-        return send({ board: board.get() })
+        const snapshot = board.get()
+        if (file === one) {
+          finishChat()
+          await deleteCanRespond
+        }
+        return send({ board: snapshot })
       } catch (error) {
         return send({ message: error.message }, 409)
       }
@@ -72,6 +83,15 @@ try {
     if (api === '/nodes/visibility' && method === 'PATCH') {
       const { ids, hidden } = request.postDataJSON()
       return send(board.setNodeVisibility(ids, hidden))
+    }
+    if (method === 'POST' && api === sendPath) {
+      running.set(chat.id, { sources: [] })
+      const submitted = board.appendMessage(chat.id, { role: 'user', text: request.postDataJSON().text })
+      await chatCanFinish
+      const completed = board.appendMessage(chat.id, { role: 'assistant', text: reply })
+      running.delete(chat.id)
+      const events = [{ type: 'node', node: submitted }, { type: 'done', node: completed }]
+      return route.fulfill({ contentType: 'application/x-ndjson', body: events.map(event => JSON.stringify(event) + '\n').join('') })
     }
     if (method === 'POST' && api === '/chat/' + chat.id + '/history') return send(board.hydrateThread(chat.id, legacyMessages))
     if (method === 'GET') {
@@ -99,6 +119,7 @@ try {
   const card = item => page.locator('.board-flow .react-flow__node[data-id="' + item.id + '"]')
   const heading = item => card(item).locator('.media-node-heading')
   const chatHeading = card(chat).locator('.chat-card-heading strong')
+  const draft = page.locator('.chat-tab textarea')
   const menu = name => page.getByRole('menuitem', { name, exact: true })
   const tab = name => page.getByRole('tab', { name, exact: true })
   const tree = name => page.locator('.tree-row').getByRole('button', { name, exact: true })
@@ -137,10 +158,25 @@ try {
   assert.equal(readFileSync(join(root, one.path), 'utf8'), one.title)
   assert.equal(board.getNode(one.id).hidden, true)
   await page.getByRole('button', { name: 'Вернуть «Черновик» на канвас' }).click()
+
+  // The DELETE snapshot predates the final message, but arrives after it.
+  await chatHeading.click()
+  await card(chat).getByRole('button', { name: 'Открыть чат в отдельной вкладке' }).press('Enter')
+  await tab(chat.title).waitFor()
+  await draft.fill('Продолжай работу.')
+  await Promise.all([
+    page.waitForRequest(request => new URL(request.url()).pathname === scope + sendPath),
+    draft.press('Enter'),
+  ])
+  await tab('Проверка').click()
   await heading(one).click({ button: 'right' })
   await menu('Удалить файл…').click()
   await trash.click()
+  const latestReply = card(chat).getByText(reply, { exact: true })
+  await latestReply.waitFor()
+  respondToDelete()
   await card(one).waitFor({ state: 'detached' })
+  await latestReply.waitFor()
   assert.deepEqual(removed, [one.path])
 
   await heading(two).click()
@@ -177,7 +213,6 @@ try {
   assert.equal(readFileSync(join(root, chat.path), 'utf8'), transcript)
 
   await card(chat).getByRole('button', { name: 'Открыть чат в отдельной вкладке' }).press('Enter')
-  const draft = page.locator('.chat-tab textarea')
   await draft.fill('Ещё не отправлено')
   await tab('Проверка').click()
   await chatHeading.click()
@@ -271,7 +306,7 @@ try {
     }
   })
   await page.reload()
-  await page.getByRole('button', { name: 'Показать всю доску', exact: true }).click()
+  await fitCanvas(page)
   await card(pending).getByRole('button', { name: 'Открыть чат в отдельной вкладке' }).press('Enter')
   await draft.fill('Черновик во вложенной папке')
   await tab('Проверка').click()

@@ -192,7 +192,7 @@ function projectApproval(id, kind, params) {
   const networkHost = clipActivityText(params.networkApprovalContext?.host, 800)
   const networkProtocol = clipActivityText(params.networkApprovalContext?.protocol, 80)
   const allowsAccept = !Array.isArray(params.availableDecisions) || params.availableDecisions.includes('accept')
-  const extraPermissions = Boolean(params.additionalPermissions?.fileSystem || params.additionalPermissions?.network?.enabled)
+  const extraPermissions = params.additionalPermissions == null ? null : describePermissionRequest(params.additionalPermissions)
   const commandVisible = params.networkApprovalContext
     ? networkHost.text && !networkHost.truncated && !networkProtocol.truncated
     : command.text && !command.truncated && !cwd.truncated && (!params.kind || params.kind === 'command')
@@ -200,14 +200,63 @@ function projectApproval(id, kind, params) {
     id,
     itemId: params.itemId,
     kind,
-    canAccept: Boolean(allowsAccept && !extraPermissions && (kind === 'file' ? !params.grantRoot : commandVisible)),
+    canAccept: Boolean(allowsAccept && (params.additionalPermissions == null || extraPermissions)
+      && (kind === 'file' ? !params.grantRoot : commandVisible)),
     ...(command.text ? { command: command.text } : {}),
     ...(cwd.text ? { cwd: cwd.text } : {}),
     ...(reason.text ? { reason: reason.text } : {}),
     ...(grantRoot.text ? { grantRoot: grantRoot.text } : {}),
     ...(networkHost.text ? { networkHost: networkHost.text } : {}),
     ...(networkProtocol.text ? { networkProtocol: networkProtocol.text } : {}),
+    permissionNetwork: Boolean(extraPermissions?.permissions.network),
+    permissionPaths: extraPermissions?.paths,
   }
+}
+
+function hasPermissionFields(value, fields) {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    && Object.keys(value).every(key => fields.includes(key))
+}
+
+function isPermissionPath(path) {
+  return typeof path === 'string' && path.isWellFormed() && !/[\p{Cc}\p{Bidi_Control}]/u.test(path)
+    && /^(?:\/|[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i.test(path)
+}
+
+function describePermissionRequest(request) {
+  if (!hasPermissionFields(request, ['network', 'fileSystem'])) return null
+  const { network, fileSystem } = request
+  const permissions = {}
+  const paths = []
+  if (network != null) {
+    if (!hasPermissionFields(network, ['enabled']) || ![true, false, null].includes(network.enabled)) return null
+    if (network.enabled) permissions.network = { enabled: true }
+  }
+  if (fileSystem != null) {
+    if (!hasPermissionFields(fileSystem, ['read', 'write', 'entries', 'globScanMaxDepth']) || fileSystem.globScanMaxDepth != null) return null
+    const granted = {}
+    const { entries } = fileSystem
+    if (entries != null) {
+      if (!Array.isArray(entries)) return null
+      for (const entry of entries) {
+        if (!hasPermissionFields(entry, ['path', 'access']) || !['read', 'write'].includes(entry.access)
+          || !hasPermissionFields(entry.path, ['type', 'path']) || entry.path.type !== 'path'
+          || !isPermissionPath(entry.path.path)) return null
+        paths.push({ path: entry.path.path, access: entry.access })
+      }
+      if (entries.length) granted.entries = entries
+    } else {
+      for (const access of ['read', 'write']) {
+        const requested = fileSystem[access]
+        if (requested == null) continue
+        if (!Array.isArray(requested) || !requested.every(isPermissionPath)) return null
+        if (requested.length) granted[access] = requested
+        for (const path of requested) paths.push({ path, access })
+      }
+    }
+    if (paths.length) permissions.fileSystem = granted
+  }
+  return { permissions, paths }
 }
 
 function projectQuestions(questions) {
@@ -324,7 +373,26 @@ function openServer(binary) {
       return
     }
     const event = projectApproval(randomUUID(), kind, params)
-    registerInteraction(message, event, { type: 'approval', canAccept: event.canAccept }, turn.onApproval, fallback)
+    const acceptance = event.canAccept ? { result: { decision: 'accept' } } : null
+    registerInteraction(message, event, { type: 'approval', acceptance }, turn.onApproval, fallback)
+  }
+
+  function publishPermissionRequest(message, turn) {
+    const params = message.params ?? {}
+    const fallback = { result: { permissions: {}, scope: 'turn' } }
+    const requested = describePermissionRequest(params.permissions)
+    if (!turn?.onApproval || !turn.id || params.turnId !== turn.id || !requested
+      || (!requested.permissions.network && !requested.paths.length)) {
+      write({ id: message.id, ...fallback })
+      return
+    }
+    const event = {
+      id: randomUUID(), itemId: params.itemId, kind: 'permissions', canAccept: true,
+      permissionNetwork: Boolean(requested.permissions.network), permissionPaths: requested.paths,
+      reason: clipActivityText(params.reason, 4000).text,
+    }
+    const acceptance = { result: { permissions: requested.permissions, scope: 'turn' } }
+    registerInteraction(message, event, { type: 'approval', acceptance }, turn.onApproval, fallback)
   }
 
   function publishQuestions(message, turn) {
@@ -349,8 +417,8 @@ function openServer(binary) {
     if (decision !== 'accept' && decision !== 'decline') return false
     const approval = currentInteraction(threadId, id, 'approval')
     if (!approval) return false
-    if (decision === 'accept' && !approval.canAccept) return false
-    return finishInteraction(id, decision === 'accept' ? { result: { decision } } : approval.fallback)
+    const response = decision === 'accept' ? approval.acceptance : approval.fallback
+    return response ? finishInteraction(id, response) : false
   }
 
   function respondQuestions(threadId, id, answers) {
@@ -441,7 +509,7 @@ function openServer(binary) {
           publishApproval(message, turn, 'command')
           break
         case 'item/permissions/requestApproval':
-          write({ id: message.id, result: { permissions: {}, scope: 'turn' } })
+          publishPermissionRequest(message, turn)
           break
         case 'item/tool/requestUserInput':
           publishQuestions(message, turn)
@@ -589,9 +657,32 @@ export function modelSpeedTier(model, speed) {
   return model?.additionalSpeedTiers?.includes(speed) ? id : undefined
 }
 
+const legacySandboxModes = new Map([
+  ['readOnly', 'read-only'], ['workspaceWrite', 'workspace-write'], ['dangerFullAccess', 'danger-full-access'],
+])
+
+async function readDefaultAccess(connection, folder) {
+  // Resuming can retain permissions from an earlier turn or another client.
+  // Let Codex resolve its current defaults for this directory in a fresh session.
+  const { thread, approvalPolicy, approvalsReviewer, activePermissionProfile, sandbox } = await connection.request(
+    'thread/start', { cwd: folder, ephemeral: true },
+  )
+  if (!thread?.ephemeral || !thread.id) throw new Error('Не удалось получить разрешения Codex по умолчанию.')
+  await connection.request('thread/unsubscribe', { threadId: thread.id }).catch(() => {})
+  const permissions = activePermissionProfile?.id
+  if (!approvalPolicy || (!permissions && !sandbox?.type)) {
+    throw new Error('Codex не вернул разрешения по умолчанию.')
+  }
+  return {
+    approvalPolicy, approvalsReviewer, permissions,
+    sandbox: permissions ? undefined : legacySandboxModes.get(sandbox.type),
+    sandboxPolicy: permissions ? undefined : sandbox,
+  }
+}
+
 async function runTurn(connection, {
   id, folder, input, sandboxPolicy, model, effort, serviceTierForTurn, onStarted, onEnded, onText, onStatus, onActivity, onApproval, onQuestion,
-  approvalPolicy = 'never', collaborationMode, finalOnly = false, outputSchema,
+  approvalPolicy, approvalsReviewer, permissions, collaborationMode, finalOnly = false, outputSchema,
   startTimeoutMs, timeoutMs = 12 * 60_000,
 }) {
   const turn = createTurn({
@@ -605,6 +696,8 @@ async function runTurn(connection, {
       input,
       cwd: folder,
       approvalPolicy,
+      approvalsReviewer,
+      permissions,
       sandboxPolicy,
       model: model || undefined,
       effort: effort || undefined,
@@ -697,6 +790,7 @@ export function createCodexBridge({ binary = process.env.CANVAS_CODEX_BIN || 'co
           id, folder,
           input: [{ type: 'text', text: JSON.stringify(context) }],
           effort: 'low',
+          approvalPolicy: 'never',
           sandboxPolicy: { type: 'readOnly', networkAccess: false },
           finalOnly: true,
           outputSchema: titleSchema,
@@ -791,13 +885,18 @@ export function createCodexBridge({ binary = process.env.CANVAS_CODEX_BIN || 'co
       if (threadId) active.add(threadId)
       let id = threadId
       const plan = mode === 'plan'
-      const policy = !plan && approvalPolicy === 'on-request' ? approvalPolicy : 'never'
       try {
         const connection = connectionForRequest()
         onStatus?.('Подключаемся к Codex…')
         await connection.ready
 
-        const settings = { cwd: folder, model, approvalPolicy: policy, sandbox: plan ? 'read-only' : 'workspace-write' }
+        const defaults = id && !plan ? await readDefaultAccess(connection, folder) : {}
+        const policy = plan ? 'never' : approvalPolicy ?? defaults.approvalPolicy
+        const reviewer = !plan && approvalPolicy === 'on-request' ? 'user' : defaults.approvalsReviewer
+        const settings = {
+          cwd: folder, model, approvalPolicy: policy, approvalsReviewer: reviewer,
+          permissions: defaults.permissions, sandbox: plan ? 'read-only' : defaults.sandbox,
+        }
         let session
         let initialTitleFailed = false
         if (id) {
@@ -854,16 +953,10 @@ export function createCodexBridge({ binary = process.env.CANVAS_CODEX_BIN || 'co
             }
             onTurnStarted?.(turnId)
           },
-          approvalPolicy: policy, collaborationMode,
-          onApproval: policy === 'on-request' && typeof onApproval === 'function' ? onApproval : undefined,
+          approvalPolicy: policy, approvalsReviewer: reviewer, permissions: defaults.permissions, collaborationMode,
+          onApproval: policy === 'never' ? undefined : onApproval,
           onQuestion: typeof onQuestion === 'function' ? onQuestion : undefined,
-          sandboxPolicy: plan ? { type: 'readOnly', networkAccess: false } : {
-            type: 'workspaceWrite',
-            writableRoots: [folder],
-            networkAccess: false,
-            excludeTmpdirEnvVar: true,
-            excludeSlashTmp: true,
-          },
+          sandboxPolicy: plan ? { type: 'readOnly', networkAccess: false } : defaults.sandboxPolicy,
         })
         if (initialTitleFailed) await connection.request('thread/name/set', { threadId: id, name: title }, 5000).catch(() => {})
         if (!plan) planThreads.delete(id)
@@ -920,6 +1013,7 @@ export function createCodexBridge({ binary = process.env.CANVAS_CODEX_BIN || 'co
           id: summaryId,
           folder,
           input: [{ type: 'text', text: summaryPrompt(title, threadId ? undefined : messages) }],
+          approvalPolicy: 'never',
           sandboxPolicy: { type: 'readOnly', networkAccess: false },
           finalOnly: true,
         }))

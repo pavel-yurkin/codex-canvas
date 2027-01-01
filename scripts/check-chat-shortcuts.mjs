@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { chromium, webkit } from 'playwright-core'
+import { fitCanvas, readZoom } from './browser-viewport.mjs'
 
 const tmp = await realpath(await mkdtemp(join(tmpdir(), 'orbiwise-shortcuts-')))
 const cli = join(tmp, 'mock.mjs')
@@ -257,7 +258,7 @@ try {
     await page.setViewportSize({ width, height: 800 })
     const buttons = await dock.boundingBox()
     const status = await page.locator('.canvas-status').boundingBox()
-    const controls = await page.locator('.canvas-controls').boundingBox()
+    const tools = await page.locator('.tool-dock').boundingBox()
     const items = await Promise.all([...slotNumbers.map(slot), settings].map(item => item.boundingBox()))
     for (const [index, item] of items.slice(1).entries()) {
       const previous = items[index]
@@ -265,9 +266,9 @@ try {
         && previous.y < item.y + item.height && item.y < previous.y + previous.height,
       'Quick chat buttons and settings must fit in one row at width ' + width)
     }
-    for (const other of [status, controls]) {
+    for (const other of [status, tools]) {
       assert.ok(buttons.y + buttons.height <= other.y || buttons.x + buttons.width <= other.x
-        || other.x + other.width <= buttons.x, 'Overlapping quick chats at width ' + width)
+        || other.y + other.height <= buttons.y || other.x + other.width <= buttons.x, 'Overlapping quick chats at width ' + width)
     }
   }
   for (const n of slotNumbers) await slot(n).click({ trial: true })
@@ -345,11 +346,10 @@ try {
   const inner = await request(nested, { kind: 'frame', title: 'Июнь', parentId: outer.id, x: 150, y: 270, width: 960, height: 660 })
   await page.reload()
   await card(inner).waitFor()
-  await page.getByRole('button', { name: 'Показать всю доску' }).click()
+  await fitCanvas(page)
   await page.waitForTimeout(300)
-  const zoom = page.locator('.zoom-controls span').first()
-  const scale = await zoom.innerText()
-  assert.ok(parseInt(scale) < 90)
+  const scale = await readZoom(page)
+  assert.ok(scale < 0.9)
   await choose(1)
   await choose(3)
   await page.keyboard.press('KeyV')
@@ -370,7 +370,7 @@ try {
   await card(placed).locator('.message-editor textarea:focus').waitFor()
   await page.waitForTimeout(250)
   const box = await card(placed).boundingBox()
-  assert.equal(await zoom.innerText(), scale, 'Placing a quick chat must preserve the canvas zoom')
+  assert.equal(await readZoom(page), scale, 'Placing a quick chat must preserve the canvas zoom')
   assert.ok(x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height)
   const nestedBoard = await request('/workspaces/' + other.id + '/board')
   assert.equal(nestedBoard.nodes.length, 3)

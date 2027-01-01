@@ -165,12 +165,15 @@ Select an animated theme to reveal the pause or play button beside the picker. I
 | `G` | Open the [relationship graph](#relationship-graph). |
 | `N` | Choose the sticky note tool, then click to place the note. |
 | `T` | Open **Таблица** to create or import an XLSX workbook. |
+| `0` | Fit the whole board or relationship graph in the pane. |
 | Double-click the canvas background | Open the new chat dialog. Double-click empty space inside a folder frame to open that folder's canvas. |
 | `M` | Show or hide the minimap. |
 | Delete or Backspace (`⌫`) | [Delete selected files and chats](#remove-a-card-or-file) after confirmation, or disconnect the selected arrow. |
 | Escape | Cancel the current tool or dismiss a dialog. |
 
-The zoom controls offer mouse and trackpad navigation and a button to fit the board in the pane. Drag a selected card's corner or edge to resize it. Orbiwise saves the new size.
+Zoom with the mouse wheel or a trackpad pinch. If you previously selected trackpad navigation, hold `Ctrl` or `⌘` while scrolling to zoom. Drag a selected card's corner or edge to resize it. Orbiwise saves the new size.
+
+Card titles keep their screen size as you zoom. At a distant zoom, they appear as compact labels using the card's assigned color or the theme's card background. A chat open for writing in Codex keeps its yellow warning label.
 
 ### Chat cards
 
@@ -236,6 +239,8 @@ Drag from any side of a card onto another card, or press `C` and click the two c
 Choose **Папка** or press `6`, then click the canvas to create a subfolder. Click inside an existing frame to nest it. A folder frame shows files from the same directory tree. Use **Доска** for a [separate workspace](#nested-boards) with its own canvas.
 
 With the cursor tool active, click empty space inside a folder frame to select it, then drag a resize handle to adjust its size. Click a card inside the frame to select that item. Double-click the empty area to open the folder as its own canvas.
+
+Drag a file card into a folder frame to move the file there, or drag it outside the frames to move the file to the board's root folder. The position near the top center of the card determines the destination. You can drag an image card by the picture itself. Files discovered during sync keep their original names, and a conflicting name stops the move. Dragging a selection of several cards changes their positions within their current folders.
 
 Choose **Markdown** or press `5`, then click the canvas where you want the note. The **Новая заметка** dialog selects a suggested name in **Имя файла** so you can replace it by typing. Enter a name with or without `.md`, then press Enter or click **Создать** to create the file and card. Click inside a folder frame to save the note there. Press Escape or choose **Отмена** to cancel. Double-click the new card to start writing.
 
@@ -348,7 +353,9 @@ The copy has a separate Codex thread with the conversation through the last mess
 
 ### Chat controls
 
-Under **Настройки запуска** → **Режим работы**, choose **Планирование** for a read-only turn. The default **Выполнение** mode allows Codex to change files in its working folder. Review [linked sources](#connect-sources-to-a-chat) before sending a message.
+Under **Настройки запуска** → **Режим работы**, choose **Планирование** for a read-only turn. In **Выполнение**, the **По умолчанию Codex** approval setting uses the local Codex permission profile and approval rules for the chat's working folder. This applies when you start or resume a chat, including when you return from planning. Choose **Спрашивать при запросе** to review approvals yourself using the same permission profile.
+
+When Codex asks for additional access, review the listed filesystem paths or network access in the chat. **Разрешить до конца запроса** grants the displayed permissions for the current turn. Review [linked sources](#connect-sources-to-a-chat) before sending a message.
 
 Use the model picker beside **Отправить** in a card or tab to change the model for that chat. Wide composers also show reasoning effort. On narrower cards, open **Настройки запуска** in the expanded chat to change it.
 
@@ -429,9 +436,11 @@ Select a file or chat and press **Delete** or **Backspace** (`⌫` on Mac), or c
 
 Deleting a chat closes its tabs. Its session stays in Codex. Orbiwise remembers the deleted session ID in this workspace and skips it during folder sync. Forks remain independent. Hiding a chat or archived summary preserves the conversation and any open tab.
 
-File deletion covers spreadsheets, presentations, images, Markdown notes, sticky notes and other documents. Orbiwise saves pending Markdown edits before removal. Save or discard pending XLSX edits, resolve any save conflicts, copy unsent chat drafts elsewhere and wait for active requests in affected folders to finish. If a move fails, the dialog lists the remaining items for retry.
+File deletion covers spreadsheets, presentations, images, Markdown notes, sticky notes and other documents. Orbiwise saves pending Markdown edits before removal. Save or discard pending XLSX edits and resolve any save conflicts. Before removing a chat, copy any unsent draft and let requests on the affected boards finish. If a move fails, the dialog lists the remaining items for retry.
 
-**Folders and board links have separate actions.** Removing a [board link](#nested-boards) leaves its destination intact. Confirming **Удалить папку…** on a folder frame moves the directory and its contents to the Windows Recycle Bin or macOS Trash. To remove an arrow alone, select it and press Delete or Backspace.
+You can move an unrelated file to the Trash while Codex is working in the same folder. A file included in an active request's canvas context stays protected until the request finishes, even if you disconnect its card during the turn. This also applies to files included through a linked folder frame. If a file was moved or deleted in another app, use **Скрыть с канваса…** to clear the old card from view. Use **Обновить содержимое папки** to find a moved file at its new location within the workspace.
+
+**Folders and board links have separate actions.** Removing a [board link](#nested-boards) leaves its destination intact. After requests on the affected boards finish, **Удалить папку…** on a folder frame moves the directory and its contents to the Windows Recycle Bin or macOS Trash. To remove an arrow alone, select it and press Delete or Backspace.
 
 ## Tabs and split panes
 
@@ -452,7 +461,7 @@ The card and tab share one Codex thread, message draft, attachments, settings, a
 | Protect a tab | Right-click it and choose **Закрепить вкладку**. Click the pin to unpin it before closing. The canvas tab always stays open. |
 | Close or restore tabs | Middle-click to close a tab. Right-click a tab to close others, close tabs to its right, or choose **Открыть закрытую вкладку**. If a Markdown file can't be saved, you'll be prompted before it closes. |
 
-Each workspace remembers tab order, active tabs, website addresses and titles, pins, the focused pane, the divider position and up to 20 recently closed tabs. It also restores the canvas position and zoom, expanded chat card, folder panel, minimap, drawing tools and graph view. Each graph layout has its own camera. Use **Показать всю доску** or **Показать весь граф** to bring all cards back into view.
+Each workspace remembers tab order, active tabs, website addresses and titles, pins, the focused pane, the divider position and up to 20 recently closed tabs. It also restores the canvas position and zoom, expanded chat card, folder panel, minimap, drawing tools and graph view. Each graph layout has its own camera.
 
 Notes and chats reopen near the last reading position. Workbooks remember the worksheet and active cell. Presentations remember the slide. A restored slideshow fills the window if the system requires a new gesture to enter native fullscreen. One-time actions such as creating or deleting cards are never resumed.
 
@@ -514,7 +523,7 @@ Double-click a note or click its pencil button to edit it directly on the canvas
 
 Click the arrow to continue in a tab with the same draft. If saving fails, reopen the card to recover your edits. Type `[[` to find and link another note. **Обратные ссылки** lists the files that reference the current note.
 
-Use `<mark>important text</mark>` to highlight text in a Markdown preview, including inside table cells. Tags inside code spans and fenced code blocks remain literal.
+Use `<mark>important text</mark>` for yellow highlights in chat, Markdown previews and the live Markdown editor, including inside table cells. Tags inside code spans and fenced code blocks remain literal.
 
 In the editor, **⌘-click on macOS** or **Ctrl-click on Windows and Linux** opens a link, including inside a table. Click the underlined label. Note links open in Orbiwise, and web links open in your browser. A plain click places the cursor and reveals the Markdown so you can edit the label or address.
 

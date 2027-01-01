@@ -6,7 +6,7 @@ import { syntaxTree } from '@codemirror/language';
 import { Compartment, EditorState, Text } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view';
 import { GFM } from '@lezer/markdown';
-import { liveMarkdown } from './live-markdown.js';
+import { highlightMarkdown, liveMarkdown } from './live-markdown.js';
 import { insertTable } from './markdown-tables.js';
 import { readViewState, trackPosition } from './view-state.js';
 import { wikiMarkdown } from './wiki-markdown-syntax.js';
@@ -111,7 +111,7 @@ function createState(source, session, id, preview, shortcuts) {
         { key: 'Ctrl-y', run: redo },
         { key: 'Tab', run: acceptCompletion },
       ]),
-      markdown({ extensions: [GFM, wikiMarkdown] }),
+      markdown({ extensions: [GFM, wikiMarkdown, highlightMarkdown] }),
       autocompletion({
         override: [context => noteCompletions(context, id, session)],
         tooltipClass: () => 'md-note-completion',

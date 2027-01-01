@@ -1,6 +1,6 @@
 // Intercept API calls and use the real board writer on a disposable directory.
 import assert from 'node:assert/strict'
-import { mkdtemp, realpath, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -36,6 +36,10 @@ try {
     if (api === '/models') return send({ models: [] })
     if (api === '/markdown/links') return send({ documents: [], folders: [], edges: [] })
     if (api === '/nodes' && req.method() === 'POST') return send(board.create(req.postDataJSON()))
+    if (api.startsWith('/nodes/') && api.endsWith('/image') && req.method() === 'GET') {
+      const image = board.getNode(api.split('/')[2])
+      return route.fulfill({ path: join(root, image.path), contentType: 'image/png' })
+    }
     if (api.startsWith('/nodes/') && req.method() === 'PATCH') return send(board.update(api.split('/').pop(), req.postDataJSON()))
     if (pathname.startsWith('/api/')) {
       errors.push(req.method() + ' ' + pathname)
@@ -232,8 +236,83 @@ try {
   await page.waitForURL('http://127.0.0.1/?workspace=nested')
   await page.getByRole('tab', { name: 'Вложенная рамка', exact: true }).waitFor()
   assert.deepEqual(openedFolders.map(path => resolve(path)), [join(root, nested.path)])
+
+  const pictureBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0u8AAAAASUVORK5CYII=', 'base64')
+  const fileName = 'Изображение.PNG'
+  const insidePath = `${frame.path}/${fileName}`
+  await writeFile(join(root, insidePath), pictureBytes)
+  const photo = board.syncFolder().nodes.find(item => item.path === insidePath)
+  board.update(photo.id, { x: 470, y: 310, width: 150, height: 110 })
+  await page.setViewportSize({ width: 1420, height: 750 })
+  await page.goto('http://127.0.0.1/?workspace=test')
+
+  const picture = node(photo).locator('.media-node-picture img')
+  const photoEntry = entry(photo.title)
+  async function checkPictureTree(path, parentId) {
+    await photoEntry.waitFor()
+    assert.equal(await photoEntry.getAttribute('title'), path)
+    assert.equal(await photoEntry.evaluate(element => element.closest('.tree-branch')?.id ?? null),
+      parentId ? 'folder-children-' + parentId : null)
+  }
+  async function dragPicture(target, firstMove) {
+    await picture.waitFor()
+    await picture.evaluate(element => element.decode())
+    const box = await picture.boundingBox()
+    assert.ok(box)
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    if (firstMove) {
+      const before = await node(photo).boundingBox()
+      await page.mouse.move(x + 7, y)
+      await page.waitForFunction(({ id, left }) =>
+        document.querySelector(`.react-flow__node[data-id="${id}"]`)?.getBoundingClientRect().left > left + 3,
+      { id: photo.id, left: before.x })
+      assert.deepEqual(await readFile(join(root, insidePath)), pictureBytes)
+    }
+    await page.mouse.move(target.x, target.y, { steps: 10 })
+    const [saved] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'PATCH' &&
+        new URL(response.url()).pathname === '/api/workspaces/test/nodes/' + photo.id),
+      page.mouse.up(),
+    ])
+    assert.ok(saved.ok())
+  }
+
+  await checkPictureTree(insidePath, frame.id)
+  await picture.click()
+  await node(photo).and(selected).waitFor()
+  assert.equal(board.getNode(photo.id).path, insidePath)
+  await page.mouse.click(1250, 165)
+  await selected.waitFor({ state: 'detached' })
+  assert.equal(await node(photo).and(selected).count(), 0)
+  const frameBox = await node(frame).boundingBox()
+  assert.ok(frameBox)
+  const pictureY = frameBox.y + 385
+  await dragPicture({ x: frameBox.x + frameBox.width + 140, y: pictureY }, true)
+  assert.equal(board.getNode(photo.id).parentId, null)
+  assert.equal(board.getNode(photo.id).path, fileName)
+  assert.deepEqual(await readFile(join(root, fileName)), pictureBytes)
+  await assert.rejects(stat(join(root, insidePath)), { code: 'ENOENT' })
+
+  await page.reload()
+  await checkPictureTree(fileName, null)
+  await picture.waitFor()
+  const movedBox = await node(photo).boundingBox()
+  assert.ok(movedBox && movedBox.x > frameBox.x + frameBox.width, 'The same card must stay outside the folder after reload')
+  assert.equal(await page.locator('.media-node-picture img').count(), 1)
+
+  await dragPicture({ x: frameBox.x + 535, y: pictureY })
+  assert.equal(board.getNode(photo.id).parentId, frame.id)
+  assert.equal(board.getNode(photo.id).path, insidePath)
+  assert.deepEqual(await readFile(join(root, insidePath)), pictureBytes)
+  await assert.rejects(stat(join(root, fileName)), { code: 'ENOENT' })
+  await page.mouse.click(1250, 165)
+  await checkPictureTree(insidePath, frame.id)
+
   assert.deepEqual(errors, [])
-  console.log('Folder creation, nested paths, clicking and resizing frame interiors, and double-click navigation passed')
+  console.log('Folder creation, nested paths, frame selection and resizing, double-click navigation, and image dragging passed')
 } finally {
   await browser.close()
   await rm(root, { recursive: true, force: true })

@@ -496,7 +496,7 @@
   font-weight: 810;
   font-style: italic;
 }
-[data-theme="titans"] :is(.start-panel, .canvas-empty, .tool-dock, .zoom-controls) {
+[data-theme="titans"] :is(.start-panel, .canvas-empty, .tool-dock) {
   border-radius: 4px 16px;
   border-color: #485576;
   box-shadow: inset 0 1px #b4e1ff19, var(--shadow-lg);
@@ -521,7 +521,7 @@
   border-color: #ff785f;
   background: linear-gradient(135deg, #bd2136, #7a1028);
 }
-[data-theme="oni"] :is(.canvas-empty, .tool-dock, .zoom-controls, .start-panel) {
+[data-theme="oni"] :is(.canvas-empty, .tool-dock, .start-panel) {
   border-radius: 16px 4px;
   border-color: #ac4a45;
   box-shadow: inset 0 2px #ffae6629, 0 3px #690d24, var(--shadow-lg);
@@ -534,7 +534,7 @@
   font-style: italic;
   text-shadow: -1px 1px #e33580, 1px -1px #7157ff, 0 0 16px #f354ae8c;
 }
-[data-theme="club"] :is(.canvas-empty, .start-panel, .tool-dock, .zoom-controls) {
+[data-theme="club"] :is(.canvas-empty, .start-panel, .tool-dock) {
   border-color: #9651a6;
   box-shadow: inset 0 1px #ff8cc341, 0 0 26px #a530cc38, var(--shadow-lg);
 }
@@ -552,7 +552,7 @@
   font-style: italic;
   text-shadow: -1px 2px #5147ce, 0 0 12px #5ad2ff8a;
 }
-[data-theme="phantom"] :is(.canvas-empty, .start-panel, .tool-dock, .zoom-controls) {
+[data-theme="phantom"] :is(.canvas-empty, .start-panel, .tool-dock) {
   border-color: #7065ca;
   box-shadow: inset 0 0 15px #2c98fb20, 0 0 17px #5641ea47, var(--shadow-sm);
 }
@@ -568,7 +568,7 @@
   color: var(--accent-text);
   letter-spacing: -.025em;
 }
-[data-theme="allin"] :is(.start-panel, .canvas-empty, .tool-dock, .zoom-controls) {
+[data-theme="allin"] :is(.start-panel, .canvas-empty, .tool-dock) {
   border-color: var(--line-active);
   box-shadow: 0 0 0 2px var(--base), 0 0 0 3px #af905785, var(--shadow-lg);
 }
@@ -587,7 +587,7 @@
   color: var(--accent);
   text-shadow: 2px 2px #7841bb;
 }
-[data-theme="venom"] :is(.tool-dock, .zoom-controls, .start-panel, .canvas-empty) {
+[data-theme="venom"] :is(.tool-dock, .start-panel, .canvas-empty) {
   border-color: var(--line-active);
   border-radius: 3px 15px;
   box-shadow: 3px 3px 0 #070905, 5px 5px 0 #9466d1;
@@ -605,7 +605,7 @@
   font-style: italic;
   text-shadow: 0 0 4px #ff225d, 0 0 14px #ff225d;
 }
-[data-theme="bite"] :is(.tool-dock, .zoom-controls, .start-panel, .canvas-empty) {
+[data-theme="bite"] :is(.tool-dock, .start-panel, .canvas-empty) {
   border-color: #bf4075;
   box-shadow: inset 0 0 10px #fa146e26, 0 0 22px #ff00552e, var(--shadow-sm);
 }
@@ -622,7 +622,7 @@
   text-transform: uppercase;
   letter-spacing: -.05em;
 }
-[data-theme="censor"] :is(.button, .tool-dock, .tool-dock button, .zoom-controls, .theme-trigger,
+[data-theme="censor"] :is(.button, .tool-dock, .tool-dock button, .theme-trigger,
   .start-panel, .canvas-empty, .media-node, .chat-card, .workspace-tab, .workspace-switcher-trigger) {
   border-radius: 2px;
 }
@@ -637,7 +637,7 @@
 
 /* Onyx keeps the drawing surface black and reserves silver for controls. */
 [data-theme="black"] .brand-mark { box-shadow: 0 0 0 1px var(--line-strong); }
-[data-theme="black"] :is(.start-panel, .canvas-empty, .tool-dock, .zoom-controls, .chat-tab .message-editor) {
+[data-theme="black"] :is(.start-panel, .canvas-empty, .tool-dock, .chat-tab .message-editor) {
   background: linear-gradient(165deg, #ffffff0b, transparent 46%), var(--panel);
 }
 [data-theme="black"] :is(.theme-trigger, .tool-dock button[aria-pressed="true"], .root-folder-icon) {
@@ -696,7 +696,7 @@
   font-weight: 820;
   letter-spacing: -.025em;
 }
-[data-theme="cat"] :is(.tool-dock, .zoom-controls, .canvas-empty, .chat-tab .message-editor) {
+[data-theme="cat"] :is(.tool-dock, .canvas-empty, .chat-tab .message-editor) {
   border-color: #bc9ff3;
   box-shadow: 0 0 0 2px var(--shadow-color), 3px 4px 0 1px var(--secondary), 5px 6px 0 2px var(--shadow-color);
 }
@@ -716,7 +716,7 @@
 [data-theme="cat"] :is(.empty-emblem, .empty-chat-mark) > * { display: none; }
 
 /* Aurora has rounded surfaces and cool translucent edges. */
-[data-theme="aurora"] :is(.tool-dock, .zoom-controls, .canvas-empty, .canvas-status) {
+[data-theme="aurora"] :is(.tool-dock, .canvas-empty, .canvas-status) {
   background: #101932eb;
   border-color: #95e9ff47;
   backdrop-filter: blur(16px);
@@ -731,7 +731,7 @@
 }
 
 /* Synthwave pairs warm highlights with icy controls and a glowing horizon. */
-[data-theme="synth"] :is(.tool-dock, .zoom-controls, .canvas-empty) {
+[data-theme="synth"] :is(.tool-dock, .canvas-empty) {
   border-color: #ca59e498;
   box-shadow: 0 0 20px #de23ff30, inset 0 0 12px #7821ba35, var(--shadow-lg);
 }
@@ -756,7 +756,7 @@
   letter-spacing: -.025em;
 }
 [data-theme="matrix"] :is(.button, .tool-dock, .tool-dock button, .chat-card, .chat-card-heading, .chat-card-icon, .workspace-tab,
-  .media-node, .frame, .canvas-empty, .root-folder, .tree-row, .zoom-controls, .workspace-switcher-trigger, .message-editor, .editor-send) {
+  .media-node, .frame, .canvas-empty, .root-folder, .tree-row, .workspace-switcher-trigger, .message-editor, .editor-send) {
   border-radius: 2px;
 }
 [data-theme="matrix"] .workspace-tab[data-active="true"]::after { box-shadow: 0 -2px 9px var(--accent); }
